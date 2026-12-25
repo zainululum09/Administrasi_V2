@@ -415,7 +415,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
             >
               {master.tahun_ajaran.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.label}
+                  {t.label}{t.is_active ? ' (Aktif)' : ''}
                 </option>
               ))}
             </select>

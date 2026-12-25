@@ -9,6 +9,7 @@ import {
 } from '../lib/api';
 import { LegacyMigrationPanel } from './LegacyMigrationPanel';
 import { TablePagination, usePagination } from './TablePagination';
+import { TruncateTablesPanel } from './TruncateTablesPanel';
 import {
   ROLE_LABELS,
   type AuditLog,
@@ -29,7 +30,7 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
   const canViewAudit = ['superadmin', 'admin', 'kepsek'].includes(currentUser.role);
 
   const defaultTab = isSuperAdmin ? 'profil' : canManageUsers ? 'users' : canViewAudit ? 'audit' : 'password';
-  const [tab, setTab] = useState<'profil' | 'master' | 'users' | 'audit' | 'migrasi' | 'password'>(defaultTab);
+  const [tab, setTab] = useState<'profil' | 'master' | 'users' | 'audit' | 'migrasi' | 'kosongkan' | 'password'>(defaultTab);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Profil + Logo Yayasan
@@ -42,6 +43,7 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
   const [mNama, setMNama] = useState('');
   const [mNom, setMNom] = useState('0');
   const [mKet, setMKet] = useState('');
+  const [mTaActive, setMTaActive] = useState(true);
 
   // Users
   const [users, setUsers] = useState<UserAccount[]>([]);
@@ -124,7 +126,7 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
         masterType === 'jenjang'
           ? { id: mId, nama: mNama }
           : masterType === 'tahun_ajaran'
-            ? { id: mId, label: mNama, is_active: true }
+            ? { id: mId, label: mNama, is_active: mTaActive }
             : { id: mId, nama: mNama, nominal_default: Number(mNom) || 0, ket: mKet };
       await apiFetch(`/api/master/${masterType}`, {
         method: 'POST',
@@ -168,6 +170,23 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
       onMasterUpdated();
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengubah status jenjang.' });
+    }
+  };
+
+  const activateTahunAjaran = async (id: string) => {
+    setMsg(null);
+    try {
+      const updated = await apiFetch<{ id: string; label: string }>(
+        `/api/master/tahun_ajaran/${encodeURIComponent(id)}/activate`,
+        { method: 'PATCH' }
+      );
+      setMsg({
+        type: 'ok',
+        text: `Tahun ajaran ${updated.label} (${updated.id}) kini aktif sebagai default transaksi.`,
+      });
+      onMasterUpdated();
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengaktifkan tahun ajaran.' });
     }
   };
 
@@ -291,15 +310,26 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
           </button>
         )}
         {isSuperAdmin && (
-          <button
-            type="button"
-            onClick={() => setTab('migrasi')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
-              tab === 'migrasi' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            Migrasi Data Lama
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setTab('migrasi')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+                tab === 'migrasi' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Migrasi Data Lama
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('kosongkan')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+                tab === 'kosongkan' ? 'bg-white text-rose-700 shadow-sm' : 'text-slate-600 hover:text-rose-700'
+              }`}
+            >
+              Kosongkan Tabel
+            </button>
+          </>
         )}
         <button
           type="button"
@@ -445,6 +475,19 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
               <label className="mb-1 block text-[11px] font-medium text-slate-600">{masterType === 'tahun_ajaran' ? 'Label Tahun Ajaran' : 'Nama'}</label>
               <input required value={mNama} onChange={(e) => setMNama(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
             </div>
+            {masterType === 'tahun_ajaran' && (
+              <div className="md:col-span-4 flex items-center pb-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={mTaActive}
+                    onChange={(e) => setMTaActive(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  Jadikan Tahun Ajaran Aktif (default transaksi)
+                </label>
+              </div>
+            )}
             {masterType !== 'jenjang' && masterType !== 'tahun_ajaran' && (
               <>
                 <div className="md:col-span-2">
@@ -514,16 +557,30 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
                               {jenjangActive ? 'Aktif' : 'Nonaktif'}
                             </span>
                           </button>
+                        ) : masterType === 'tahun_ajaran' && 'is_active' in item ? (
+                          item.is_active ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800">
+                              <span className="h-1.5 w-1.5 rounded-full bg-teal-600" />
+                              Aktif (Default Transaksi)
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void activateTahunAjaran(item.id)}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-800"
+                            >
+                              Jadikan Aktif
+                            </button>
+                          )
                         ) : 'nominal_default' in item ? (
                           `${formatRupiah(item.nominal_default)}${item.ket ? ` · ${item.ket}` : ''}`
-                        ) : 'is_active' in item && item.is_active ? (
-                          'Aktif'
                         ) : (
                           '-'
                         )}
                       </td>
                       <td className="px-4 py-2.5 text-right">
-                        {!(masterType === 'jenis_bayar' && item.id === 'SPP') && (
+                        {!(masterType === 'jenis_bayar' && item.id === 'SPP') &&
+                          !(masterType === 'tahun_ajaran' && 'is_active' in item && item.is_active) && (
                           <button type="button" onClick={() => void deleteMasterItem(item.id)} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -693,6 +750,10 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
 
       {tab === 'migrasi' && isSuperAdmin && (
         <LegacyMigrationPanel onImported={onMasterUpdated} />
+      )}
+
+      {tab === 'kosongkan' && isSuperAdmin && (
+        <TruncateTablesPanel onTruncated={onMasterUpdated} />
       )}
 
       {tab === 'password' && (

@@ -221,6 +221,12 @@ export function getDb(): DatabaseSchema {
           is_active: j.is_active !== false,
         }));
       }
+      // Ensure at least one tahun_ajaran is active as default for transactions
+      if (Array.isArray(parsed.tahun_ajaran) && parsed.tahun_ajaran.length > 0) {
+        if (!parsed.tahun_ajaran.some((t) => t.is_active)) {
+          parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
+        }
+      }
       dbInstance = parsed;
       return dbInstance;
     } catch {

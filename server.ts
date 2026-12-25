@@ -427,21 +427,25 @@ app.post('/api/master/:type', requireAuth, requireRoles('superadmin', 'admin'), 
       .object({ id: z.string().min(3).max(12), label: z.string().min(4).max(30), is_active: z.boolean().optional() })
       .safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ error: 'Data tahun ajaran tidak valid.' });
+    const hasAnyActive = db.tahun_ajaran.some((t) => t.is_active && t.id !== parsed.data.id.trim().toUpperCase());
     const rec = {
       id: parsed.data.id.trim().toUpperCase(),
       label: parsed.data.label.trim(),
-      is_active: Boolean(parsed.data.is_active),
+      is_active: parsed.data.is_active !== undefined ? Boolean(parsed.data.is_active) : !hasAnyActive,
     };
+    if (!rec.is_active && !hasAnyActive) {
+      rec.is_active = true;
+    }
     if (rec.is_active) {
       db.tahun_ajaran.forEach((t) => {
-        t.is_active = false;
+        if (t.id !== rec.id) t.is_active = false;
       });
     }
     const idx = db.tahun_ajaran.findIndex((t) => t.id === rec.id);
     if (idx >= 0) db.tahun_ajaran[idx] = rec;
     else db.tahun_ajaran.push(rec);
     enqueueSync('tahun_ajaran', rec.id, 'upsert', rec);
-    writeAudit(req.auth!, idx >= 0 ? 'UPDATE' : 'CREATE', 'tahun_ajaran', `${rec.id} - ${rec.label}`);
+    writeAudit(req.auth!, idx >= 0 ? 'UPDATE' : 'CREATE', 'tahun_ajaran', `${rec.id} - ${rec.label}${rec.is_active ? ' (Aktif)' : ''}`);
     saveDb();
     return void res.json(rec);
   }
@@ -497,12 +501,44 @@ app.patch('/api/master/jenjang/:id/toggle', requireAuth, requireRoles('superadmi
   res.json(target);
 });
 
+app.patch('/api/master/tahun_ajaran/:id/activate', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const id = req.params.id.trim().toUpperCase();
+  const db = getDb();
+  const target = db.tahun_ajaran.find((t) => t.id.toUpperCase() === id);
+  if (!target) {
+    res.status(404).json({ error: 'Tahun ajaran tidak ditemukan.' });
+    return;
+  }
+  db.tahun_ajaran.forEach((t) => {
+    const nextActive = t.id === target.id;
+    if (t.is_active !== nextActive) {
+      t.is_active = nextActive;
+      enqueueSync('tahun_ajaran', t.id, 'upsert', t as unknown as Record<string, unknown>);
+    }
+  });
+  writeAudit(
+    req.auth!,
+    'ACTIVATE_TA',
+    'tahun_ajaran',
+    `Menjadikan ${target.id} (${target.label}) sebagai Tahun Ajaran Aktif (default transaksi).`
+  );
+  saveDb();
+  res.json(target);
+});
+
 app.delete('/api/master/:type/:id', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
   const { type, id } = req.params;
   const db = getDb();
   if (type === 'jenis_bayar' && id === 'SPP') {
     res.status(400).json({ error: 'Kode SPP adalah pos utama dan tidak boleh dihapus.' });
     return;
+  }
+  if (type === 'tahun_ajaran') {
+    const target = db.tahun_ajaran.find((t) => t.id === id);
+    if (target?.is_active) {
+      res.status(400).json({ error: 'Tahun ajaran aktif tidak boleh dihapus. Aktifkan tahun ajaran lain terlebih dahulu.' });
+      return;
+    }
   }
   const allowed = ['jenjang', 'tahun_ajaran', 'jenis_bayar', 'jenis_masuk', 'jenis_keluar'] as const;
   if (!allowed.includes(type as (typeof allowed)[number])) {
@@ -2241,6 +2277,166 @@ app.post(
     }
   }
 );
+
+// ---------- Kosongkan Tabel Database (khusus Super Admin) ----------
+const TRUNCATABLE_TABLES = [
+  { key: 'pembayaran', group: 'transaksi', label: 'Pembayaran Siswa (SPP & Lain)', desc: 'Seluruh riwayat pembayaran SPP dan pos pembayaran lain.' },
+  { key: 'pemasukan', group: 'transaksi', label: 'Pemasukan Lain', desc: 'Catatan pemasukan non-siswa (kas masuk).' },
+  { key: 'pengeluaran', group: 'transaksi', label: 'Pengeluaran', desc: 'Catatan belanja operasional & pengeluaran kas.' },
+  { key: 'receipt_seq', group: 'transaksi', label: 'Nomor Urut Kwitansi', desc: 'Reset penghitung nomor struk KW-YYYYMMDD-XXXX ke awal.' },
+  { key: 'siswa', group: 'operasional', label: 'Data Siswa', desc: 'Seluruh data induk siswa lokal.' },
+  { key: 'kelas_siswa', group: 'operasional', label: 'Mapping Kelas Siswa', desc: 'Riwayat penempatan kelas siswa per tahun ajaran.' },
+  { key: 'sync_queue', group: 'sistem', label: 'Antrean Sinkronisasi', desc: 'Daftar antrean kirim ke server cloud aaPanel.' },
+  { key: 'audit_logs', group: 'sistem', label: 'Audit Log', desc: 'Riwayat aktivitas pengguna di aplikasi.' },
+  { key: 'jenis_bayar', group: 'master', label: 'Jenis Bayar (Non-SPP)', desc: 'Mengosongkan pos lain; kode utama SPP tetap dipertahankan.' },
+  { key: 'jenis_masuk', group: 'master', label: 'Kategori Pemasukan', desc: 'Daftar kode kategori pemasukan lain.' },
+  { key: 'jenis_keluar', group: 'master', label: 'Kategori Pengeluaran', desc: 'Daftar kode kategori pengeluaran.' },
+  { key: 'jenjang', group: 'master', label: 'Jenjang Pendidikan', desc: 'Daftar unit/jenjang pendidikan.' },
+  { key: 'tahun_ajaran', group: 'master', label: 'Tahun Ajaran (Non-Aktif)', desc: 'Menghapus tahun ajaran non-aktif; tahun ajaran aktif tetap dipertahankan.' },
+] as const;
+
+type TruncatableKey = (typeof TRUNCATABLE_TABLES)[number]['key'];
+
+const TRUNCATABLE_KEY_SET = new Set<string>(TRUNCATABLE_TABLES.map((t) => t.key));
+
+function getTableCount(key: TruncatableKey): number {
+  const db = getDb();
+  switch (key) {
+    case 'pembayaran': return db.pembayaran.length;
+    case 'pemasukan': return db.pemasukan.length;
+    case 'pengeluaran': return db.pengeluaran.length;
+    case 'receipt_seq': return Object.keys(db.receipt_seq).length;
+    case 'siswa': return db.siswa.length;
+    case 'kelas_siswa': return db.kelas_siswa.length;
+    case 'sync_queue': return db.sync_queue.length;
+    case 'audit_logs': return db.audit_logs.length;
+    case 'jenis_bayar': return db.jenis_bayar.filter((j) => j.id !== 'SPP' && !j.is_spp).length;
+    case 'jenis_masuk': return db.jenis_masuk.length;
+    case 'jenis_keluar': return db.jenis_keluar.length;
+    case 'jenjang': return db.jenjang.length;
+    case 'tahun_ajaran': return db.tahun_ajaran.filter((t) => !t.is_active).length;
+  }
+}
+
+app.get('/api/admin/db-tables', requireAuth, requireRoles('superadmin'), (_req, res) => {
+  res.json(
+    TRUNCATABLE_TABLES.map((t) => ({
+      ...t,
+      count: getTableCount(t.key),
+    }))
+  );
+});
+
+const truncateSchema = z.object({
+  tables: z.array(z.string().min(1).max(40)).min(1),
+  confirm_text: z.string(),
+  password: z.string().min(1).max(200),
+});
+
+app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), (req, res) => {
+  const parsed = truncateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Pilih minimal satu tabel dan masukkan password Super Admin.' });
+    return;
+  }
+  if (parsed.data.confirm_text.trim().toUpperCase() !== 'KOSONGKAN') {
+    res.status(400).json({ error: 'Ketik persis kata KOSONGKAN untuk mengonfirmasi penghapusan.' });
+    return;
+  }
+
+  const db = getDb();
+  const user = db.users.find((u) => u.id === req.auth!.userId);
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  let passOk = false;
+  if (user && verifyPassword(parsed.data.password, user.password_hash)) {
+    passOk = true;
+  } else if (envPass && req.auth!.username === 'superadmin') {
+    const a = Buffer.from(parsed.data.password);
+    const b = Buffer.from(envPass);
+    passOk = a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  if (!passOk) {
+    res.status(403).json({ error: 'Password Super Admin tidak sesuai.' });
+    return;
+  }
+
+  const selected = [...new Set(parsed.data.tables)].filter((k): k is TruncatableKey =>
+    TRUNCATABLE_KEY_SET.has(k)
+  );
+  if (selected.length === 0) {
+    res.status(400).json({ error: 'Tidak ada tabel valid yang dipilih.' });
+    return;
+  }
+
+  const results: Array<{ key: TruncatableKey; label: string; removed: number }> = [];
+  let auditCleared = false;
+
+  for (const key of selected) {
+    const meta = TRUNCATABLE_TABLES.find((t) => t.key === key)!;
+    const before = getTableCount(key);
+    switch (key) {
+      case 'pembayaran':
+        db.pembayaran = [];
+        break;
+      case 'pemasukan':
+        db.pemasukan = [];
+        break;
+      case 'pengeluaran':
+        db.pengeluaran = [];
+        break;
+      case 'receipt_seq':
+        db.receipt_seq = {};
+        break;
+      case 'siswa':
+        db.siswa = [];
+        break;
+      case 'kelas_siswa':
+        db.kelas_siswa = [];
+        break;
+      case 'sync_queue':
+        db.sync_queue = [];
+        break;
+      case 'audit_logs':
+        db.audit_logs = [];
+        auditCleared = true;
+        break;
+      case 'jenis_bayar':
+        db.jenis_bayar = db.jenis_bayar.filter((j) => j.id === 'SPP' || j.is_spp);
+        break;
+      case 'jenis_masuk':
+        db.jenis_masuk = [];
+        break;
+      case 'jenis_keluar':
+        db.jenis_keluar = [];
+        break;
+      case 'jenjang':
+        db.jenjang = [];
+        break;
+      case 'tahun_ajaran':
+        db.tahun_ajaran = db.tahun_ajaran.filter((t) => t.is_active);
+        break;
+    }
+    results.push({ key, label: meta.label, removed: before });
+  }
+
+  const totalRemoved = results.reduce((sum, r) => sum + r.removed, 0);
+  const summaryTxt = results.map((r) => `${r.key} (${r.removed})`).join(', ');
+  writeAudit(
+    req.auth!,
+    'TRUNCATE_DB',
+    'sistem',
+    auditCleared
+      ? `Mengosongkan tabel termasuk audit_logs: ${summaryTxt}`
+      : `Mengosongkan tabel DB: ${summaryTxt}`
+  );
+  saveDb();
+
+  res.json({
+    ok: true,
+    total_removed: totalRemoved,
+    tables: results,
+  });
+});
 
 // ---------- Vite / Static Serving ----------
 async function startServer() {

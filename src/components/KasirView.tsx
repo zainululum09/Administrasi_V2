@@ -25,6 +25,10 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
   const [suggestions, setSuggestions] = useState<Siswa[]>([]);
   const [selectedSiswa, setSelectedSiswa] = useState<Siswa | null>(null);
   const [tahunAjaran, setTahunAjaran] = useState(defaultTa);
+
+  useEffect(() => {
+    setTahunAjaran(defaultTa);
+  }, [defaultTa]);
   const [tanggal, setTanggal] = useState(todayIsoDate());
   const [paidMonths, setPaidMonths] = useState<string[]>([]);
   const [history, setHistory] = useState<Pembayaran[]>([]);
@@ -257,7 +261,7 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
           >
             {master.tahun_ajaran.map((t) => (
               <option key={t.id} value={t.id}>
-                TA {t.label}
+                TA {t.label}{t.is_active ? ' (Aktif)' : ''}
               </option>
             ))}
           </select>

@@ -49,6 +49,7 @@ const runtimePkg = {
     express: rootPkg.dependencies.express,
     dotenv: rootPkg.dependencies.dotenv,
     zod: rootPkg.dependencies.zod,
+    'write-excel-file': rootPkg.dependencies['write-excel-file'],
   },
 };
 fs.writeFileSync(path.join(bundleDir, 'package.json'), JSON.stringify(runtimePkg, null, 2));

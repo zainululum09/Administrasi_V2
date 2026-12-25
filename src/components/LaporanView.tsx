@@ -1082,7 +1082,7 @@ export function LaporanView({ master, initialCategory = 'keseluruhan', onPrepare
                   Cari
                 </button>
                 <select value={tahun} onChange={(e) => setTahun(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5">
-                  {master.tahun_ajaran.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                  {master.tahun_ajaran.map((t) => <option key={t.id} value={t.id}>{t.label}{t.is_active ? ' (Aktif)' : ''}</option>)}
                 </select>
               </>
             )}
@@ -1093,7 +1093,7 @@ export function LaporanView({ master, initialCategory = 'keseluruhan', onPrepare
                   {kelasOptions.map((k) => <option key={k} value={k}>{k}</option>)}
                 </select>
                 <select value={tahun} onChange={(e) => setTahun(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5">
-                  {master.tahun_ajaran.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                  {master.tahun_ajaran.map((t) => <option key={t.id} value={t.id}>{t.label}{t.is_active ? ' (Aktif)' : ''}</option>)}
                 </select>
               </>
             )}
@@ -1136,7 +1136,7 @@ export function LaporanView({ master, initialCategory = 'keseluruhan', onPrepare
                   {kelasOptions.map((k) => <option key={k} value={k}>{k}</option>)}
                 </select>
                 <select value={tahun} onChange={(e) => setTahun(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5">
-                  {master.tahun_ajaran.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                  {master.tahun_ajaran.map((t) => <option key={t.id} value={t.id}>{t.label}{t.is_active ? ' (Aktif)' : ''}</option>)}
                 </select>
               </>
             )}
