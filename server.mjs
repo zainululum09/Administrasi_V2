@@ -264,6 +264,11 @@ function getDb() {
           is_active: j.is_active !== false
         }));
       }
+      if (Array.isArray(parsed.tahun_ajaran) && parsed.tahun_ajaran.length > 0) {
+        if (!parsed.tahun_ajaran.some((t) => t.is_active)) {
+          parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
+        }
+      }
       dbInstance = parsed;
       return dbInstance;
     } catch {
@@ -898,6 +903,14 @@ var LEGACY_TARGET_META = [
   { target: "pengeluaran", label: "Pengeluaran", adjustmentNote: "Menambahkan UUID, updated_at, dan antrean sync" },
   { target: "school_profile", label: "Profil Sekolah / Kop", adjustmentNote: "Memperbarui nama, alamat, telepon, kop kwitansi" }
 ];
+function isSiswaFilterActive(filter) {
+  if (!filter) return false;
+  if (filter.jenjang && filter.jenjang.some((j) => j.trim() !== "")) return true;
+  if (filter.angkatan && filter.angkatan.length > 0) return true;
+  if (typeof filter.angkatan_min === "number" && Number.isFinite(filter.angkatan_min)) return true;
+  if (typeof filter.angkatan_max === "number" && Number.isFinite(filter.angkatan_max)) return true;
+  return false;
+}
 var MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
 var MAX_REDIRECTS = 4;
 var SAFE_IDENT_RE = /^[a-zA-Z0-9_$-]+$/;
@@ -1360,10 +1373,10 @@ function parseSqlDump(sql) {
   while (i < len) {
     skipWhitespaceAndComments();
     if (i >= len) break;
-    const insertIdx = sql.slice(i, i + 25).search(/^INSERT\s+(?:IGNORE\s+)?INTO\s+/i);
+    const insertIdx = sql.slice(i, i + 45).search(/^(?:INSERT\s+(?:LOW_PRIORITY\s+|DELAYED\s+|HIGH_PRIORITY\s+)?(?:IGNORE\s+)?|REPLACE\s+(?:LOW_PRIORITY\s+|DELAYED\s+)?)INTO\s+/i);
     if (insertIdx === 0) {
-      const headerMatch = /^INSERT\s+(?:IGNORE\s+)?INTO\s+(?:`([^`]+)`|([a-zA-Z0-9_$-]+))(?:\.`?([^`\s(]+)`?)?\s*(?:\(([^)]*)\))?\s*VALUES\s*/i.exec(
-        sql.slice(i, i + 4e3)
+      const headerMatch = /^(?:INSERT\s+(?:LOW_PRIORITY\s+|DELAYED\s+|HIGH_PRIORITY\s+)?(?:IGNORE\s+)?|REPLACE\s+(?:LOW_PRIORITY\s+|DELAYED\s+)?)INTO\s+(?:`([^`]+)`|([a-zA-Z0-9_$-]+))(?:\.`?([^`\s(]+)`?)?\s*(?:\(([^)]*)\))?\s*VALUES\s*/i.exec(
+        sql.slice(i, i + 8e3)
       );
       if (headerMatch) {
         const tableName = (headerMatch[3] || headerMatch[1] || headerMatch[2] || "").trim();
@@ -1481,6 +1494,95 @@ function parseAnyDump(content) {
   }
   return { format: "sql", tables: parseSqlDump(trimmed) };
 }
+var SISWA_NIS_KEYS = ["nis", "nisn", "id_siswa", "no_induk", "siswa_id", "id_sis"];
+var SISWA_NAMA_KEYS = ["nama", "nama_siswa", "nm_siswa", "nama_lengkap"];
+var SISWA_JENJANG_KEYS = [
+  "id_jenjang",
+  "jenjang",
+  "unit",
+  "kode_jenjang",
+  "kd_jenjang",
+  "jenjang_id",
+  "id_unit",
+  "kode_unit",
+  "nama_jenjang",
+  "id_sekolah",
+  "sekolah",
+  "tingkat",
+  "jurusan",
+  "jenjang_pendidikan"
+];
+var SISWA_ANGKATAN_KEYS = [
+  "angkatan",
+  "thn_masuk",
+  "tahun_masuk",
+  "th_masuk",
+  "thn_angkatan",
+  "tahun_angkatan",
+  "id_angkatan",
+  "angkatan_siswa",
+  "tahun_ajaran",
+  "thn_ajaran",
+  "id_tahun",
+  "tapel",
+  "periode"
+];
+var KELAS_NAMA_KEYS = [
+  "nama_kelas",
+  "kelas",
+  "ket_kelas",
+  "rombel",
+  "nama_rombel",
+  "id_kelas",
+  "kode_kelas",
+  "kd_kelas",
+  "kls",
+  "kelas_siswa"
+];
+function getTableRows(parsedMap, tableName) {
+  const exact = parsedMap.get(tableName);
+  if (exact) return exact;
+  const lower = tableName.trim().toLowerCase();
+  for (const [k, v] of parsedMap.entries()) {
+    if (k.trim().toLowerCase() === lower) return v;
+  }
+  return void 0;
+}
+function normalizeNisKey(raw) {
+  return raw.trim().slice(0, 30);
+}
+function parseYearFromAny(raw) {
+  if (raw === void 0 || raw === null) return 0;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const n = Math.round(raw);
+    if (n > 1990 && n < 2100) return n;
+    if (n >= 0 && n <= 99) return 2e3 + n;
+    return 0;
+  }
+  const s = String(raw).trim();
+  if (!s || s.toLowerCase() === "null") return 0;
+  const y4 = /\b(199\d|20\d{2}|2100)\b/.exec(s);
+  if (y4) return Number(y4[1]);
+  const th = /^(?:TH)?(\d{2})(\d{2})$/i.exec(s);
+  if (th) {
+    const startYr = 2e3 + Number(th[1]);
+    if (startYr > 1990 && startYr < 2100) return startYr;
+  }
+  if (/^\d{2}$/.test(s)) {
+    const yr = 2e3 + Number(s);
+    if (yr > 1990 && yr < 2100) return yr;
+  }
+  const any4 = /(199\d|20\d{2})/.exec(s);
+  if (any4) return Number(any4[1]);
+  return 0;
+}
+function pickYear(row, keys, fallback = 0) {
+  for (const k of keys) {
+    const yr = parseYearFromAny(row.get(k));
+    if (yr > 1990 && yr < 2100) return yr;
+  }
+  return fallback;
+}
 function pickStr(row, keys) {
   for (const k of keys) {
     const v = row.get(k);
@@ -1585,7 +1687,26 @@ function normalizeTahunId(raw, fallbackId) {
   if (yr) return `TH${yr[1].slice(2)}${yr[2].slice(2)}`;
   return s.slice(0, 12).toUpperCase().replace(/[^A-Z0-9_-]/g, "");
 }
-function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueForCloud = false) {
+function extractSiswaFilterOptions(parsedMap, mappings) {
+  const jenjangSet = /* @__PURE__ */ new Set();
+  const angkatanSet = /* @__PURE__ */ new Set();
+  const targetNames = mappings ? mappings.filter((m) => m.target === "siswa").map((m) => m.name) : [...parsedMap.keys()].filter((name) => suggestTargetForTable(name) === "siswa");
+  for (const name of targetNames) {
+    const rows = getTableRows(parsedMap, name);
+    if (!rows) continue;
+    for (const r of rows) {
+      const rawJ = pickStr(r, SISWA_JENJANG_KEYS);
+      if (rawJ) jenjangSet.add(rawJ);
+      const rawA = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
+      if (rawA > 1990 && rawA < 2100) angkatanSet.add(rawA);
+    }
+  }
+  return {
+    jenjang: [...jenjangSet].sort((a, b) => a.localeCompare(b, "id")),
+    angkatan: [...angkatanSet].sort((a, b) => b - a)
+  };
+}
+function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueForCloud = false, siswaFilter) {
   const db = getDb();
   const ts = (/* @__PURE__ */ new Date()).toISOString();
   const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || "TH2627";
@@ -1600,17 +1721,96 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
   const resolveJenjangId = (raw) => {
     const clean = raw.trim();
     if (!clean) return db.jenjang[0]?.id || "J01";
-    if (jenjangIdMap.has(clean.toUpperCase())) return jenjangIdMap.get(clean.toUpperCase());
-    const byName = jenjangNameMap.get(clean.toLowerCase());
+    const upper = clean.toUpperCase();
+    if (jenjangIdMap.has(upper)) return jenjangIdMap.get(upper);
+    if (/^\d{1,2}$/.test(clean)) {
+      const padded = `J${clean.padStart(2, "0")}`;
+      if (jenjangIdMap.has(padded)) return jenjangIdMap.get(padded);
+    }
+    const jNumMatch = /^J0*(\d{1,2})$/i.exec(clean);
+    if (jNumMatch) {
+      const padded = `J${jNumMatch[1].padStart(2, "0")}`;
+      if (jenjangIdMap.has(padded)) return jenjangIdMap.get(padded);
+    }
+    const lower = clean.toLowerCase();
+    const byName = jenjangNameMap.get(lower);
     if (byName) return byName;
     for (const j of db.jenjang) {
-      if (j.nama.toLowerCase().includes(clean.toLowerCase())) return j.id;
+      const jNameLower = j.nama.toLowerCase();
+      const wordRe = new RegExp(`(^|[^a-z0-9])${lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i");
+      if (wordRe.test(jNameLower)) return j.id;
     }
-    return clean.slice(0, 10).toUpperCase();
+    return upper.slice(0, 10);
   };
-  for (const item of mappings) {
+  const jenjangNumericKey = (val) => {
+    const m = /^j?0*(\d{1,2})$/i.exec(val.trim());
+    return m ? `num:${Number(m[1])}` : null;
+  };
+  const filterActive = isSiswaFilterActive(siswaFilter);
+  const filterJenjangRaw = (siswaFilter?.jenjang || []).map((j) => j.trim().toLowerCase()).filter(Boolean);
+  const filterJenjangSet = new Set(filterJenjangRaw);
+  const filterJenjangNumericSet = /* @__PURE__ */ new Set();
+  const filterJenjangResolvedNames = /* @__PURE__ */ new Set();
+  for (const fj of filterJenjangRaw) {
+    const numKey = jenjangNumericKey(fj);
+    if (numKey) filterJenjangNumericSet.add(numKey);
+    const matchedDb = db.jenjang.find(
+      (j) => j.id.toLowerCase() === fj || j.nama.toLowerCase() === fj || numKey !== null && jenjangNumericKey(j.id) === numKey
+    );
+    if (matchedDb) {
+      filterJenjangSet.add(matchedDb.id.toLowerCase());
+      filterJenjangResolvedNames.add(matchedDb.nama.trim().toLowerCase());
+      const mNum = jenjangNumericKey(matchedDb.id);
+      if (mNum) filterJenjangNumericSet.add(mNum);
+    }
+  }
+  const filterAngkatanSet = new Set(
+    (siswaFilter?.angkatan || []).filter((n) => Number.isFinite(n))
+  );
+  const filterAngkatanMin = typeof siswaFilter?.angkatan_min === "number" && Number.isFinite(siswaFilter.angkatan_min) ? siswaFilter.angkatan_min : null;
+  const filterAngkatanMax = typeof siswaFilter?.angkatan_max === "number" && Number.isFinite(siswaFilter.angkatan_max) ? siswaFilter.angkatan_max : null;
+  const filterRelated = Boolean(filterActive && siswaFilter?.filter_related);
+  const hasSiswaTableSelected = mappings.some((m) => m.target === "siswa");
+  const existingSiswaNis = new Set(db.siswa.map((s) => normalizeNisKey(s.nis)));
+  const keptSiswaNis = /* @__PURE__ */ new Set();
+  const filteredOutSiswaNis = /* @__PURE__ */ new Set();
+  const matchesSiswaFilter = (rawJenjang, resolvedId, angkatan) => {
+    if (!filterActive) return true;
+    if (filterJenjangSet.size > 0) {
+      const rawLower = rawJenjang.trim().toLowerCase();
+      const idLower = resolvedId.trim().toLowerCase();
+      const resolvedName = (db.jenjang.find((j) => j.id.toLowerCase() === idLower)?.nama || "").trim().toLowerCase();
+      const rawNum = jenjangNumericKey(rawLower);
+      const idNum = jenjangNumericKey(idLower);
+      const jenjangMatched = rawLower !== "" && filterJenjangSet.has(rawLower) || idLower !== "" && filterJenjangSet.has(idLower) || resolvedName !== "" && filterJenjangSet.has(resolvedName) || rawNum !== null && filterJenjangNumericSet.has(rawNum) || idNum !== null && filterJenjangNumericSet.has(idNum) || rawLower !== "" && filterJenjangResolvedNames.has(rawLower) || rawLower !== "" && [...filterJenjangResolvedNames].some((fn) => {
+        const esc = rawLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`, "i").test(fn);
+      }) || resolvedName !== "" && [...filterJenjangResolvedNames].some((fn) => fn === resolvedName);
+      if (!jenjangMatched) return false;
+    }
+    if (filterAngkatanSet.size > 0 && !filterAngkatanSet.has(angkatan)) {
+      return false;
+    }
+    if (filterAngkatanMin !== null && angkatan < filterAngkatanMin) {
+      return false;
+    }
+    if (filterAngkatanMax !== null && angkatan > filterAngkatanMax) {
+      return false;
+    }
+    return true;
+  };
+  const orderedMappings = [...mappings].sort((a, b) => {
+    const rank = (t) => {
+      if (t === "jenjang" || t === "tahun_ajaran" || t === "jenis_bayar" || t === "jenis_masuk" || t === "jenis_keluar") return 0;
+      if (t === "siswa") return 1;
+      if (t === "kelas_siswa" || t === "pembayaran") return 2;
+      return 3;
+    };
+    return rank(a.target) - rank(b.target);
+  });
+  for (const item of orderedMappings) {
     if (item.target === "skip") continue;
-    const rows = parsedMap.get(item.name);
+    const rows = getTableRows(parsedMap, item.name);
     if (!rows) {
       warnings.push(`Tabel "${item.name}" tidak ditemukan dalam hasil ekspor.`);
       continue;
@@ -1722,25 +1922,41 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
       }
     } else if (item.target === "siswa") {
       addAdj("Kolom orang tua/alamat/foto lama yang tidak digunakan otomatis dirampingkan");
+      let filteredOutCount = 0;
+      let missingKeyCount = 0;
+      const seenJenjangSample = /* @__PURE__ */ new Set();
+      const seenAngkatanSample = /* @__PURE__ */ new Set();
       for (const r of rows) {
-        const nis = pickStr(r, ["nis", "nisn", "id_siswa", "no_induk"]);
-        const nama = pickStr(r, ["nama", "nama_siswa", "nm_siswa", "nama_lengkap"]);
+        const nis = pickStr(r, SISWA_NIS_KEYS);
+        const nama = pickStr(r, SISWA_NAMA_KEYS);
         if (!nis || !nama) {
+          missingKeyCount++;
           summary.skipped++;
           continue;
         }
-        const rawJenjang = pickStr(r, ["id_jenjang", "jenjang", "unit", "kode_jenjang"]);
+        const rawJenjang = pickStr(r, SISWA_JENJANG_KEYS);
         const idJenjang = resolveJenjangId(rawJenjang);
-        const kelas = pickStr(r, ["kelas", "nama_kelas", "ket_kelas", "rombel"]) || "-";
+        const kelas = pickStr(r, KELAS_NAMA_KEYS) || "-";
         const sppNominal = pickNum(r, ["spp_nominal", "spp", "nominal_spp", "biaya_spp", "iuran"], 0);
-        const angkatanRaw = pickNum(r, ["angkatan", "thn_masuk", "tahun_masuk"], (/* @__PURE__ */ new Date()).getFullYear());
-        const angkatan = angkatanRaw > 1990 && angkatanRaw < 2100 ? angkatanRaw : (/* @__PURE__ */ new Date()).getFullYear();
+        const rawAngkatanVal = pickStr(r, SISWA_ANGKATAN_KEYS);
+        const angkatanParsed = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
+        const angkatan = angkatanParsed > 1990 && angkatanParsed < 2100 ? angkatanParsed : (/* @__PURE__ */ new Date()).getFullYear();
+        if (seenJenjangSample.size < 8) seenJenjangSample.add(rawJenjang || "(kosong)");
+        if (seenAngkatanSample.size < 8) seenAngkatanSample.add(rawAngkatanVal || "(kosong)");
+        const trimmedNis = normalizeNisKey(nis);
+        if (filterActive && !matchesSiswaFilter(rawJenjang, idJenjang, angkatan)) {
+          filteredOutSiswaNis.add(trimmedNis);
+          filteredOutCount++;
+          summary.skipped++;
+          continue;
+        }
+        keptSiswaNis.add(trimmedNis);
         const ttl = pickStr(r, ["ttl", "tempat_tgl_lahir", "tgl_lahir"]);
         const kelRaw = pickStr(r, ["kelamin", "jk", "jenis_kelamin", "gender"]).toUpperCase();
         const kelamin = kelRaw.startsWith("L") ? "L" : kelRaw.startsWith("P") || kelRaw.startsWith("W") ? "P" : "";
         const createdAt = normalizeDate(pickStr(r, ["created_at", "tgl_daftar", "tgl_input"]));
         const rec = {
-          nis: nis.slice(0, 30),
+          nis: trimmedNis,
           nama: nama.slice(0, 120),
           id_jenjang: idJenjang,
           kelas: kelas.slice(0, 40),
@@ -1762,20 +1978,43 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
         }
         if (enqueueForCloud) enqueueSync("siswa", rec.nis, "upsert", rec);
       }
+      if (missingKeyCount > 0) {
+        addAdj(`${missingKeyCount} baris siswa dilewati karena kolom NIS/nama kosong`);
+      }
+      if (filteredOutCount > 0) {
+        addAdj(`${filteredOutCount} siswa dilewati karena tidak sesuai filter Jenjang/Angkatan`);
+      }
+      if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
+        const sampleCols = [...rows[0].keys()].slice(0, 12).join(", ");
+        const jSample = [...seenJenjangSample].join(", ") || "-";
+        const aSample = [...seenAngkatanSample].join(", ") || "-";
+        warnings.push(
+          `Tabel "${item.name}": 0 siswa lolos impor. Nilai jenjang terdeteksi: [${jSample}], angkatan: [${aSample}]. Kolom sumber: [${sampleCols}].`
+        );
+      }
     } else if (item.target === "kelas_siswa") {
+      let relatedSkipped = 0;
+      let missingKeyCount = 0;
       for (const r of rows) {
-        const nis = pickStr(r, ["nis", "id_siswa", "no_induk"]);
-        const namaKelas = pickStr(r, ["nama_kelas", "kelas", "ket_kelas", "rombel"]);
+        const nis = pickStr(r, SISWA_NIS_KEYS);
+        const namaKelas = pickStr(r, KELAS_NAMA_KEYS);
         if (!nis || !namaKelas) {
+          missingKeyCount++;
+          summary.skipped++;
+          continue;
+        }
+        const trimmedNis = normalizeNisKey(nis);
+        if (filterRelated && (filteredOutSiswaNis.has(trimmedNis) || hasSiswaTableSelected && !keptSiswaNis.has(trimmedNis) && !existingSiswaNis.has(trimmedNis))) {
+          relatedSkipped++;
           summary.skipped++;
           continue;
         }
         const idTahun = normalizeTahunId(pickStr(r, ["id_tahun", "tahun", "tapel", "tahun_ajaran"]), activeTa);
         const tglUpload = normalizeDate(pickStr(r, ["tgl_upload", "tanggal", "created_at"]));
-        const id = pickStr(r, ["id"]) || stableId("ks", `${nis}|${idTahun}`);
+        const id = pickStr(r, ["id"]) || stableId("ks", `${trimmedNis}|${idTahun}`);
         const rec = {
           id,
-          nis: nis.slice(0, 30),
+          nis: trimmedNis,
           id_tahun: idTahun,
           nama_kelas: namaKelas.slice(0, 40),
           tgl_upload: tglUpload,
@@ -1792,18 +2031,37 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
         }
         if (enqueueForCloud) enqueueSync("kelas_siswa", rec.id, "upsert", rec);
       }
+      if (missingKeyCount > 0) {
+        addAdj(`${missingKeyCount} baris mapping dilewati karena kolom NIS/kelas kosong`);
+      }
+      if (relatedSkipped > 0) {
+        addAdj(`${relatedSkipped} mapping kelas dilewati mengikuti filter siswa`);
+      }
+      if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
+        const sampleCols = [...rows[0].keys()].slice(0, 12).join(", ");
+        warnings.push(
+          `Tabel "${item.name}": 0 mapping kelas lolos impor${relatedSkipped > 0 ? " (semua tersaring filter siswa)" : ""}. Kolom sumber: [${sampleCols}].`
+        );
+      }
     } else if (item.target === "pembayaran") {
       const siswaByNis = new Map(db.siswa.map((s) => [s.nis, s]));
       let unifiedSpCount = 0;
+      let relatedSkipped = 0;
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
-        const nis = pickStr(r, ["nis", "id_siswa", "no_induk"]);
+        const nis = pickStr(r, SISWA_NIS_KEYS);
         const nominal = pickNum(r, ["nominal", "jumlah", "bayar", "total"], 0);
         if (!nis || nominal <= 0) {
           summary.skipped++;
           continue;
         }
-        const siswa = siswaByNis.get(nis);
+        const trimmedNis = normalizeNisKey(nis);
+        if (filterRelated && (filteredOutSiswaNis.has(trimmedNis) || hasSiswaTableSelected && !keptSiswaNis.has(trimmedNis) && !existingSiswaNis.has(trimmedNis))) {
+          relatedSkipped++;
+          summary.skipped++;
+          continue;
+        }
+        const siswa = siswaByNis.get(trimmedNis) || siswaByNis.get(nis);
         const rawJenis = pickStr(r, ["jenis", "id_jenis", "kd_bayar", "jenis_bayar", "kode_bayar"]) || (item.name.toLowerCase().includes("spp") ? "SPP" : "LAIN");
         let jenis = rawJenis.trim().toUpperCase();
         if (jenis === "SP") {
@@ -1855,6 +2113,9 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
       }
       if (unifiedSpCount > 0) {
         addAdj(`${unifiedSpCount} transaksi berkode SP lama disatukan ke kode SPP`);
+      }
+      if (relatedSkipped > 0) {
+        addAdj(`${relatedSkipped} transaksi pembayaran dilewati mengikuti filter siswa`);
       }
     } else if (item.target === "pemasukan" || item.target === "pengeluaran") {
       const list = item.target === "pemasukan" ? db.pemasukan : db.pengeluaran;
@@ -1919,11 +2180,17 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
     summaries.push(summary);
   }
   const tableSummaryTxt = summaries.map((s) => `${s.source_table}\u2192${s.target} (+${s.inserted}/~${s.updated})`).join(", ");
+  const filterNoteParts = [];
+  if (filterJenjangSet.size > 0) filterNoteParts.push(`jenjang=${[...filterJenjangSet].join("/")}`);
+  if (filterAngkatanSet.size > 0) filterNoteParts.push(`angkatan=${[...filterAngkatanSet].sort().join("/")}`);
+  if (filterAngkatanMin !== null) filterNoteParts.push(`min=${filterAngkatanMin}`);
+  if (filterAngkatanMax !== null) filterNoteParts.push(`max=${filterAngkatanMax}`);
+  const filterSuffix = filterNoteParts.length > 0 ? ` (filter: ${filterNoteParts.join(", ")})` : "";
   writeAudit(
     actor,
     source === "phpmyadmin" ? "LEGACY_PULL" : "LEGACY_IMPORT_DUMP",
     "migrasi",
-    `Penarikan data lama (${source}): ${totalInserted} baru, ${totalUpdated} diperbarui, ${totalSkipped} dilewati [${tableSummaryTxt || "kosong"}]`
+    `Penarikan data lama (${source}): ${totalInserted} baru, ${totalUpdated} diperbarui, ${totalSkipped} dilewati${filterSuffix} [${tableSummaryTxt || "kosong"}]`
   );
   saveDb();
   return {
@@ -2260,21 +2527,25 @@ app.post("/api/master/:type", requireAuth, requireRoles("superadmin", "admin"), 
   if (type === "tahun_ajaran") {
     const parsed = z.object({ id: z.string().min(3).max(12), label: z.string().min(4).max(30), is_active: z.boolean().optional() }).safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ error: "Data tahun ajaran tidak valid." });
+    const hasAnyActive = db.tahun_ajaran.some((t) => t.is_active && t.id !== parsed.data.id.trim().toUpperCase());
     const rec = {
       id: parsed.data.id.trim().toUpperCase(),
       label: parsed.data.label.trim(),
-      is_active: Boolean(parsed.data.is_active)
+      is_active: parsed.data.is_active !== void 0 ? Boolean(parsed.data.is_active) : !hasAnyActive
     };
+    if (!rec.is_active && !hasAnyActive) {
+      rec.is_active = true;
+    }
     if (rec.is_active) {
       db.tahun_ajaran.forEach((t) => {
-        t.is_active = false;
+        if (t.id !== rec.id) t.is_active = false;
       });
     }
     const idx = db.tahun_ajaran.findIndex((t) => t.id === rec.id);
     if (idx >= 0) db.tahun_ajaran[idx] = rec;
     else db.tahun_ajaran.push(rec);
     enqueueSync("tahun_ajaran", rec.id, "upsert", rec);
-    writeAudit(req.auth, idx >= 0 ? "UPDATE" : "CREATE", "tahun_ajaran", `${rec.id} - ${rec.label}`);
+    writeAudit(req.auth, idx >= 0 ? "UPDATE" : "CREATE", "tahun_ajaran", `${rec.id} - ${rec.label}${rec.is_active ? " (Aktif)" : ""}`);
     saveDb();
     return void res.json(rec);
   }
@@ -2321,12 +2592,43 @@ app.patch("/api/master/jenjang/:id/toggle", requireAuth, requireRoles("superadmi
   saveDb();
   res.json(target);
 });
+app.patch("/api/master/tahun_ajaran/:id/activate", requireAuth, requireRoles("superadmin", "admin"), (req, res) => {
+  const id = req.params.id.trim().toUpperCase();
+  const db = getDb();
+  const target = db.tahun_ajaran.find((t) => t.id.toUpperCase() === id);
+  if (!target) {
+    res.status(404).json({ error: "Tahun ajaran tidak ditemukan." });
+    return;
+  }
+  db.tahun_ajaran.forEach((t) => {
+    const nextActive = t.id === target.id;
+    if (t.is_active !== nextActive) {
+      t.is_active = nextActive;
+      enqueueSync("tahun_ajaran", t.id, "upsert", t);
+    }
+  });
+  writeAudit(
+    req.auth,
+    "ACTIVATE_TA",
+    "tahun_ajaran",
+    `Menjadikan ${target.id} (${target.label}) sebagai Tahun Ajaran Aktif (default transaksi).`
+  );
+  saveDb();
+  res.json(target);
+});
 app.delete("/api/master/:type/:id", requireAuth, requireRoles("superadmin", "admin"), (req, res) => {
   const { type, id } = req.params;
   const db = getDb();
   if (type === "jenis_bayar" && id === "SPP") {
     res.status(400).json({ error: "Kode SPP adalah pos utama dan tidak boleh dihapus." });
     return;
+  }
+  if (type === "tahun_ajaran") {
+    const target = db.tahun_ajaran.find((t) => t.id === id);
+    if (target?.is_active) {
+      res.status(400).json({ error: "Tahun ajaran aktif tidak boleh dihapus. Aktifkan tahun ajaran lain terlebih dahulu." });
+      return;
+    }
   }
   const allowed = ["jenjang", "tahun_ajaran", "jenis_bayar", "jenis_masuk", "jenis_keluar"];
   if (!allowed.includes(type)) {
@@ -3731,14 +4033,24 @@ app.post("/api/legacy/inspect", requireAuth, requireRoles("superadmin"), async (
     });
   }
 });
+var siswaFilterSchema = z.object({
+  jenjang: z.array(z.string().trim().max(100)).max(100).nullable().optional(),
+  angkatan: z.array(z.coerce.number().int().min(1990).max(2100)).max(80).nullable().optional(),
+  angkatan_min: z.coerce.number().int().min(1990).max(2100).nullable().optional(),
+  angkatan_max: z.coerce.number().int().min(1990).max(2100).nullable().optional(),
+  filter_related: z.boolean().optional()
+}).nullable().optional();
 var legacyPullSchema = legacyCredsSchema.extend({
   mappings: z.array(legacyMappingItemSchema).min(1),
-  enqueue_cloud: z.boolean().optional().default(false)
+  enqueue_cloud: z.boolean().optional().default(false),
+  siswa_filter: siswaFilterSchema
 });
 app.post("/api/legacy/pull", requireAuth, requireRoles("superadmin"), async (req, res) => {
   const parsed = legacyPullSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "Parameter penarikan data tidak valid." });
+    const issue = parsed.error.issues[0];
+    const hint = issue ? ` (${issue.path.join(".") || "input"}: ${issue.message})` : "";
+    res.status(400).json({ error: `Parameter penarikan data tidak valid.${hint}` });
     return;
   }
   const activeMappings = parsed.data.mappings.filter((m) => m.target !== "skip");
@@ -3762,7 +4074,8 @@ app.post("/api/legacy/pull", requireAuth, requireRoles("superadmin"), async (req
       activeMappings.map((m) => ({ name: m.name, target: m.target })),
       "phpmyadmin",
       req.auth,
-      parsed.data.enqueue_cloud
+      parsed.data.enqueue_cloud,
+      parsed.data.siswa_filter ?? void 0
     );
     res.json(result);
   } catch (err) {
@@ -3803,7 +4116,8 @@ app.post(
         });
         return;
       }
-      res.json({ format, tables: discovered });
+      const siswaFilterOptions = extractSiswaFilterOptions(tables);
+      res.json({ format, tables: discovered, siswa_filter_options: siswaFilterOptions });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : "Gagal membaca file dump."
@@ -3814,7 +4128,8 @@ app.post(
 var legacyDumpImportSchema = z.object({
   content: z.string().min(10),
   mappings: z.array(legacyMappingItemSchema).min(1),
-  enqueue_cloud: z.boolean().optional().default(false)
+  enqueue_cloud: z.boolean().optional().default(false),
+  siswa_filter: siswaFilterSchema
 });
 app.post(
   "/api/legacy/import-dump",
@@ -3824,7 +4139,9 @@ app.post(
   (req, res) => {
     const parsed = legacyDumpImportSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: "Parameter impor dump tidak valid." });
+      const issue = parsed.error.issues[0];
+      const hint = issue ? ` (${issue.path.join(".") || "input"}: ${issue.message})` : "";
+      res.status(400).json({ error: `Parameter impor dump tidak valid.${hint}` });
       return;
     }
     const activeMappings = parsed.data.mappings.filter((m) => m.target !== "skip");
@@ -3839,7 +4156,8 @@ app.post(
         activeMappings.map((m) => ({ name: m.name, target: m.target })),
         "dump",
         req.auth,
-        parsed.data.enqueue_cloud
+        parsed.data.enqueue_cloud,
+        parsed.data.siswa_filter ?? void 0
       );
       res.json(result);
     } catch (err) {
@@ -3849,6 +4167,162 @@ app.post(
     }
   }
 );
+var TRUNCATABLE_TABLES = [
+  { key: "pembayaran", group: "transaksi", label: "Pembayaran Siswa (SPP & Lain)", desc: "Seluruh riwayat pembayaran SPP dan pos pembayaran lain." },
+  { key: "pemasukan", group: "transaksi", label: "Pemasukan Lain", desc: "Catatan pemasukan non-siswa (kas masuk)." },
+  { key: "pengeluaran", group: "transaksi", label: "Pengeluaran", desc: "Catatan belanja operasional & pengeluaran kas." },
+  { key: "receipt_seq", group: "transaksi", label: "Nomor Urut Kwitansi", desc: "Reset penghitung nomor struk KW-YYYYMMDD-XXXX ke awal." },
+  { key: "siswa", group: "operasional", label: "Data Siswa", desc: "Seluruh data induk siswa lokal." },
+  { key: "kelas_siswa", group: "operasional", label: "Mapping Kelas Siswa", desc: "Riwayat penempatan kelas siswa per tahun ajaran." },
+  { key: "sync_queue", group: "sistem", label: "Antrean Sinkronisasi", desc: "Daftar antrean kirim ke server cloud aaPanel." },
+  { key: "audit_logs", group: "sistem", label: "Audit Log", desc: "Riwayat aktivitas pengguna di aplikasi." },
+  { key: "jenis_bayar", group: "master", label: "Jenis Bayar (Non-SPP)", desc: "Mengosongkan pos lain; kode utama SPP tetap dipertahankan." },
+  { key: "jenis_masuk", group: "master", label: "Kategori Pemasukan", desc: "Daftar kode kategori pemasukan lain." },
+  { key: "jenis_keluar", group: "master", label: "Kategori Pengeluaran", desc: "Daftar kode kategori pengeluaran." },
+  { key: "jenjang", group: "master", label: "Jenjang Pendidikan", desc: "Daftar unit/jenjang pendidikan." },
+  { key: "tahun_ajaran", group: "master", label: "Tahun Ajaran (Non-Aktif)", desc: "Menghapus tahun ajaran non-aktif; tahun ajaran aktif tetap dipertahankan." }
+];
+var TRUNCATABLE_KEY_SET = new Set(TRUNCATABLE_TABLES.map((t) => t.key));
+function getTableCount(key) {
+  const db = getDb();
+  switch (key) {
+    case "pembayaran":
+      return db.pembayaran.length;
+    case "pemasukan":
+      return db.pemasukan.length;
+    case "pengeluaran":
+      return db.pengeluaran.length;
+    case "receipt_seq":
+      return Object.keys(db.receipt_seq).length;
+    case "siswa":
+      return db.siswa.length;
+    case "kelas_siswa":
+      return db.kelas_siswa.length;
+    case "sync_queue":
+      return db.sync_queue.length;
+    case "audit_logs":
+      return db.audit_logs.length;
+    case "jenis_bayar":
+      return db.jenis_bayar.filter((j) => j.id !== "SPP" && !j.is_spp).length;
+    case "jenis_masuk":
+      return db.jenis_masuk.length;
+    case "jenis_keluar":
+      return db.jenis_keluar.length;
+    case "jenjang":
+      return db.jenjang.length;
+    case "tahun_ajaran":
+      return db.tahun_ajaran.filter((t) => !t.is_active).length;
+  }
+}
+app.get("/api/admin/db-tables", requireAuth, requireRoles("superadmin"), (_req, res) => {
+  res.json(
+    TRUNCATABLE_TABLES.map((t) => ({
+      ...t,
+      count: getTableCount(t.key)
+    }))
+  );
+});
+var truncateSchema = z.object({
+  tables: z.array(z.string().min(1).max(40)).min(1),
+  confirm_text: z.string(),
+  password: z.string().min(1).max(200)
+});
+app.post("/api/admin/truncate-tables", requireAuth, requireRoles("superadmin"), (req, res) => {
+  const parsed = truncateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Pilih minimal satu tabel dan masukkan password Super Admin." });
+    return;
+  }
+  if (parsed.data.confirm_text.trim().toUpperCase() !== "KOSONGKAN") {
+    res.status(400).json({ error: "Ketik persis kata KOSONGKAN untuk mengonfirmasi penghapusan." });
+    return;
+  }
+  const db = getDb();
+  const user = db.users.find((u) => u.id === req.auth.userId);
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  let passOk = false;
+  if (user && verifyPassword(parsed.data.password, user.password_hash)) {
+    passOk = true;
+  } else if (envPass && req.auth.username === "superadmin") {
+    const a = Buffer.from(parsed.data.password);
+    const b = Buffer.from(envPass);
+    passOk = a.length === b.length && crypto4.timingSafeEqual(a, b);
+  }
+  if (!passOk) {
+    res.status(403).json({ error: "Password Super Admin tidak sesuai." });
+    return;
+  }
+  const selected = [...new Set(parsed.data.tables)].filter(
+    (k) => TRUNCATABLE_KEY_SET.has(k)
+  );
+  if (selected.length === 0) {
+    res.status(400).json({ error: "Tidak ada tabel valid yang dipilih." });
+    return;
+  }
+  const results = [];
+  let auditCleared = false;
+  for (const key of selected) {
+    const meta = TRUNCATABLE_TABLES.find((t) => t.key === key);
+    const before = getTableCount(key);
+    switch (key) {
+      case "pembayaran":
+        db.pembayaran = [];
+        break;
+      case "pemasukan":
+        db.pemasukan = [];
+        break;
+      case "pengeluaran":
+        db.pengeluaran = [];
+        break;
+      case "receipt_seq":
+        db.receipt_seq = {};
+        break;
+      case "siswa":
+        db.siswa = [];
+        break;
+      case "kelas_siswa":
+        db.kelas_siswa = [];
+        break;
+      case "sync_queue":
+        db.sync_queue = [];
+        break;
+      case "audit_logs":
+        db.audit_logs = [];
+        auditCleared = true;
+        break;
+      case "jenis_bayar":
+        db.jenis_bayar = db.jenis_bayar.filter((j) => j.id === "SPP" || j.is_spp);
+        break;
+      case "jenis_masuk":
+        db.jenis_masuk = [];
+        break;
+      case "jenis_keluar":
+        db.jenis_keluar = [];
+        break;
+      case "jenjang":
+        db.jenjang = [];
+        break;
+      case "tahun_ajaran":
+        db.tahun_ajaran = db.tahun_ajaran.filter((t) => t.is_active);
+        break;
+    }
+    results.push({ key, label: meta.label, removed: before });
+  }
+  const totalRemoved = results.reduce((sum, r) => sum + r.removed, 0);
+  const summaryTxt = results.map((r) => `${r.key} (${r.removed})`).join(", ");
+  writeAudit(
+    req.auth,
+    "TRUNCATE_DB",
+    "sistem",
+    auditCleared ? `Mengosongkan tabel termasuk audit_logs: ${summaryTxt}` : `Mengosongkan tabel DB: ${summaryTxt}`
+  );
+  saveDb();
+  res.json({
+    ok: true,
+    total_removed: totalRemoved,
+    tables: results
+  });
+});
 async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");

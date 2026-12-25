@@ -684,10 +684,10 @@ export function parseSqlDump(sql: string): ParsedDumpMap {
     skipWhitespaceAndComments();
     if (i >= len) break;
 
-    const insertIdx = sql.slice(i, i + 25).search(/^INSERT\s+(?:IGNORE\s+)?INTO\s+/i);
+    const insertIdx = sql.slice(i, i + 45).search(/^(?:INSERT\s+(?:LOW_PRIORITY\s+|DELAYED\s+|HIGH_PRIORITY\s+)?(?:IGNORE\s+)?|REPLACE\s+(?:LOW_PRIORITY\s+|DELAYED\s+)?)INTO\s+/i);
     if (insertIdx === 0) {
-      const headerMatch = /^INSERT\s+(?:IGNORE\s+)?INTO\s+(?:`([^`]+)`|([a-zA-Z0-9_$-]+))(?:\.`?([^`\s(]+)`?)?\s*(?:\(([^)]*)\))?\s*VALUES\s*/i.exec(
-        sql.slice(i, i + 4000)
+      const headerMatch = /^(?:INSERT\s+(?:LOW_PRIORITY\s+|DELAYED\s+|HIGH_PRIORITY\s+)?(?:IGNORE\s+)?|REPLACE\s+(?:LOW_PRIORITY\s+|DELAYED\s+)?)INTO\s+(?:`([^`]+)`|([a-zA-Z0-9_$-]+))(?:\.`?([^`\s(]+)`?)?\s*(?:\(([^)]*)\))?\s*VALUES\s*/i.exec(
+        sql.slice(i, i + 8000)
       );
       if (headerMatch) {
         const tableName = (headerMatch[3] || headerMatch[1] || headerMatch[2] || '').trim();
@@ -817,6 +817,104 @@ export function parseAnyDump(content: string): { format: 'sql' | 'json'; tables:
 }
 
 // ---------- Field Helpers ----------
+const SISWA_NIS_KEYS = ['nis', 'nisn', 'id_siswa', 'no_induk', 'siswa_id', 'id_sis'];
+const SISWA_NAMA_KEYS = ['nama', 'nama_siswa', 'nm_siswa', 'nama_lengkap'];
+const SISWA_JENJANG_KEYS = [
+  'id_jenjang',
+  'jenjang',
+  'unit',
+  'kode_jenjang',
+  'kd_jenjang',
+  'jenjang_id',
+  'id_unit',
+  'kode_unit',
+  'nama_jenjang',
+  'id_sekolah',
+  'sekolah',
+  'tingkat',
+  'jurusan',
+  'jenjang_pendidikan',
+];
+const SISWA_ANGKATAN_KEYS = [
+  'angkatan',
+  'thn_masuk',
+  'tahun_masuk',
+  'th_masuk',
+  'thn_angkatan',
+  'tahun_angkatan',
+  'id_angkatan',
+  'angkatan_siswa',
+  'tahun_ajaran',
+  'thn_ajaran',
+  'id_tahun',
+  'tapel',
+  'periode',
+];
+const KELAS_NAMA_KEYS = [
+  'nama_kelas',
+  'kelas',
+  'ket_kelas',
+  'rombel',
+  'nama_rombel',
+  'id_kelas',
+  'kode_kelas',
+  'kd_kelas',
+  'kls',
+  'kelas_siswa',
+];
+
+function getTableRows(parsedMap: ParsedDumpMap, tableName: string): Array<Map<string, string | number | null>> | undefined {
+  const exact = parsedMap.get(tableName);
+  if (exact) return exact;
+  const lower = tableName.trim().toLowerCase();
+  for (const [k, v] of parsedMap.entries()) {
+    if (k.trim().toLowerCase() === lower) return v;
+  }
+  return undefined;
+}
+
+function normalizeNisKey(raw: string): string {
+  return raw.trim().slice(0, 30);
+}
+
+function parseYearFromAny(raw: string | number | null | undefined): number {
+  if (raw === undefined || raw === null) return 0;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.round(raw);
+    if (n > 1990 && n < 2100) return n;
+    if (n >= 0 && n <= 99) return 2000 + n;
+    return 0;
+  }
+  const s = String(raw).trim();
+  if (!s || s.toLowerCase() === 'null') return 0;
+  // Match 4-digit year first (handles '2024', '2024/2025', '2024-2025', 'Angkatan 2024', '2024-07-15')
+  const y4 = /\b(199\d|20\d{2}|2100)\b/.exec(s);
+  if (y4) return Number(y4[1]);
+  // Match TH2425 / 2425 format
+  const th = /^(?:TH)?(\d{2})(\d{2})$/i.exec(s);
+  if (th) {
+    const startYr = 2000 + Number(th[1]);
+    if (startYr > 1990 && startYr < 2100) return startYr;
+  }
+  // Match bare 2-digit year like '24' or '25'
+  if (/^\d{2}$/.test(s)) {
+    const yr = 2000 + Number(s);
+    if (yr > 1990 && yr < 2100) return yr;
+  }
+  // Last fallback: any 4-digit year substring
+  const any4 = /(199\d|20\d{2})/.exec(s);
+  if (any4) return Number(any4[1]);
+  return 0;
+}
+
+function pickYear(row: Map<string, string | number | null>, keys: string[], fallback = 0): number {
+  for (const k of keys) {
+    const yr = parseYearFromAny(row.get(k));
+    if (yr > 1990 && yr < 2100) return yr;
+  }
+  return fallback;
+}
+
 function pickStr(row: Map<string, string | number | null>, keys: string[]): string {
   for (const k of keys) {
     const v = row.get(k);
@@ -930,12 +1028,12 @@ export function extractSiswaFilterOptions(
     : [...parsedMap.keys()].filter((name) => suggestTargetForTable(name) === 'siswa');
 
   for (const name of targetNames) {
-    const rows = parsedMap.get(name);
+    const rows = getTableRows(parsedMap, name);
     if (!rows) continue;
     for (const r of rows) {
-      const rawJ = pickStr(r, ['id_jenjang', 'jenjang', 'unit', 'kode_jenjang']);
+      const rawJ = pickStr(r, SISWA_JENJANG_KEYS);
       if (rawJ) jenjangSet.add(rawJ);
-      const rawA = pickNum(r, ['angkatan', 'thn_masuk', 'tahun_masuk'], 0);
+      const rawA = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
       if (rawA > 1990 && rawA < 2100) angkatanSet.add(rawA);
     }
   }
@@ -974,22 +1072,59 @@ export function normalizeAndImportTables(
   const resolveJenjangId = (raw: string): string => {
     const clean = raw.trim();
     if (!clean) return db.jenjang[0]?.id || 'J01';
-    if (jenjangIdMap.has(clean.toUpperCase())) return jenjangIdMap.get(clean.toUpperCase()) as string;
-    const byName = jenjangNameMap.get(clean.toLowerCase());
+    const upper = clean.toUpperCase();
+    if (jenjangIdMap.has(upper)) return jenjangIdMap.get(upper) as string;
+    // Handle numeric legacy jenjang codes like '1', '01', '2', '02' -> 'J01', 'J02'
+    if (/^\d{1,2}$/.test(clean)) {
+      const padded = `J${clean.padStart(2, '0')}`;
+      if (jenjangIdMap.has(padded)) return jenjangIdMap.get(padded) as string;
+    }
+    const jNumMatch = /^J0*(\d{1,2})$/i.exec(clean);
+    if (jNumMatch) {
+      const padded = `J${jNumMatch[1].padStart(2, '0')}`;
+      if (jenjangIdMap.has(padded)) return jenjangIdMap.get(padded) as string;
+    }
+    const lower = clean.toLowerCase();
+    const byName = jenjangNameMap.get(lower);
     if (byName) return byName;
     for (const j of db.jenjang) {
-      if (j.nama.toLowerCase().includes(clean.toLowerCase())) return j.id;
+      const jNameLower = j.nama.toLowerCase();
+      const wordRe = new RegExp(`(^|[^a-z0-9])${lower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`, 'i');
+      if (wordRe.test(jNameLower)) return j.id;
     }
-    return clean.slice(0, 10).toUpperCase();
+    return upper.slice(0, 10);
+  };
+
+  // Normalize jenjang token for symmetric matching (e.g. '02', '2', 'j02', 'J2' -> 'num:2')
+  const jenjangNumericKey = (val: string): string | null => {
+    const m = /^j?0*(\d{1,2})$/i.exec(val.trim());
+    return m ? `num:${Number(m[1])}` : null;
   };
 
   // Precompute active siswa filter predicates
   const filterActive = isSiswaFilterActive(siswaFilter);
-  const filterJenjangSet = new Set(
-    (siswaFilter?.jenjang || [])
-      .map((j) => j.trim().toLowerCase())
-      .filter(Boolean)
-  );
+  const filterJenjangRaw = (siswaFilter?.jenjang || [])
+    .map((j) => j.trim().toLowerCase())
+    .filter(Boolean);
+  const filterJenjangSet = new Set(filterJenjangRaw);
+  const filterJenjangNumericSet = new Set<string>();
+  const filterJenjangResolvedNames = new Set<string>();
+  for (const fj of filterJenjangRaw) {
+    const numKey = jenjangNumericKey(fj);
+    if (numKey) filterJenjangNumericSet.add(numKey);
+    const matchedDb = db.jenjang.find(
+      (j) =>
+        j.id.toLowerCase() === fj ||
+        j.nama.toLowerCase() === fj ||
+        (numKey !== null && jenjangNumericKey(j.id) === numKey)
+    );
+    if (matchedDb) {
+      filterJenjangSet.add(matchedDb.id.toLowerCase());
+      filterJenjangResolvedNames.add(matchedDb.nama.trim().toLowerCase());
+      const mNum = jenjangNumericKey(matchedDb.id);
+      if (mNum) filterJenjangNumericSet.add(mNum);
+    }
+  }
   const filterAngkatanSet = new Set(
     (siswaFilter?.angkatan || []).filter((n) => Number.isFinite(n))
   );
@@ -1003,7 +1138,7 @@ export function normalizeAndImportTables(
       : null;
   const filterRelated = Boolean(filterActive && siswaFilter?.filter_related);
   const hasSiswaTableSelected = mappings.some((m) => m.target === 'siswa');
-  const existingSiswaNis = new Set(db.siswa.map((s) => s.nis));
+  const existingSiswaNis = new Set(db.siswa.map((s) => normalizeNisKey(s.nis)));
   const keptSiswaNis = new Set<string>();
   const filteredOutSiswaNis = new Set<string>();
 
@@ -1013,15 +1148,23 @@ export function normalizeAndImportTables(
       const rawLower = rawJenjang.trim().toLowerCase();
       const idLower = resolvedId.trim().toLowerCase();
       const resolvedName = (db.jenjang.find((j) => j.id.toLowerCase() === idLower)?.nama || '').trim().toLowerCase();
+      const rawNum = jenjangNumericKey(rawLower);
+      const idNum = jenjangNumericKey(idLower);
+
       const jenjangMatched =
-        filterJenjangSet.has(rawLower) ||
-        filterJenjangSet.has(idLower) ||
+        (rawLower !== '' && filterJenjangSet.has(rawLower)) ||
+        (idLower !== '' && filterJenjangSet.has(idLower)) ||
         (resolvedName !== '' && filterJenjangSet.has(resolvedName)) ||
-        [...filterJenjangSet].some(
-          (f) =>
-            (resolvedName && (resolvedName.includes(f) || f.includes(resolvedName))) ||
-            (rawLower && rawLower.includes(f))
-        );
+        (rawNum !== null && filterJenjangNumericSet.has(rawNum)) ||
+        (idNum !== null && filterJenjangNumericSet.has(idNum)) ||
+        (rawLower !== '' && filterJenjangResolvedNames.has(rawLower)) ||
+        (rawLower !== '' &&
+          [...filterJenjangResolvedNames].some((fn) => {
+            const esc = rawLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`, 'i').test(fn);
+          })) ||
+        (resolvedName !== '' &&
+          [...filterJenjangResolvedNames].some((fn) => fn === resolvedName));
       if (!jenjangMatched) return false;
     }
     if (filterAngkatanSet.size > 0 && !filterAngkatanSet.has(angkatan)) {
@@ -1049,7 +1192,7 @@ export function normalizeAndImportTables(
 
   for (const item of orderedMappings) {
     if (item.target === 'skip') continue;
-    const rows = parsedMap.get(item.name);
+    const rows = getTableRows(parsedMap, item.name);
     if (!rows) {
       warnings.push(`Tabel "${item.name}" tidak ditemukan dalam hasil ekspor.`);
       continue;
@@ -1165,21 +1308,29 @@ export function normalizeAndImportTables(
     } else if (item.target === 'siswa') {
       addAdj('Kolom orang tua/alamat/foto lama yang tidak digunakan otomatis dirampingkan');
       let filteredOutCount = 0;
+      let missingKeyCount = 0;
+      const seenJenjangSample = new Set<string>();
+      const seenAngkatanSample = new Set<string>();
       for (const r of rows) {
-        const nis = pickStr(r, ['nis', 'nisn', 'id_siswa', 'no_induk']);
-        const nama = pickStr(r, ['nama', 'nama_siswa', 'nm_siswa', 'nama_lengkap']);
+        const nis = pickStr(r, SISWA_NIS_KEYS);
+        const nama = pickStr(r, SISWA_NAMA_KEYS);
         if (!nis || !nama) {
+          missingKeyCount++;
           summary.skipped++;
           continue;
         }
-        const rawJenjang = pickStr(r, ['id_jenjang', 'jenjang', 'unit', 'kode_jenjang']);
+        const rawJenjang = pickStr(r, SISWA_JENJANG_KEYS);
         const idJenjang = resolveJenjangId(rawJenjang);
-        const kelas = pickStr(r, ['kelas', 'nama_kelas', 'ket_kelas', 'rombel']) || '-';
+        const kelas = pickStr(r, KELAS_NAMA_KEYS) || '-';
         const sppNominal = pickNum(r, ['spp_nominal', 'spp', 'nominal_spp', 'biaya_spp', 'iuran'], 0);
-        const angkatanRaw = pickNum(r, ['angkatan', 'thn_masuk', 'tahun_masuk'], new Date().getFullYear());
-        const angkatan = angkatanRaw > 1990 && angkatanRaw < 2100 ? angkatanRaw : new Date().getFullYear();
+        const rawAngkatanVal = pickStr(r, SISWA_ANGKATAN_KEYS);
+        const angkatanParsed = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
+        const angkatan = angkatanParsed > 1990 && angkatanParsed < 2100 ? angkatanParsed : new Date().getFullYear();
 
-        const trimmedNis = nis.slice(0, 30);
+        if (seenJenjangSample.size < 8) seenJenjangSample.add(rawJenjang || '(kosong)');
+        if (seenAngkatanSample.size < 8) seenAngkatanSample.add(rawAngkatanVal || '(kosong)');
+
+        const trimmedNis = normalizeNisKey(nis);
         if (filterActive && !matchesSiswaFilter(rawJenjang, idJenjang, angkatan)) {
           filteredOutSiswaNis.add(trimmedNis);
           filteredOutCount++;
@@ -1217,19 +1368,32 @@ export function normalizeAndImportTables(
         }
         if (enqueueForCloud) enqueueSync('siswa', rec.nis, 'upsert', rec as unknown as Record<string, unknown>);
       }
+      if (missingKeyCount > 0) {
+        addAdj(`${missingKeyCount} baris siswa dilewati karena kolom NIS/nama kosong`);
+      }
       if (filteredOutCount > 0) {
         addAdj(`${filteredOutCount} siswa dilewati karena tidak sesuai filter Jenjang/Angkatan`);
       }
+      if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
+        const sampleCols = [...rows[0].keys()].slice(0, 12).join(', ');
+        const jSample = [...seenJenjangSample].join(', ') || '-';
+        const aSample = [...seenAngkatanSample].join(', ') || '-';
+        warnings.push(
+          `Tabel "${item.name}": 0 siswa lolos impor. Nilai jenjang terdeteksi: [${jSample}], angkatan: [${aSample}]. Kolom sumber: [${sampleCols}].`
+        );
+      }
     } else if (item.target === 'kelas_siswa') {
       let relatedSkipped = 0;
+      let missingKeyCount = 0;
       for (const r of rows) {
-        const nis = pickStr(r, ['nis', 'id_siswa', 'no_induk']);
-        const namaKelas = pickStr(r, ['nama_kelas', 'kelas', 'ket_kelas', 'rombel']);
+        const nis = pickStr(r, SISWA_NIS_KEYS);
+        const namaKelas = pickStr(r, KELAS_NAMA_KEYS);
         if (!nis || !namaKelas) {
+          missingKeyCount++;
           summary.skipped++;
           continue;
         }
-        const trimmedNis = nis.slice(0, 30);
+        const trimmedNis = normalizeNisKey(nis);
         if (
           filterRelated &&
           (filteredOutSiswaNis.has(trimmedNis) ||
@@ -1241,7 +1405,7 @@ export function normalizeAndImportTables(
         }
         const idTahun = normalizeTahunId(pickStr(r, ['id_tahun', 'tahun', 'tapel', 'tahun_ajaran']), activeTa);
         const tglUpload = normalizeDate(pickStr(r, ['tgl_upload', 'tanggal', 'created_at']));
-        const id = pickStr(r, ['id']) || stableId('ks', `${nis}|${idTahun}`);
+        const id = pickStr(r, ['id']) || stableId('ks', `${trimmedNis}|${idTahun}`);
         const rec: KelasSiswa = {
           id,
           nis: trimmedNis,
@@ -1261,8 +1425,17 @@ export function normalizeAndImportTables(
         }
         if (enqueueForCloud) enqueueSync('kelas_siswa', rec.id, 'upsert', rec as unknown as Record<string, unknown>);
       }
+      if (missingKeyCount > 0) {
+        addAdj(`${missingKeyCount} baris mapping dilewati karena kolom NIS/kelas kosong`);
+      }
       if (relatedSkipped > 0) {
         addAdj(`${relatedSkipped} mapping kelas dilewati mengikuti filter siswa`);
+      }
+      if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
+        const sampleCols = [...rows[0].keys()].slice(0, 12).join(', ');
+        warnings.push(
+          `Tabel "${item.name}": 0 mapping kelas lolos impor${relatedSkipped > 0 ? ' (semua tersaring filter siswa)' : ''}. Kolom sumber: [${sampleCols}].`
+        );
       }
     } else if (item.target === 'pembayaran') {
       const siswaByNis = new Map(db.siswa.map((s) => [s.nis, s]));
@@ -1270,13 +1443,13 @@ export function normalizeAndImportTables(
       let relatedSkipped = 0;
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
-        const nis = pickStr(r, ['nis', 'id_siswa', 'no_induk']);
+        const nis = pickStr(r, SISWA_NIS_KEYS);
         const nominal = pickNum(r, ['nominal', 'jumlah', 'bayar', 'total'], 0);
         if (!nis || nominal <= 0) {
           summary.skipped++;
           continue;
         }
-        const trimmedNis = nis.slice(0, 30);
+        const trimmedNis = normalizeNisKey(nis);
         if (
           filterRelated &&
           (filteredOutSiswaNis.has(trimmedNis) ||

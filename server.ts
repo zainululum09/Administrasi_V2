@@ -2158,12 +2158,13 @@ app.post('/api/legacy/inspect', requireAuth, requireRoles('superadmin'), async (
 
 const siswaFilterSchema = z
   .object({
-    jenjang: z.array(z.string().trim().max(40)).max(50).optional(),
-    angkatan: z.array(z.number().int().min(1990).max(2100)).max(60).optional(),
-    angkatan_min: z.number().int().min(1990).max(2100).nullable().optional(),
-    angkatan_max: z.number().int().min(1990).max(2100).nullable().optional(),
+    jenjang: z.array(z.string().trim().max(100)).max(100).nullable().optional(),
+    angkatan: z.array(z.coerce.number().int().min(1990).max(2100)).max(80).nullable().optional(),
+    angkatan_min: z.coerce.number().int().min(1990).max(2100).nullable().optional(),
+    angkatan_max: z.coerce.number().int().min(1990).max(2100).nullable().optional(),
     filter_related: z.boolean().optional(),
   })
+  .nullable()
   .optional();
 
 const legacyPullSchema = legacyCredsSchema.extend({
@@ -2175,7 +2176,9 @@ const legacyPullSchema = legacyCredsSchema.extend({
 app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req, res) => {
   const parsed = legacyPullSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Parameter penarikan data tidak valid.' });
+    const issue = parsed.error.issues[0];
+    const hint = issue ? ` (${issue.path.join('.') || 'input'}: ${issue.message})` : '';
+    res.status(400).json({ error: `Parameter penarikan data tidak valid.${hint}` });
     return;
   }
   const activeMappings = parsed.data.mappings.filter((m) => m.target !== 'skip');
@@ -2200,7 +2203,7 @@ app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req
       'phpmyadmin',
       req.auth!,
       parsed.data.enqueue_cloud,
-      parsed.data.siswa_filter as SiswaImportFilter | undefined
+      (parsed.data.siswa_filter as SiswaImportFilter | null | undefined) ?? undefined
     );
     res.json(result);
   } catch (err) {
@@ -2268,7 +2271,9 @@ app.post(
   (req, res) => {
     const parsed = legacyDumpImportSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Parameter impor dump tidak valid.' });
+      const issue = parsed.error.issues[0];
+      const hint = issue ? ` (${issue.path.join('.') || 'input'}: ${issue.message})` : '';
+      res.status(400).json({ error: `Parameter impor dump tidak valid.${hint}` });
       return;
     }
     const activeMappings = parsed.data.mappings.filter((m) => m.target !== 'skip');
@@ -2284,7 +2289,7 @@ app.post(
         'dump',
         req.auth!,
         parsed.data.enqueue_cloud,
-        parsed.data.siswa_filter as SiswaImportFilter | undefined
+        (parsed.data.siswa_filter as SiswaImportFilter | null | undefined) ?? undefined
       );
       res.json(result);
     } catch (err) {

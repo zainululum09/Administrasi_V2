@@ -11,7 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
-import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
+import { confirmDialog, notifyError, notifySuccess, notifyWarning } from '../lib/alerts';
 import type { Jenjang } from '../types';
 
 type LegacyTargetTable =
@@ -326,6 +326,17 @@ export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMig
       }
     }
 
+    if (filterAngkatanMin.trim() && filterAngkatanMax.trim()) {
+      const minN = Number(filterAngkatanMin.trim());
+      const maxN = Number(filterAngkatanMax.trim());
+      if (minN > maxN) {
+        const msg = 'Tahun "Angkatan Dari" tidak boleh lebih besar dari "Angkatan Sampai".';
+        setError(msg);
+        notifyError(msg);
+        return;
+      }
+    }
+
     const filterHint = siswaFilterPayload
       ? ' Filter jenjang & angkatan siswa akan diterapkan.'
       : '';
@@ -370,7 +381,14 @@ export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMig
         });
       }
       setResult(res);
-      notifySuccess(`Migrasi selesai: ${res.total_inserted} baru, ${res.total_updated} diperbarui.`);
+      if (res.total_read > 0 && res.total_inserted === 0 && res.total_updated === 0) {
+        notifyWarning(
+          'Tidak ada data yang masuk',
+          res.warnings[0] || 'Seluruh baris terlewati oleh filter atau struktur kolom tidak cocok.'
+        );
+      } else {
+        notifySuccess(`Migrasi selesai: ${res.total_inserted} baru, ${res.total_updated} diperbarui.`);
+      }
       onImported();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Proses penarikan data gagal.';
@@ -817,10 +835,16 @@ export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMig
       {result && (
         <div className="ks-card ks-page-enter space-y-4 p-5">
           <div className="flex items-start gap-3">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            {result.total_read > 0 && result.total_inserted === 0 && result.total_updated === 0 ? (
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            )}
             <div>
               <div className="text-sm font-bold text-slate-900">
-                Penarikan &amp; Penyesuaian Data Selesai
+                {result.total_read > 0 && result.total_inserted === 0 && result.total_updated === 0
+                  ? 'Tidak Ada Baris yang Lolos Filter / Struktur'
+                  : 'Penarikan & Penyesuaian Data Selesai'}
               </div>
               <p className="mt-0.5 text-xs text-slate-600">
                 Total dibaca <strong className="tabular-nums">{result.total_read}</strong> baris ·{' '}
