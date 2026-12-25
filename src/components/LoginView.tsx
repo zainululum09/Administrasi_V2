@@ -1,15 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import { HardDrive, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
-import { DEFAULT_LOGO_URL, apiFetch, setAuthToken } from '../lib/api';
+import { DEFAULT_LOGO_URL, apiFetch, resolveLogoUrl, setAuthToken } from '../lib/api';
 import type { UserAccount } from '../types';
 
 interface LoginViewProps {
   setupRequired: boolean;
+  appName?: string;
   schoolName: string;
+  logoUrl?: string;
   onAuthenticated: (user: UserAccount) => void;
 }
 
-export function LoginView({ setupRequired, schoolName, onAuthenticated }: LoginViewProps) {
+export function LoginView({ setupRequired, appName = 'KasSekolah', schoolName, logoUrl, onAuthenticated }: LoginViewProps) {
+  const brandLogo = logoUrl ? resolveLogoUrl(logoUrl) : DEFAULT_LOGO_URL;
   const [username, setUsername] = useState(setupRequired ? 'superadmin' : '');
   const [password, setPassword] = useState('');
   const [namaLengkap, setNamaLengkap] = useState('Administrator Utama');
@@ -64,13 +67,13 @@ export function LoginView({ setupRequired, schoolName, onAuthenticated }: LoginV
           <div>
             <div className="flex items-center gap-3.5">
               <img
-                src={DEFAULT_LOGO_URL}
-                alt="Logo Yayasan"
+                src={brandLogo}
+                alt={schoolName || appName}
                 referrerPolicy="no-referrer"
                 className="h-12 w-12 shrink-0 rounded-xl bg-white object-contain p-1 shadow-md"
               />
               <div>
-                <div className="text-xl font-bold tracking-tight text-white">KasSekolah</div>
+                <div className="text-xl font-bold tracking-tight text-white">{appName}</div>
                 <div className="text-xs text-blue-100/90">Administrasi Keuangan Sekolah</div>
               </div>
             </div>
@@ -124,7 +127,7 @@ export function LoginView({ setupRequired, schoolName, onAuthenticated }: LoginV
         <div className="flex flex-col justify-center p-8 lg:col-span-7 lg:p-12">
           <div className="mx-auto w-full max-w-md">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              {setupRequired ? 'Aktivasi Awal Akun Super Admin' : 'Masuk ke KasSekolah'}
+              {setupRequired ? 'Aktivasi Awal Akun Super Admin' : `Masuk ke ${appName}`}
             </h1>
             <p className="mt-1.5 text-sm text-slate-500">
               {setupRequired

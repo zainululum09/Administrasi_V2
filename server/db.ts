@@ -101,6 +101,7 @@ function createInitialSchema(): DatabaseSchema {
     setup_claimed: false,
     school_profile: {
       id: 1,
+      app_name: 'KasSekolah',
       nama_sekolah: 'Sekolah Terpadu Nusantara',
       alamat_singkat: 'Jl. Pendidikan No. 12, Bogor',
       telepon: '0251-8001234',
@@ -226,6 +227,10 @@ export function getDb(): DatabaseSchema {
         if (!parsed.tahun_ajaran.some((t) => t.is_active)) {
           parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
         }
+      }
+      // Ensure app_name defaults cleanly for existing DB files
+      if (parsed.school_profile && !parsed.school_profile.app_name?.trim()) {
+        parsed.school_profile.app_name = 'KasSekolah';
       }
       dbInstance = parsed;
       return dbInstance;

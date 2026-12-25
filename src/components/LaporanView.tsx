@@ -523,6 +523,7 @@ const BULAN_KALENDER = [
 interface LaporanViewProps {
   master: MasterData;
   initialCategory?: ReportCategory;
+  hideCategoryTabs?: boolean;
   onPrepareReportPrint: (payload: PrintableReportPayload) => void;
 }
 
@@ -623,7 +624,12 @@ function SppKelasMatrixTable({
   );
 }
 
-export function LaporanView({ master, initialCategory = 'keseluruhan', onPrepareReportPrint }: LaporanViewProps) {
+export function LaporanView({
+  master,
+  initialCategory = 'keseluruhan',
+  hideCategoryTabs = false,
+  onPrepareReportPrint,
+}: LaporanViewProps) {
   const today = todayIsoDate();
   const activeTa = master.tahun_ajaran.find((t) => t.is_active)?.id || master.tahun_ajaran[0]?.id || 'TH2627';
 
@@ -979,21 +985,23 @@ export function LaporanView({ master, initialCategory = 'keseluruhan', onPrepare
         </div>
       </div>
 
-      {/* Category Switcher */}
-      <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1">
-        {categories.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => setCategory(c.id)}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
-              category === c.id ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
+      {/* Category Switcher (hidden when navigated via sidebar submenu) */}
+      {!hideCategoryTabs && (
+        <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1">
+          {categories.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => setCategory(c.id)}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+                category === c.id ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Filter Bar per Category */}
       <div className="ks-card space-y-3 p-4">

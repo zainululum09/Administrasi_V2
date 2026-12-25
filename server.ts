@@ -17,12 +17,15 @@ import {
   writeAudit,
 } from './server/db';
 import {
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_MS,
   createSession,
   deleteSession,
   deleteSessionsForUser,
   getSession,
   hashPassword,
   parseBearerToken,
+  parseCookieHeader,
   validateSyncEndpointUrl,
   verifyPassword,
   type SessionRecord,
@@ -79,8 +82,47 @@ app.use((_req, res, next) => {
   next();
 });
 
+function isSecureRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return req.secure || proto.includes('https');
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const secure = isSecureRequest(req);
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSec}`,
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isSecureRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+    ...(secure ? ['Secure'] : []),
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function extractRequestToken(req: Request): string | null {
+  return (
+    parseBearerToken(req.headers.authorization) ||
+    parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME)
+  );
+}
+
 function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  const token = parseBearerToken(req.headers.authorization);
+  const token = extractRequestToken(req);
   const sess = getSession(token);
   if (!sess) {
     res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
@@ -171,7 +213,9 @@ app.get('/api/auth/status', (_req, res) => {
   const hasAdmin = db.users.some((u) => u.role === 'superadmin');
   res.json({
     setup_required: !db.setup_claimed && !envPass && !hasAdmin,
+    app_name: db.school_profile.app_name || 'KasSekolah',
     school_name: db.school_profile.nama_sekolah,
+    logo_url: db.school_profile.logo_url || '',
     has_demo_data: db.siswa.length > 0,
   });
 });
@@ -223,6 +267,7 @@ app.post('/api/auth/setup', (req, res) => {
   }
 
   const sess = createSession(adminUser);
+  setSessionCookie(req, res, sess.token);
   res.json({
     token: sess.token,
     user: getPublicUser(adminUser),
@@ -263,6 +308,7 @@ app.post('/api/auth/login', (req, res) => {
         saveDb();
       }
       const sess = createSession(sup);
+      setSessionCookie(req, res, sess.token);
       res.json({ token: sess.token, user: getPublicUser(sup) });
       return;
     }
@@ -275,6 +321,7 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   const sess = createSession(user);
+  setSessionCookie(req, res, sess.token);
   writeAudit(
     { userId: user.id, username: user.username, namaLengkap: user.nama_lengkap, role: user.role },
     'LOGIN',
@@ -290,8 +337,9 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  const token = parseBearerToken(req.headers.authorization);
+  const token = extractRequestToken(req);
   deleteSession(token);
+  clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 
@@ -344,6 +392,7 @@ app.get('/api/master', requireAuth, (_req, res) => {
 });
 
 const profileSchema = z.object({
+  app_name: z.string().trim().min(2).max(50).optional(),
   nama_sekolah: z.string().min(2).max(100),
   alamat_singkat: z.string().max(160),
   telepon: z.string().max(40),
@@ -367,7 +416,7 @@ function isSafeLogoUrl(url?: string): boolean {
 app.put('/api/master/profile', requireAuth, requireRoles('superadmin'), (req, res) => {
   const parsed = profileSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Data profil sekolah tidak valid (ukuran logo maks. ~500KB).' });
+    res.status(400).json({ error: 'Data profil sekolah tidak valid (nama aplikasi 2–50 karakter, logo maks. ~500KB).' });
     return;
   }
   if (!isSafeLogoUrl(parsed.data.logo_url)) {
@@ -378,11 +427,12 @@ app.put('/api/master/profile', requireAuth, requireRoles('superadmin'), (req, re
   db.school_profile = {
     ...db.school_profile,
     ...parsed.data,
+    app_name: parsed.data.app_name?.trim() || db.school_profile.app_name || 'KasSekolah',
     logo_url: parsed.data.logo_url !== undefined ? parsed.data.logo_url.trim() : db.school_profile.logo_url,
     updated_at: new Date().toISOString(),
   };
   enqueueSync('school_profile', '1', 'upsert', db.school_profile as unknown as Record<string, unknown>);
-  writeAudit(req.auth!, 'UPDATE', 'profil', 'Memperbarui profil, logo, & kop kwitansi sekolah.');
+  writeAudit(req.auth!, 'UPDATE', 'profil', 'Memperbarui nama aplikasi, profil, logo, & kop kwitansi sekolah.');
   saveDb();
   res.json(db.school_profile);
 });

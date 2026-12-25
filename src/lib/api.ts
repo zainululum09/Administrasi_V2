@@ -20,7 +20,7 @@ export async function apiFetch<T>(
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
   const text = await res.text();
   let data: unknown = null;
   if (text) {
@@ -45,7 +45,7 @@ export async function apiDownload(path: string, fallbackName: string): Promise<v
   if (memoryToken) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
-  const res = await fetch(path, { headers });
+  const res = await fetch(path, { credentials: 'same-origin', headers });
   if (!res.ok) {
     throw new Error(`Gagal mengunduh file (HTTP ${res.status})`);
   }

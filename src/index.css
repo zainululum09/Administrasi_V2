@@ -157,6 +157,28 @@
   background: #94a3b8;
 }
 
+.ks-sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.ks-sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ks-sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ks-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+}
+
+.ks-sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
 /* Print Styles: Thermal 80mm (matching repository rule_paper.css) & Official A4 */
 .print-only-container {
   display: none;

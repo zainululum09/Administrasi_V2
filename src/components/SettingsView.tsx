@@ -19,24 +19,54 @@ import {
   type UserRole,
 } from '../types';
 
+export type SettingsTab = 'profil' | 'master' | 'users' | 'audit' | 'migrasi' | 'kosongkan' | 'password';
+
 interface SettingsViewProps {
   currentUser: UserAccount;
   master: MasterData;
+  activeTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
+  hideTabs?: boolean;
   onMasterUpdated: () => void;
 }
 
-export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsViewProps) {
+export function SettingsView({
+  currentUser,
+  master,
+  activeTab,
+  onTabChange,
+  hideTabs = false,
+  onMasterUpdated,
+}: SettingsViewProps) {
   const isSuperAdmin = currentUser.role === 'superadmin';
   const canManageUsers = currentUser.role === 'superadmin' || currentUser.role === 'admin';
   const canViewAudit = ['superadmin', 'admin', 'kepsek'].includes(currentUser.role);
 
-  const defaultTab = isSuperAdmin ? 'profil' : canManageUsers ? 'users' : canViewAudit ? 'audit' : 'password';
-  const [tab, setTab] = useState<'profil' | 'master' | 'users' | 'audit' | 'migrasi' | 'kosongkan' | 'password'>(defaultTab);
+  const defaultTab: SettingsTab = isSuperAdmin ? 'profil' : canManageUsers ? 'users' : canViewAudit ? 'audit' : 'password';
+  const [internalTab, setInternalTab] = useState<SettingsTab>(activeTab || defaultTab);
+  const tab = activeTab ?? internalTab;
+  const setTab = (next: SettingsTab) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
+  useEffect(() => {
+    if (activeTab) setInternalTab(activeTab);
+  }, [activeTab]);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Profil + Logo Yayasan
-  const [profile, setProfile] = useState(master.profile);
-  useEffect(() => setProfile(master.profile), [master.profile]);
+  const [profile, setProfile] = useState({
+    ...master.profile,
+    app_name: master.profile.app_name || 'KasSekolah',
+  });
+  useEffect(
+    () =>
+      setProfile({
+        ...master.profile,
+        app_name: master.profile.app_name || 'KasSekolah',
+      }),
+    [master.profile]
+  );
 
   // Master add
   const [masterType, setMasterType] = useState<'jenis_bayar' | 'jenis_masuk' | 'jenis_keluar' | 'jenjang' | 'tahun_ajaran'>('jenis_bayar');
@@ -104,6 +134,7 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
       await apiFetch('/api/master/profile', {
         method: 'PUT',
         body: JSON.stringify({
+          app_name: (profile.app_name || 'KasSekolah').trim(),
           nama_sekolah: profile.nama_sekolah,
           alamat_singkat: profile.alamat_singkat,
           telepon: profile.telepon,
@@ -112,10 +143,13 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
           logo_url: profile.logo_url || DEFAULT_LOGO_URL,
         }),
       });
-      setMsg({ type: 'ok', text: 'Profil, logo yayasan, favicon, & kop kwitansi berhasil diperbarui.' });
+      setMsg({ type: 'ok', text: 'Nama aplikasi, profil, logo yayasan, favicon, & kop kwitansi berhasil diperbarui.' });
+      notifySuccess('Pengaturan aplikasi & profil disimpan');
       onMasterUpdated();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan profil.' });
+      const text = err instanceof Error ? err.message : 'Gagal menyimpan profil.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menyimpan profil', text);
     }
   };
 
@@ -299,83 +333,85 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
         </p>
       </div>
 
-      <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1">
-        {isSuperAdmin && (
+      {!hideTabs && (
+        <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1">
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab('profil')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+                tab === 'profil' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Profil & Logo
+            </button>
+          )}
+          {canManageUsers && (
+            <>
+              <button
+                type="button"
+                onClick={() => setTab('master')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+                  tab === 'master' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                Data Master
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('users')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+                  tab === 'users' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                Pengguna
+              </button>
+            </>
+          )}
+          {canViewAudit && (
+            <button
+              type="button"
+              onClick={() => setTab('audit')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+                tab === 'audit' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Audit Log
+            </button>
+          )}
+          {isSuperAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setTab('migrasi')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+                  tab === 'migrasi' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                Migrasi Data Lama
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('kosongkan')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+                  tab === 'kosongkan' ? 'bg-white text-rose-700 shadow-sm' : 'text-slate-600 hover:text-rose-700'
+                }`}
+              >
+                Kosongkan Tabel
+              </button>
+            </>
+          )}
           <button
             type="button"
-            onClick={() => setTab('profil')}
+            onClick={() => setTab('password')}
             className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
-              tab === 'profil' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+              tab === 'password' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
             }`}
           >
-            Profil & Logo
+            Ubah Password
           </button>
-        )}
-        {canManageUsers && (
-          <>
-            <button
-              type="button"
-              onClick={() => setTab('master')}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
-                tab === 'master' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              Data Master
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('users')}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
-                tab === 'users' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              Pengguna
-            </button>
-          </>
-        )}
-        {canViewAudit && (
-          <button
-            type="button"
-            onClick={() => setTab('audit')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
-              tab === 'audit' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            Audit Log
-          </button>
-        )}
-        {isSuperAdmin && (
-          <>
-            <button
-              type="button"
-              onClick={() => setTab('migrasi')}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
-                tab === 'migrasi' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              Migrasi Data Lama
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('kosongkan')}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
-                tab === 'kosongkan' ? 'bg-white text-rose-700 shadow-sm' : 'text-slate-600 hover:text-rose-700'
-              }`}
-            >
-              Kosongkan Tabel
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          onClick={() => setTab('password')}
-          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
-            tab === 'password' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
-          }`}
-        >
-          Ubah Password
-        </button>
-      </div>
+        </div>
+      )}
 
       {msg && (
         <div
@@ -422,6 +458,21 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
             </div>
           </div>
 
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Nama Aplikasi</label>
+            <input
+              required
+              minLength={2}
+              maxLength={50}
+              value={profile.app_name || ''}
+              onChange={(e) => setProfile({ ...profile, app_name: e.target.value })}
+              placeholder="Contoh: KasSekolah"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Ditampilkan di header sidebar, halaman login, dan judul tab browser.
+            </p>
+          </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Header Kop Yayasan</label>
             <input

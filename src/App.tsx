@@ -2,14 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
+  Building2,
   ChevronDown,
   CreditCard,
+  Database,
   FileText,
+  History,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   RefreshCw,
   Settings,
+  SlidersHorizontal,
+  Trash2,
+  UserCog,
   Users,
   Wallet,
   Wifi,
@@ -24,10 +31,11 @@ import {
   UniversalReportPrintA4,
   UniversalReportPrintThermal,
   type PrintableReportPayload,
+  type ReportCategory,
 } from './components/LaporanView';
 import { LoginView } from './components/LoginView';
 import { ReceiptPreviewModal, ThermalReceiptPaper } from './components/ReceiptThermal80';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { SiswaPortalView } from './components/SiswaPortalView';
 import { SiswaView } from './components/SiswaView';
 import { SyncView } from './components/SyncView';
@@ -43,16 +51,59 @@ import {
 type PageId = 'dashboard' | 'kasir' | 'siswa' | 'kas' | 'laporan' | 'sync' | 'settings';
 type KasSubTab = 'pengeluaran' | 'pemasukan';
 
+const NAV_STATE_KEY = 'kassekolah_nav_state';
+
+function readStoredNavState(): {
+  page?: PageId;
+  kas?: KasSubTab;
+  laporan?: ReportCategory;
+  settings?: SettingsTab;
+} {
+  try {
+    const raw = window.sessionStorage.getItem(NAV_STATE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+const LAPORAN_SUB_ITEMS: Array<{ id: ReportCategory; label: string }> = [
+  { id: 'keseluruhan', label: 'Keseluruhan' },
+  { id: 'spp', label: 'Pembayaran SPP' },
+  { id: 'lain', label: 'Pembayaran Lain' },
+  { id: 'kas', label: 'Keluar Masuk' },
+  { id: 'siswa', label: 'Data Siswa' },
+];
+
+const SETTINGS_LABELS: Record<SettingsTab, string> = {
+  profil: 'Profil & Logo',
+  master: 'Data Master',
+  users: 'Pengguna',
+  audit: 'Audit Log',
+  migrasi: 'Migrasi Data Lama',
+  kosongkan: 'Kosongkan Tabel',
+  password: 'Ubah Password',
+};
+
 export default function App() {
+  const initialNav = typeof window !== 'undefined' ? readStoredNavState() : {};
   const [booting, setBooting] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
+  const [appName, setAppName] = useState('KasSekolah');
   const [schoolName, setSchoolName] = useState('KasSekolah');
+  const [statusLogoUrl, setStatusLogoUrl] = useState('');
   const [user, setUser] = useState<UserAccount | null>(null);
   const [master, setMaster] = useState<MasterData | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
-  const [activePage, setActivePage] = useState<PageId>('dashboard');
-  const [kasSubTab, setKasSubTab] = useState<KasSubTab>('pengeluaran');
-  const [arusKasOpen, setArusKasOpen] = useState(true);
+
+  const [activePage, setActivePage] = useState<PageId>(initialNav.page || 'dashboard');
+  const [kasSubTab, setKasSubTab] = useState<KasSubTab>(initialNav.kas || 'pengeluaran');
+  const [laporanTab, setLaporanTab] = useState<ReportCategory>(initialNav.laporan || 'keseluruhan');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialNav.settings || 'profil');
+
+  const [arusKasOpen, setArusKasOpen] = useState(initialNav.page === 'kas');
+  const [laporanOpen, setLaporanOpen] = useState(initialNav.page === 'laporan');
+  const [settingsOpen, setSettingsOpen] = useState(initialNav.page === 'settings');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Browser real connectivity status
@@ -79,14 +130,55 @@ export default function App() {
     };
   }, []);
 
+  // Persist non-sensitive UI navigation state so F5 stays on same menu
   useEffect(() => {
-    void apiFetch<{ setup_required: boolean; school_name: string }>('/api/auth/status')
-      .then((res) => {
-        setSetupRequired(res.setup_required);
-        setSchoolName(res.school_name);
-      })
-      .catch(() => {})
-      .finally(() => setBooting(false));
+    try {
+      window.sessionStorage.setItem(
+        NAV_STATE_KEY,
+        JSON.stringify({ page: activePage, kas: kasSubTab, laporan: laporanTab, settings: settingsTab })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [activePage, kasSubTab, laporanTab, settingsTab]);
+
+  // On boot (including F5 reload), check app status and restore session from HttpOnly cookie
+  useEffect(() => {
+    let active = true;
+    const bootstrap = async () => {
+      try {
+        const status = await apiFetch<{
+          setup_required: boolean;
+          app_name?: string;
+          school_name: string;
+          logo_url?: string;
+        }>('/api/auth/status');
+        if (!active) return;
+        setSetupRequired(status.setup_required);
+        setAppName(status.app_name || 'KasSekolah');
+        setSchoolName(status.school_name);
+        if (status.logo_url) setStatusLogoUrl(status.logo_url);
+
+        if (!status.setup_required) {
+          try {
+            const me = await apiFetch<{ user: UserAccount }>('/api/auth/me');
+            if (active && me.user) {
+              setUser(me.user);
+            }
+          } catch {
+            // Not logged in or session expired — show login screen
+          }
+        }
+      } catch {
+        // ignore network hiccup on boot
+      } finally {
+        if (active) setBooting(false);
+      }
+    };
+    void bootstrap();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const refreshMaster = useCallback(async () => {
@@ -94,6 +186,8 @@ export default function App() {
       const m = await apiFetch<MasterData>('/api/master');
       setMaster(m);
       setSchoolName(m.profile.nama_sekolah);
+      setAppName(m.profile.app_name || 'KasSekolah');
+      if (m.profile.logo_url) setStatusLogoUrl(m.profile.logo_url);
     } catch {
       // handled gracefully
     }
@@ -116,10 +210,34 @@ export default function App() {
     }
   }, [user, refreshMaster, refreshSyncStatus]);
 
-  // Sinkronkan favicon browser dengan logo yayasan
+  // Sinkronkan favicon browser & title dengan profil aplikasi
   useEffect(() => {
-    setDocumentFavicon(master?.profile.logo_url);
-  }, [master?.profile.logo_url]);
+    setDocumentFavicon(master?.profile.logo_url || statusLogoUrl);
+  }, [master?.profile.logo_url, statusLogoUrl]);
+
+  useEffect(() => {
+    const cleanApp = appName || 'KasSekolah';
+    const cleanSchool = master?.profile.nama_sekolah || schoolName;
+    document.title = cleanSchool && cleanSchool !== cleanApp ? `${cleanApp} — ${cleanSchool}` : cleanApp;
+  }, [appName, master?.profile.nama_sekolah, schoolName]);
+
+  // Keep settingsTab valid for the current user role after session restore
+  useEffect(() => {
+    if (!user) return;
+    const isSuper = user.role === 'superadmin';
+    const canUsers = isSuper || user.role === 'admin';
+    const canAudit = canUsers || user.role === 'kepsek';
+    const allowed: SettingsTab[] = [
+      ...(isSuper ? (['profil'] as SettingsTab[]) : []),
+      ...(canUsers ? (['master', 'users'] as SettingsTab[]) : []),
+      ...(canAudit ? (['audit'] as SettingsTab[]) : []),
+      ...(isSuper ? (['migrasi', 'kosongkan'] as SettingsTab[]) : []),
+      'password',
+    ];
+    if (!allowed.includes(settingsTab)) {
+      setSettingsTab(allowed[0]);
+    }
+  }, [user, settingsTab]);
 
   // Periodic UI sync-status polling when logged in
   useEffect(() => {
@@ -142,12 +260,17 @@ export default function App() {
     setSyncStatus(null);
     setSetupRequired(false);
     setActivePage('dashboard');
+    try {
+      window.sessionStorage.removeItem(NAV_STATE_KEY);
+    } catch {
+      // ignore
+    }
   };
 
   if (booting) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#f4f6fb] text-sm text-slate-500">
-        Memuat KasSekolah...
+        Memuat {appName}...
       </div>
     );
   }
@@ -156,7 +279,9 @@ export default function App() {
     return (
       <LoginView
         setupRequired={setupRequired}
+        appName={appName}
         schoolName={schoolName}
+        logoUrl={statusLogoUrl}
         onAuthenticated={(u) => {
           setSetupRequired(false);
           setUser(u);
@@ -175,6 +300,7 @@ export default function App() {
   }
 
   // Role permissions
+  const isSuperAdmin = user.role === 'superadmin';
   const canPay = ['superadmin', 'admin', 'bendahara'].includes(user.role);
   const canEditSiswa = ['superadmin', 'admin', 'ttusaha'].includes(user.role);
   const canViewKas = ['superadmin', 'admin', 'bendahara', 'kepsek'].includes(user.role);
@@ -182,25 +308,51 @@ export default function App() {
   const canViewLaporan = ['superadmin', 'admin', 'bendahara', 'kepsek'].includes(user.role);
   const canViewSync = ['superadmin', 'admin', 'bendahara', 'kepsek'].includes(user.role);
   const canConfigSync = ['superadmin', 'admin'].includes(user.role);
+  const canManageUsers = ['superadmin', 'admin'].includes(user.role);
+  const canViewAudit = ['superadmin', 'admin', 'kepsek'].includes(user.role);
 
   const logoSrc = resolveLogoUrl(master.profile.logo_url);
+  const brandAppName = master.profile.app_name || appName || 'KasSekolah';
 
-  const topNavItems: Array<{ id: Exclude<PageId, 'kas'>; label: string; icon: typeof LayoutDashboard; show: boolean }> = [
+  const settingsSubItems: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: typeof Settings;
+    danger?: boolean;
+  }> = [
+    ...(isSuperAdmin ? [{ id: 'profil' as SettingsTab, label: 'Profil & Logo', icon: Building2 }] : []),
+    ...(canManageUsers
+      ? [
+          { id: 'master' as SettingsTab, label: 'Data Master', icon: SlidersHorizontal },
+          { id: 'users' as SettingsTab, label: 'Pengguna', icon: UserCog },
+        ]
+      : []),
+    ...(canViewAudit ? [{ id: 'audit' as SettingsTab, label: 'Audit Log', icon: History }] : []),
+    ...(isSuperAdmin
+      ? [
+          { id: 'migrasi' as SettingsTab, label: 'Migrasi Data Lama', icon: Database },
+          { id: 'kosongkan' as SettingsTab, label: 'Kosongkan Tabel', icon: Trash2, danger: true },
+        ]
+      : []),
+    { id: 'password', label: 'Ubah Password', icon: KeyRound },
+  ];
+
+  const topNavItems: Array<{ id: PageId; label: string; icon: typeof LayoutDashboard; show: boolean }> = [
     { id: 'dashboard', label: user.role === 'siswa' ? 'Info SPP Saya' : 'Ringkasan', icon: LayoutDashboard, show: true },
     { id: 'kasir', label: 'Kasir Pembayaran', icon: CreditCard, show: canPay },
     { id: 'siswa', label: 'Data Siswa', icon: Users, show: user.role !== 'siswa' },
   ];
 
-  const bottomNavItems: Array<{ id: Exclude<PageId, 'kas'>; label: string; icon: typeof LayoutDashboard; show: boolean }> = [
-    { id: 'laporan', label: 'Laporan', icon: FileText, show: canViewLaporan },
-    { id: 'sync', label: 'Sinkronisasi', icon: RefreshCw, show: canViewSync },
-    { id: 'settings', label: 'Pengaturan', icon: Settings, show: true },
-  ];
-
   const headerTitle =
     activePage === 'kas'
       ? `Arus Kas · ${kasSubTab === 'pengeluaran' ? 'Pengeluaran' : 'Pemasukan'}`
-      : [...topNavItems, ...bottomNavItems].find((n) => n.id === activePage)?.label || 'KasSekolah';
+      : activePage === 'laporan'
+        ? `Laporan · ${LAPORAN_SUB_ITEMS.find((l) => l.id === laporanTab)?.label || 'Keseluruhan'}`
+        : activePage === 'settings'
+          ? `Pengaturan · ${SETTINGS_LABELS[settingsTab] || 'Pengaturan'}`
+          : activePage === 'sync'
+            ? 'Sinkronisasi'
+            : topNavItems.find((n) => n.id === activePage)?.label || brandAppName;
 
   const isEffectivelyOffline = !browserOnline || syncStatus?.offline_simulation || syncStatus?.last_status === 'offline';
   const pendingTotal = (syncStatus?.pending_count || 0) + (syncStatus?.failed_count || 0);
@@ -217,8 +369,22 @@ export default function App() {
     if (closeDrawer) setMobileMenuOpen(false);
   };
 
+  const selectLaporanSub = (cat: ReportCategory, closeDrawer = false) => {
+    setLaporanTab(cat);
+    setActivePage('laporan');
+    setLaporanOpen(true);
+    if (closeDrawer) setMobileMenuOpen(false);
+  };
+
+  const selectSettingsSub = (tab: SettingsTab, closeDrawer = false) => {
+    setSettingsTab(tab);
+    setActivePage('settings');
+    setSettingsOpen(true);
+    if (closeDrawer) setMobileMenuOpen(false);
+  };
+
   const renderSidebarNav = (closeOnSelect: boolean) => (
-    <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+    <nav className="ks-sidebar-scroll flex-1 space-y-1 overflow-y-auto px-3 py-3">
       {topNavItems
         .filter((n) => n.show)
         .map((n) => {
@@ -234,17 +400,17 @@ export default function App() {
               }}
               className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
                 active
-                  ? 'bg-gradient-to-r from-blue-50 to-teal-50/70 text-blue-800 shadow-[inset_0_0_0_1px_rgba(37,99,235,0.12)]'
-                  : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                  ? 'bg-white text-indigo-950 shadow-sm'
+                  : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Icon className={`h-4 w-4 shrink-0 transition-colors duration-200 ${active ? 'text-blue-700' : 'text-slate-500'}`} />
+              <Icon className={`h-4 w-4 shrink-0 transition-colors duration-200 ${active ? 'text-teal-600' : 'text-blue-200/80'}`} />
               <span className="truncate">{n.label}</span>
             </button>
           );
         })}
 
-      {/* Arus Kas expandable parent menu */}
+      {/* Arus Kas expandable submenu */}
       {canViewKas && (
         <div className="pt-0.5">
           <button
@@ -253,34 +419,34 @@ export default function App() {
             aria-expanded={arusKasOpen}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
               activePage === 'kas'
-                ? 'bg-gradient-to-r from-blue-50 to-teal-50/70 text-blue-800'
-                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                ? 'bg-white/15 text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]'
+                : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
             }`}
           >
             <span className="flex items-center gap-3 min-w-0">
-              <Wallet className={`h-4 w-4 shrink-0 transition-colors duration-200 ${activePage === 'kas' ? 'text-blue-700' : 'text-slate-500'}`} />
+              <Wallet className={`h-4 w-4 shrink-0 ${activePage === 'kas' ? 'text-teal-300' : 'text-blue-200/80'}`} />
               <span className="truncate">Arus Kas</span>
             </span>
             <ChevronDown
-              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ease-in-out ${
-                arusKasOpen ? 'rotate-180 text-blue-700' : ''
+              className={`h-4 w-4 shrink-0 text-blue-200/70 transition-transform duration-200 ease-in-out ${
+                arusKasOpen ? 'rotate-180 text-white' : ''
               }`}
             />
           </button>
 
           <div className="ks-collapse" data-open={arusKasOpen ? 'true' : 'false'}>
             <div>
-              <div className="ml-4 mt-1 space-y-0.5 border-l border-slate-200 pl-3">
+              <div className="ml-4 mt-1 space-y-0.5 border-l border-white/15 pl-3">
                 <button
                   type="button"
                   onClick={() => selectKasSub('pengeluaran', closeOnSelect)}
                   className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
                     activePage === 'kas' && kasSubTab === 'pengeluaran'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-white text-indigo-950 shadow-sm'
+                      : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
+                  <ArrowUpCircle className={`h-3.5 w-3.5 shrink-0 ${activePage === 'kas' && kasSubTab === 'pengeluaran' ? 'text-indigo-700' : ''}`} />
                   <span>Pengeluaran</span>
                 </button>
                 <button
@@ -288,11 +454,11 @@ export default function App() {
                   onClick={() => selectKasSub('pemasukan', closeOnSelect)}
                   className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
                     activePage === 'kas' && kasSubTab === 'pemasukan'
-                      ? 'bg-teal-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-white text-indigo-950 shadow-sm'
+                      : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <ArrowDownCircle className="h-3.5 w-3.5 shrink-0" />
+                  <ArrowDownCircle className={`h-3.5 w-3.5 shrink-0 ${activePage === 'kas' && kasSubTab === 'pemasukan' ? 'text-teal-600' : ''}`} />
                   <span>Pemasukan</span>
                 </button>
               </div>
@@ -301,62 +467,189 @@ export default function App() {
         </div>
       )}
 
-      {bottomNavItems
-        .filter((n) => n.show)
-        .map((n) => {
-          const Icon = n.icon;
-          const active = activePage === n.id;
-          return (
-            <button
-              key={n.id}
-              type="button"
-              onClick={() => {
-                setActivePage(n.id);
-                if (closeOnSelect) setMobileMenuOpen(false);
-              }}
-              className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
-                active
-                  ? 'bg-gradient-to-r from-blue-50 to-teal-50/70 text-blue-800 shadow-[inset_0_0_0_1px_rgba(37,99,235,0.12)]'
-                  : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+      {/* Laporan expandable submenu */}
+      {canViewLaporan && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={() => setLaporanOpen((prev) => !prev)}
+            aria-expanded={laporanOpen}
+            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
+              activePage === 'laporan'
+                ? 'bg-white/15 text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]'
+                : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <FileText className={`h-4 w-4 shrink-0 ${activePage === 'laporan' ? 'text-teal-300' : 'text-blue-200/80'}`} />
+              <span className="truncate">Laporan</span>
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-blue-200/70 transition-transform duration-200 ease-in-out ${
+                laporanOpen ? 'rotate-180 text-white' : ''
               }`}
-            >
-              <Icon className={`h-4 w-4 shrink-0 transition-colors duration-200 ${active ? 'text-blue-700' : 'text-slate-500'}`} />
-              <span className="truncate">{n.label}</span>
-            </button>
-          );
-        })}
+            />
+          </button>
+
+          <div className="ks-collapse" data-open={laporanOpen ? 'true' : 'false'}>
+            <div>
+              <div className="ml-4 mt-1 space-y-0.5 border-l border-white/15 pl-3">
+                {LAPORAN_SUB_ITEMS.map((sub) => {
+                  const active = activePage === 'laporan' && laporanTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => selectLaporanSub(sub.id, closeOnSelect)}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
+                        active
+                          ? 'bg-white text-indigo-950 shadow-sm'
+                          : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          active ? 'bg-teal-600' : 'bg-blue-200/45'
+                        }`}
+                      />
+                      <span className="truncate">{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sinkronisasi */}
+      {canViewSync && (
+        <button
+          type="button"
+          onClick={() => {
+            setActivePage('sync');
+            if (closeOnSelect) setMobileMenuOpen(false);
+          }}
+          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
+            activePage === 'sync'
+              ? 'bg-white text-indigo-950 shadow-sm'
+              : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <RefreshCw className={`h-4 w-4 shrink-0 ${activePage === 'sync' ? 'text-teal-600' : 'text-blue-200/80'}`} />
+          <span className="truncate">Sinkronisasi</span>
+        </button>
+      )}
+
+      {/* Pengaturan expandable submenu */}
+      <div className="pt-0.5">
+        <button
+          type="button"
+          onClick={() => setSettingsOpen((prev) => !prev)}
+          aria-expanded={settingsOpen}
+          className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
+            activePage === 'settings'
+              ? 'bg-white/15 text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]'
+              : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3 min-w-0">
+            <Settings className={`h-4 w-4 shrink-0 ${activePage === 'settings' ? 'text-teal-300' : 'text-blue-200/80'}`} />
+            <span className="truncate">Pengaturan</span>
+          </span>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-blue-200/70 transition-transform duration-200 ease-in-out ${
+              settingsOpen ? 'rotate-180 text-white' : ''
+            }`}
+          />
+        </button>
+
+        <div className="ks-collapse" data-open={settingsOpen ? 'true' : 'false'}>
+          <div>
+            <div className="ml-4 mt-1 space-y-0.5 border-l border-white/15 pl-3">
+              {settingsSubItems.map((sub) => {
+                const SubIcon = sub.icon;
+                const active = activePage === 'settings' && settingsTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => selectSettingsSub(sub.id, closeOnSelect)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
+                      active
+                        ? sub.danger
+                          ? 'bg-rose-500 text-white shadow-sm'
+                          : 'bg-white text-indigo-950 shadow-sm'
+                        : sub.danger
+                          ? 'text-rose-200/90 hover:bg-rose-500/20 hover:text-rose-100'
+                          : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <SubIcon
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        active
+                          ? sub.danger
+                            ? 'text-white'
+                            : 'text-teal-600'
+                          : sub.danger
+                            ? 'text-rose-300'
+                            : 'text-blue-200/75'
+                      }`}
+                    />
+                    <span className="truncate">{sub.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
     </nav>
   );
 
-  const pageKey = activePage === 'kas' ? `kas-${kasSubTab}` : activePage;
+  const pageKey =
+    activePage === 'kas'
+      ? `kas-${kasSubTab}`
+      : activePage === 'laporan'
+        ? `laporan-${laporanTab}`
+        : activePage === 'settings'
+          ? `settings-${settingsTab}`
+          : activePage;
+
+  const sidebarBgStyle = {
+    background: 'linear-gradient(175deg, #172554 0%, #1e3a8a 52%, #0f4c5c 100%)',
+  };
 
   return (
     <>
       <div className="no-print flex min-h-screen bg-[#f4f6fb] text-slate-900">
-        {/* Desktop Sidebar */}
-        <aside className="hidden w-[260px] shrink-0 flex-col border-r border-slate-200/80 bg-white lg:flex">
-          <div className="flex items-center gap-3 border-b border-slate-200/80 px-4 py-4">
+        {/* Fixed Desktop Sidebar */}
+        <aside
+          className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[264px] lg:shrink-0 lg:flex-col lg:overflow-hidden lg:border-r lg:border-white/10 lg:shadow-[4px_0_24px_-12px_rgba(15,23,42,0.35)]"
+          style={sidebarBgStyle}
+        >
+          <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-4 py-4">
             <img
               src={logoSrc}
               alt={master.profile.nama_sekolah}
               referrerPolicy="no-referrer"
-              className="h-10 w-10 shrink-0 rounded-xl border border-slate-200/80 bg-white object-contain p-0.5 shadow-xs"
+              className="h-10 w-10 shrink-0 rounded-xl bg-white object-contain p-0.5 shadow-sm"
             />
             <div className="min-w-0">
-              <div className="truncate text-sm font-bold tracking-tight text-slate-900">KasSekolah</div>
-              <div className="truncate text-[11px] text-slate-500">{master.profile.nama_sekolah}</div>
+              <div className="truncate text-sm font-bold tracking-tight text-white">{brandAppName}</div>
+              <div className="truncate text-[11px] text-blue-100/80">{master.profile.nama_sekolah}</div>
             </div>
           </div>
 
           {renderSidebarNav(false)}
 
-          <div className="border-t border-slate-200/80 p-4">
-            <div className="truncate text-sm font-semibold text-slate-900">{user.nama_lengkap}</div>
-            <div className="text-xs text-slate-500">{ROLE_LABELS[user.role]}</div>
+          <div className="shrink-0 border-t border-white/10 bg-black/15 p-4">
+            <div className="truncate text-sm font-semibold text-white">{user.nama_lengkap}</div>
+            <div className="text-xs text-blue-200/80">{ROLE_LABELS[user.role]}</div>
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs font-medium text-slate-700 transition-all duration-200 ease-in-out hover:border-slate-300 hover:bg-slate-100"
+              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-medium text-white transition-all duration-200 ease-in-out hover:bg-white/20"
             >
               <LogOut className="h-3.5 w-3.5" />
               Keluar
@@ -368,39 +661,42 @@ export default function App() {
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-40 flex lg:hidden">
             <div
-              className="ks-backdrop-enter fixed inset-0 bg-slate-900/45 backdrop-blur-[1px]"
+              className="ks-backdrop-enter fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
               onClick={() => setMobileMenuOpen(false)}
             />
-            <div className="ks-modal-enter relative z-50 flex w-72 flex-col bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3.5">
+            <div
+              className="ks-modal-enter relative z-50 flex h-full w-72 flex-col shadow-2xl"
+              style={sidebarBgStyle}
+            >
+              <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
                     src={logoSrc}
                     alt={master.profile.nama_sekolah}
                     referrerPolicy="no-referrer"
-                    className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                    className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain p-0.5"
                   />
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-bold text-slate-900">KasSekolah</div>
-                    <div className="truncate text-[11px] text-slate-500">{master.profile.nama_sekolah}</div>
+                    <div className="truncate text-sm font-bold text-white">{brandAppName}</div>
+                    <div className="truncate text-[11px] text-blue-100/80">{master.profile.nama_sekolah}</div>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100"
+                  className="rounded-lg p-1.5 text-blue-100 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
               {renderSidebarNav(true)}
-              <div className="border-t border-slate-200/80 p-4">
-                <div className="truncate text-sm font-semibold text-slate-900">{user.nama_lengkap}</div>
-                <div className="text-xs text-slate-500">{ROLE_LABELS[user.role]}</div>
+              <div className="shrink-0 border-t border-white/10 bg-black/15 p-4">
+                <div className="truncate text-sm font-semibold text-white">{user.nama_lengkap}</div>
+                <div className="text-xs text-blue-200/80">{ROLE_LABELS[user.role]}</div>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
-                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-white/20"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   Keluar
@@ -493,6 +789,8 @@ export default function App() {
               {activePage === 'laporan' && canViewLaporan && (
                 <LaporanView
                   master={master}
+                  initialCategory={laporanTab}
+                  hideCategoryTabs
                   onPrepareReportPrint={(payload) => {
                     setPrintTarget({ kind: 'report', payload });
                   }}
@@ -508,6 +806,9 @@ export default function App() {
                 <SettingsView
                   currentUser={user}
                   master={master}
+                  activeTab={settingsTab}
+                  onTabChange={setSettingsTab}
+                  hideTabs
                   onMasterUpdated={() => void refreshMaster()}
                 />
               )}

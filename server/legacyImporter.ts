@@ -110,7 +110,7 @@ const SAFE_IDENT_RE = /^[a-zA-Z0-9_$-]+$/;
 
 export function suggestTargetForTable(tableName: string): LegacyTargetTable {
   const n = tableName.trim().toLowerCase();
-  if (n === 'jenjang' || n === 'tbl_jenjang' || n === 'tb_jenjang' || n === 'unit') return 'jenjang';
+  if (n === 'jenjang' || n === 'tbl_jenjang' || n === 'tb_jenjang' || n === 'unit' || n === 'kelas' || n === 'tbl_kelas' || n === 'tb_kelas') return 'jenjang';
   if (n === 'tahun' || n === 'tahun_ajaran' || n === 'tapel' || n === 'thn_ajaran' || n === 'tbl_tahun') return 'tahun_ajaran';
   if (n === 'jenis_bayar' || n === 'jenis_pembayaran' || n === 'pos_bayar' || n === 'jns_bayar') return 'jenis_bayar';
   if (n === 'jenis_masuk' || n === 'jenis_pemasukan' || n === 'jns_masuk' || n === 'kat_masuk') return 'jenis_masuk';
@@ -831,9 +831,10 @@ const SISWA_JENJANG_KEYS = [
   'nama_jenjang',
   'id_sekolah',
   'sekolah',
+  'jenjang_pendidikan',
+  'id_kelas', // Struktur lama: field id_kelas pada siswa berisi J01, J02, dst. (relasi ke tabel kelas)
   'tingkat',
   'jurusan',
-  'jenjang_pendidikan',
 ];
 const SISWA_ANGKATAN_KEYS = [
   'angkatan',
@@ -850,17 +851,27 @@ const SISWA_ANGKATAN_KEYS = [
   'tapel',
   'periode',
 ];
+// Untuk tabel siswa: jangan masukkan id_kelas agar kode J01 tidak menimpa nama kelas siswa
+const SISWA_KELAS_KEYS = [
+  'ket_kelas',
+  'nama_kelas',
+  'kelas',
+  'rombel',
+  'nama_rombel',
+  'kls',
+  'kelas_siswa',
+];
 const KELAS_NAMA_KEYS = [
   'nama_kelas',
   'kelas',
   'ket_kelas',
   'rombel',
   'nama_rombel',
-  'id_kelas',
-  'kode_kelas',
-  'kd_kelas',
   'kls',
   'kelas_siswa',
+  'kode_kelas',
+  'kd_kelas',
+  'id_kelas',
 ];
 
 function getTableRows(parsedMap: ParsedDumpMap, tableName: string): Array<Map<string, string | number | null>> | undefined {
@@ -1214,12 +1225,14 @@ export function normalizeAndImportTables(
 
     if (item.target === 'jenjang') {
       for (const r of rows) {
-        const id = pickStr(r, ['id_jenjang', 'kode_jenjang', 'id', 'kode']).toUpperCase().slice(0, 10);
-        const nama = pickStr(r, ['nama_jenjang', 'jenjang', 'nama', 'ket', 'keterangan']);
+        const usedLegacyKelasCols = !pickStr(r, ['id_jenjang', 'kode_jenjang']) && Boolean(pickStr(r, ['id_kelas']));
+        const id = pickStr(r, ['id_jenjang', 'kode_jenjang', 'id_kelas', 'id', 'kode']).toUpperCase().slice(0, 10);
+        const nama = pickStr(r, ['nama_jenjang', 'jenjang', 'kelas', 'nama', 'ket', 'keterangan']);
         if (!id || !nama) {
           summary.skipped++;
           continue;
         }
+        if (usedLegacyKelasCols) addAdj('Memetakan struktur lama id_kelas | kelas ke Jenjang (id | nama)');
         const activeRaw = pickStr(r, ['is_active', 'aktif', 'status']);
         const isActive = activeRaw ? !['0', 'false', 'nonaktif', 'tidak'].includes(activeRaw.toLowerCase()) : true;
         if (!activeRaw) addAdj('Menambahkan status is_active = aktif otomatis');
@@ -1321,7 +1334,7 @@ export function normalizeAndImportTables(
         }
         const rawJenjang = pickStr(r, SISWA_JENJANG_KEYS);
         const idJenjang = resolveJenjangId(rawJenjang);
-        const kelas = pickStr(r, KELAS_NAMA_KEYS) || '-';
+        const kelas = pickStr(r, SISWA_KELAS_KEYS) || '-';
         const sppNominal = pickNum(r, ['spp_nominal', 'spp', 'nominal_spp', 'biaya_spp', 'iuran'], 0);
         const rawAngkatanVal = pickStr(r, SISWA_ANGKATAN_KEYS);
         const angkatanParsed = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
@@ -1473,7 +1486,7 @@ export function normalizeAndImportTables(
         if (rawBulan && idBulan) addAdj('Nama/angka bulan SPP dikonversi ke kode akademik 001A–012L');
 
         const idJenjang = resolveJenjangId(
-          pickStr(r, ['id_jenjang', 'jenjang', 'unit']) || siswa?.id_jenjang || db.jenjang[0]?.id || 'J01'
+          pickStr(r, ['id_jenjang', 'jenjang', 'unit', 'id_kelas']) || siswa?.id_jenjang || db.jenjang[0]?.id || 'J01'
         );
         const ketKelas = pickStr(r, ['ket_kelas', 'kelas', 'nama_kelas']) || siswa?.kelas || '-';
         const rawIdBayar = pickStr(r, ['id_bayar', 'id_pembayaran', 'id', 'id_transaksi']);

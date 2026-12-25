@@ -13,7 +13,8 @@ export interface SessionRecord {
   expiresAt: number;
 }
 
-const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 jam
+export const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 jam
+export const SESSION_COOKIE_NAME = 'kassekolah_sid';
 const sessions = new Map<string, SessionRecord>();
 
 // Derive secret once in memory; never hardcoded
@@ -93,6 +94,25 @@ export function parseBearerToken(headerValue: string | undefined): string | null
   if (!headerValue) return null;
   const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
   return match ? match[1].trim() : null;
+}
+
+export function parseCookieHeader(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      const val = part.slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+  }
+  return null;
 }
 
 export function isPrivateIp(ip: string): boolean {

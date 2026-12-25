@@ -20,6 +20,7 @@ export type IntervalMode =
 
 export interface SchoolProfile {
   id: number;
+  app_name?: string;
   nama_sekolah: string;
   alamat_singkat: string;
   telepon: string;
