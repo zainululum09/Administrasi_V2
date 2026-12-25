@@ -1,0 +1,6 @@
+{
+  "name": "KasSekolah",
+  "description": "Aplikasi administrasi dan pembayaran sekolah modern offline-first dengan cetak thermal 80mm, laporan A4, sinkronisasi PHP aaPanel, dan konfigurasi installer Windows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

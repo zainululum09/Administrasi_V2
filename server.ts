@@ -1,0 +1,2271 @@
+import crypto from 'crypto';
+import 'dotenv/config';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { z } from 'zod';
+import writeXlsxFile, { type Row } from 'write-excel-file/node';
+import type { IntervalMode, Pembayaran, ReceiptData, UserRole } from './src/types';
+import {
+  createUserRecord,
+  enqueueSync,
+  getDb,
+  getPublicUser,
+  nextReceiptCode,
+  saveDb,
+  seedSyntheticDemoData,
+  writeAudit,
+} from './server/db';
+import {
+  createSession,
+  deleteSession,
+  deleteSessionsForUser,
+  getSession,
+  hashPassword,
+  parseBearerToken,
+  validateSyncEndpointUrl,
+  verifyPassword,
+  type SessionRecord,
+} from './server/security';
+import {
+  getSyncStatusPublic,
+  restartSyncScheduler,
+  runFullSnapshotPush,
+  runPullOrRestore,
+  runPushSync,
+} from './server/syncWorker';
+import {
+  LEGACY_TARGET_META,
+  exportTablesFromPhpMyAdmin,
+  getAdjustmentNote,
+  inspectPhpMyAdminTables,
+  normalizeAndImportTables,
+  parseAnyDump,
+  suggestTargetForTable,
+  type LegacyTargetTable,
+} from './server/legacyImporter';
+
+declare global {
+  namespace Express {
+    interface Request {
+      auth?: SessionRecord;
+    }
+  }
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Ensure DB initialized and sync scheduler started
+getDb();
+restartSyncScheduler();
+
+const app = express();
+const defaultJsonParser = express.json({ limit: '10mb' });
+app.use((req, res, next) => {
+  if (req.path === '/api/legacy/parse-dump' || req.path === '/api/legacy/import-dump') {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
+
+// Security headers (iframe-safe)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+function requireAuth(req: Request, res: Response, next: NextFunction): void {
+  const token = parseBearerToken(req.headers.authorization);
+  const sess = getSession(token);
+  if (!sess) {
+    res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
+    return;
+  }
+  req.auth = sess;
+  next();
+}
+
+function requireRoles(...roles: UserRole[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.auth) {
+      res.status(401).json({ error: 'Silakan masuk terlebih dahulu.' });
+      return;
+    }
+    if (!roles.includes(req.auth.role)) {
+      res.status(403).json({ error: 'Anda tidak memiliki izin untuk tindakan ini.' });
+      return;
+    }
+    next();
+  };
+}
+
+function enrichPembayaran(rows: Pembayaran[]) {
+  const db = getDb();
+  const siswaMap = new Map(db.siswa.map((s) => [s.nis, s.nama]));
+  const jenisMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
+  const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
+  const userMap = new Map(db.users.map((u) => [u.id, u.nama_lengkap]));
+  return rows.map((r) => ({
+    ...r,
+    siswa_nama: siswaMap.get(r.nis) || r.nis,
+    jenis_nama: jenisMap.get(r.jenis) || r.jenis,
+    bulan_nama: r.id_bulan ? bulanMap.get(r.id_bulan) || r.id_bulan : undefined,
+    user_nama: userMap.get(r.user_id) || 'Petugas',
+  }));
+}
+
+function buildReceiptFromRows(rows: Pembayaran[], kodeOverride?: string): ReceiptData | null {
+  if (rows.length === 0) return null;
+  const db = getDb();
+  const first = rows[0];
+  const siswa = db.siswa.find((s) => s.nis === first.nis);
+  const jenjang = db.jenjang.find((j) => j.id === first.id_jenjang);
+  const tahun = db.tahun_ajaran.find((t) => t.id === first.id_tahun);
+  const user = db.users.find((u) => u.id === first.user_id);
+  const jenisMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
+  const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
+
+  const items = rows.map((r) => ({
+    label:
+      r.jenis === 'SPP' && r.id_bulan
+        ? `SPP ${bulanMap.get(r.id_bulan) || r.id_bulan}`
+        : jenisMap.get(r.jenis) || r.jenis,
+    keterangan: r.keterangan || '',
+    nominal: r.nominal,
+  }));
+
+  return {
+    kode_transaksi: kodeOverride || first.kode_transaksi,
+    tanggal: first.tanggal,
+    kasir: user?.nama_lengkap || 'Petugas',
+    nis: first.nis,
+    nama_siswa: siswa?.nama || first.nis,
+    jenjang: jenjang?.nama || first.id_jenjang,
+    kelas: first.ket_kelas || siswa?.kelas || '-',
+    tahun_ajaran: tahun?.label || first.id_tahun,
+    items,
+    total: items.reduce((sum, i) => sum + i.nominal, 0),
+  };
+}
+
+function buildReceiptFromCode(kodeTransaksi: string): ReceiptData | null {
+  const db = getDb();
+  const rows = db.pembayaran.filter((p) => !p.deleted_at && p.kode_transaksi === kodeTransaksi);
+  return buildReceiptFromRows(rows);
+}
+
+// ---------- Health ----------
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, time: new Date().toISOString() });
+});
+
+// ---------- Auth & First-Run Setup ----------
+app.get('/api/auth/status', (_req, res) => {
+  const db = getDb();
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  const hasAdmin = db.users.some((u) => u.role === 'superadmin');
+  res.json({
+    setup_required: !db.setup_claimed && !envPass && !hasAdmin,
+    school_name: db.school_profile.nama_sekolah,
+    has_demo_data: db.siswa.length > 0,
+  });
+});
+
+const setupSchema = z.object({
+  nama_sekolah: z.string().min(3).max(100),
+  username: z.string().min(3).max(30).regex(/^[a-zA-Z0-9._-]+$/),
+  nama_lengkap: z.string().min(2).max(60),
+  password: z.string().min(6).max(100),
+  load_demo_data: z.boolean().optional(),
+});
+
+app.post('/api/auth/setup', (req, res) => {
+  const db = getDb();
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  if (db.setup_claimed || envPass || db.users.some((u) => u.role === 'superadmin')) {
+    res.status(409).json({ error: 'Setup awal sudah pernah dilakukan.' });
+    return;
+  }
+  const parsed = setupSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data setup tidak valid. Password minimal 6 karakter.' });
+    return;
+  }
+  const { nama_sekolah, username, nama_lengkap, password, load_demo_data } = parsed.data;
+  const adminUser = createUserRecord({
+    username,
+    nama_lengkap,
+    password,
+    role: 'superadmin',
+  });
+  db.users.push(adminUser);
+  db.school_profile.nama_sekolah = nama_sekolah.trim();
+  db.school_profile.updated_at = new Date().toISOString();
+  db.setup_claimed = true;
+
+  const actor = {
+    userId: adminUser.id,
+    username: adminUser.username,
+    namaLengkap: adminUser.nama_lengkap,
+    role: adminUser.role,
+  };
+  writeAudit(actor, 'SETUP_AWAL', 'sistem', `Inisialisasi sekolah "${nama_sekolah.trim()}" oleh ${username}.`);
+
+  if (load_demo_data) {
+    seedSyntheticDemoData(actor);
+  } else {
+    saveDb();
+  }
+
+  const sess = createSession(adminUser);
+  res.json({
+    token: sess.token,
+    user: getPublicUser(adminUser),
+  });
+});
+
+const loginSchema = z.object({
+  username: z.string().min(1).max(60),
+  password: z.string().min(1).max(120),
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Username dan password wajib diisi.' });
+    return;
+  }
+  const username = parsed.data.username.trim().toLowerCase();
+  const password = parsed.data.password;
+  const db = getDb();
+
+  // Optional env ADMIN_PASSCODE override for superadmin
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  if (envPass && username === 'superadmin') {
+    const a = Buffer.from(password);
+    const b = Buffer.from(envPass);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      let sup = db.users.find((u) => u.username === 'superadmin');
+      if (!sup) {
+        sup = createUserRecord({
+          username: 'superadmin',
+          nama_lengkap: 'Super Admin',
+          password: envPass,
+          role: 'superadmin',
+        });
+        db.users.push(sup);
+        db.setup_claimed = true;
+        saveDb();
+      }
+      const sess = createSession(sup);
+      res.json({ token: sess.token, user: getPublicUser(sup) });
+      return;
+    }
+  }
+
+  const user = db.users.find((u) => u.username === username && u.active);
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    res.status(401).json({ error: 'Username atau password salah.' });
+    return;
+  }
+
+  const sess = createSession(user);
+  writeAudit(
+    { userId: user.id, username: user.username, namaLengkap: user.nama_lengkap, role: user.role },
+    'LOGIN',
+    'auth',
+    `Masuk sebagai ${user.role}`
+  );
+  saveDb();
+
+  res.json({
+    token: sess.token,
+    user: getPublicUser(user),
+  });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = parseBearerToken(req.headers.authorization);
+  deleteSession(token);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  const db = getDb();
+  const user = db.users.find((u) => u.id === req.auth!.userId);
+  if (!user || !user.active) {
+    res.status(401).json({ error: 'Akun tidak ditemukan atau nonaktif.' });
+    return;
+  }
+  res.json({ user: getPublicUser(user) });
+});
+
+const changePasswordSchema = z.object({
+  old_password: z.string().min(1),
+  new_password: z.string().min(6).max(100),
+});
+
+app.post('/api/auth/change-password', requireAuth, (req, res) => {
+  const parsed = changePasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Password baru minimal 6 karakter.' });
+    return;
+  }
+  const db = getDb();
+  const user = db.users.find((u) => u.id === req.auth!.userId);
+  if (!user || !verifyPassword(parsed.data.old_password, user.password_hash)) {
+    res.status(400).json({ error: 'Password lama tidak sesuai.' });
+    return;
+  }
+  user.password_hash = hashPassword(parsed.data.new_password);
+  user.updated_at = new Date().toISOString();
+  writeAudit(req.auth!, 'UBAH_PASSWORD', 'auth', `User ${user.username} memperbarui password.`);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// ---------- Master Data ----------
+app.get('/api/master', requireAuth, (_req, res) => {
+  const db = getDb();
+  res.json({
+    profile: db.school_profile,
+    jenjang: db.jenjang,
+    tahun_ajaran: db.tahun_ajaran,
+    bulan_akademik: db.bulan_akademik,
+    jenis_bayar: db.jenis_bayar,
+    jenis_masuk: db.jenis_masuk,
+    jenis_keluar: db.jenis_keluar,
+  });
+});
+
+const profileSchema = z.object({
+  nama_sekolah: z.string().min(2).max(100),
+  alamat_singkat: z.string().max(160),
+  telepon: z.string().max(40),
+  header_kop: z.string().max(120),
+  footer_kwitansi: z.string().max(160),
+  logo_url: z.string().max(750000).optional(),
+});
+
+function isSafeLogoUrl(url?: string): boolean {
+  if (!url) return true;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  return (
+    trimmed.startsWith('/src/assets/') ||
+    trimmed.startsWith('data:image/png;base64,') ||
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/webp;base64,')
+  );
+}
+
+app.put('/api/master/profile', requireAuth, requireRoles('superadmin'), (req, res) => {
+  const parsed = profileSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data profil sekolah tidak valid (ukuran logo maks. ~500KB).' });
+    return;
+  }
+  if (!isSafeLogoUrl(parsed.data.logo_url)) {
+    res.status(400).json({ error: 'Format logo harus berupa PNG, JPG, atau WebP.' });
+    return;
+  }
+  const db = getDb();
+  db.school_profile = {
+    ...db.school_profile,
+    ...parsed.data,
+    logo_url: parsed.data.logo_url !== undefined ? parsed.data.logo_url.trim() : db.school_profile.logo_url,
+    updated_at: new Date().toISOString(),
+  };
+  enqueueSync('school_profile', '1', 'upsert', db.school_profile as unknown as Record<string, unknown>);
+  writeAudit(req.auth!, 'UPDATE', 'profil', 'Memperbarui profil, logo, & kop kwitansi sekolah.');
+  saveDb();
+  res.json(db.school_profile);
+});
+
+const simpleMasterSchema = z.object({
+  id: z.string().min(1).max(12).regex(/^[a-zA-Z0-9_-]+$/),
+  nama: z.string().min(1).max(80),
+  nominal_default: z.number().int().min(0).optional(),
+  ket: z.string().max(120).optional(),
+  is_spp: z.boolean().optional(),
+});
+
+app.post('/api/master/:type', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const type = req.params.type;
+  const db = getDb();
+
+  if (type === 'jenjang') {
+    const parsed = z
+      .object({
+        id: z.string().min(2).max(10),
+        nama: z.string().min(1).max(60),
+        is_active: z.boolean().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: 'Data jenjang tidak valid.' });
+    const id = parsed.data.id.trim().toUpperCase();
+    const idx = db.jenjang.findIndex((j) => j.id === id);
+    const existingActive = idx >= 0 ? db.jenjang[idx].is_active !== false : true;
+    const rec = {
+      id,
+      nama: parsed.data.nama.trim(),
+      is_active: parsed.data.is_active !== undefined ? parsed.data.is_active : existingActive,
+    };
+    if (idx >= 0) db.jenjang[idx] = rec;
+    else db.jenjang.push(rec);
+    enqueueSync('jenjang', rec.id, 'upsert', rec);
+    writeAudit(req.auth!, idx >= 0 ? 'UPDATE' : 'CREATE', 'jenjang', `${rec.id} - ${rec.nama} (${rec.is_active ? 'Aktif' : 'Nonaktif'})`);
+    saveDb();
+    return void res.json(rec);
+  }
+
+  if (type === 'tahun_ajaran') {
+    const parsed = z
+      .object({ id: z.string().min(3).max(12), label: z.string().min(4).max(30), is_active: z.boolean().optional() })
+      .safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: 'Data tahun ajaran tidak valid.' });
+    const rec = {
+      id: parsed.data.id.trim().toUpperCase(),
+      label: parsed.data.label.trim(),
+      is_active: Boolean(parsed.data.is_active),
+    };
+    if (rec.is_active) {
+      db.tahun_ajaran.forEach((t) => {
+        t.is_active = false;
+      });
+    }
+    const idx = db.tahun_ajaran.findIndex((t) => t.id === rec.id);
+    if (idx >= 0) db.tahun_ajaran[idx] = rec;
+    else db.tahun_ajaran.push(rec);
+    enqueueSync('tahun_ajaran', rec.id, 'upsert', rec);
+    writeAudit(req.auth!, idx >= 0 ? 'UPDATE' : 'CREATE', 'tahun_ajaran', `${rec.id} - ${rec.label}`);
+    saveDb();
+    return void res.json(rec);
+  }
+
+  if (type === 'jenis_bayar' || type === 'jenis_masuk' || type === 'jenis_keluar') {
+    const parsed = simpleMasterSchema.safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: 'Data master keuangan tidak valid.' });
+    const normalizedId =
+      type === 'jenis_bayar' && parsed.data.id.toUpperCase() === 'SP'
+        ? 'SPP'
+        : parsed.data.id.trim().toUpperCase();
+    const rec = {
+      id: normalizedId,
+      nama: parsed.data.nama.trim(),
+      nominal_default: parsed.data.nominal_default ?? 0,
+      ket: parsed.data.ket?.trim() || '',
+      ...(type === 'jenis_bayar' ? { is_spp: normalizedId === 'SPP' || Boolean(parsed.data.is_spp) } : {}),
+    };
+    const arr = db[type] as Array<{ id: string; nama: string; nominal_default: number; ket: string }>;
+    const idx = arr.findIndex((x) => x.id === rec.id);
+    if (idx >= 0) arr[idx] = rec;
+    else arr.push(rec);
+    enqueueSync(type, rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+    writeAudit(req.auth!, idx >= 0 ? 'UPDATE' : 'CREATE', type, `${rec.id} - ${rec.nama}`);
+    saveDb();
+    return void res.json(rec);
+  }
+
+  res.status(404).json({ error: 'Jenis master tidak dikenali.' });
+});
+
+app.patch('/api/master/jenjang/:id/toggle', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const id = req.params.id.trim().toUpperCase();
+  const db = getDb();
+  const target = db.jenjang.find((j) => j.id === id);
+  if (!target) {
+    res.status(404).json({ error: 'Jenjang tidak ditemukan.' });
+    return;
+  }
+  const parsed = z.object({ is_active: z.boolean().optional() }).safeParse(req.body || {});
+  const nextState = parsed.success && parsed.data.is_active !== undefined
+    ? parsed.data.is_active
+    : target.is_active === false;
+  target.is_active = nextState;
+  enqueueSync('jenjang', target.id, 'upsert', target as unknown as Record<string, unknown>);
+  writeAudit(
+    req.auth!,
+    'TOGGLE_STATUS',
+    'jenjang',
+    `Mengubah status jenjang ${target.id} (${target.nama}) menjadi ${nextState ? 'Aktif' : 'Nonaktif'}.`
+  );
+  saveDb();
+  res.json(target);
+});
+
+app.delete('/api/master/:type/:id', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const { type, id } = req.params;
+  const db = getDb();
+  if (type === 'jenis_bayar' && id === 'SPP') {
+    res.status(400).json({ error: 'Kode SPP adalah pos utama dan tidak boleh dihapus.' });
+    return;
+  }
+  const allowed = ['jenjang', 'tahun_ajaran', 'jenis_bayar', 'jenis_masuk', 'jenis_keluar'] as const;
+  if (!allowed.includes(type as (typeof allowed)[number])) {
+    res.status(404).json({ error: 'Jenis master tidak dikenali.' });
+    return;
+  }
+  const key = type as (typeof allowed)[number];
+  const arr = db[key] as Array<{ id: string }>;
+  const idx = arr.findIndex((x) => x.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Data tidak ditemukan.' });
+    return;
+  }
+  arr.splice(idx, 1);
+  writeAudit(req.auth!, 'DELETE', type, `Menghapus kode ${id}`);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// ---------- Users ----------
+app.get('/api/users', requireAuth, requireRoles('superadmin', 'admin'), (_req, res) => {
+  const db = getDb();
+  res.json(db.users.map(getPublicUser));
+});
+
+const createUserSchema = z.object({
+  username: z.string().min(3).max(30).regex(/^[a-zA-Z0-9._-]+$/),
+  nama_lengkap: z.string().min(2).max(60),
+  password: z.string().min(6).max(100),
+  role: z.enum(['superadmin', 'admin', 'bendahara', 'kepsek', 'ttusaha', 'siswa']),
+  nis_link: z.string().max(30).nullable().optional(),
+});
+
+app.post('/api/users', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const parsed = createUserSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data pengguna tidak valid (password minimal 6 karakter).' });
+    return;
+  }
+  if (parsed.data.role === 'superadmin' && req.auth!.role !== 'superadmin') {
+    res.status(403).json({ error: 'Hanya Super Admin yang dapat membuat akun Super Admin.' });
+    return;
+  }
+  const db = getDb();
+  const uname = parsed.data.username.trim().toLowerCase();
+  if (db.users.some((u) => u.username === uname)) {
+    res.status(409).json({ error: 'Username sudah digunakan.' });
+    return;
+  }
+  const rec = createUserRecord(parsed.data);
+  db.users.push(rec);
+  writeAudit(req.auth!, 'CREATE', 'user', `Menambahkan user ${rec.username} (${rec.role}).`);
+  saveDb();
+  res.status(201).json(getPublicUser(rec));
+});
+
+app.delete('/api/users/:id', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const id = req.params.id;
+  if (id === req.auth!.userId) {
+    res.status(400).json({ error: 'Tidak dapat menghapus akun yang sedang aktif.' });
+    return;
+  }
+  const db = getDb();
+  const idx = db.users.findIndex((u) => u.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    return;
+  }
+  const target = db.users[idx];
+  if (target.role === 'superadmin' && req.auth!.role !== 'superadmin') {
+    res.status(403).json({ error: 'Hanya Super Admin yang dapat menghapus akun Super Admin.' });
+    return;
+  }
+  db.users.splice(idx, 1);
+  deleteSessionsForUser(id);
+  writeAudit(req.auth!, 'DELETE', 'user', `Menghapus user ${target.username}.`);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// ---------- Dashboard ----------
+app.get('/api/dashboard', requireAuth, (req, res) => {
+  const db = getDb();
+  if (req.auth!.role === 'siswa') {
+    const nis = req.auth!.nisLink;
+    const student = nis ? db.siswa.find((s) => s.nis === nis && !s.deleted_at) : undefined;
+    const pays = nis
+      ? enrichPembayaran(
+          db.pembayaran.filter((p) => !p.deleted_at && p.nis === nis).sort((a, b) => b.tanggal.localeCompare(a.tanggal))
+        )
+      : [];
+    res.json({ student: student || null, payments: pays });
+    return;
+  }
+
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+    today.getDate()
+  ).padStart(2, '0')}`;
+  const monthPrefix = todayStr.slice(0, 7);
+
+  const activeSiswa = db.siswa.filter((s) => !s.deleted_at);
+  const activePays = db.pembayaran.filter((p) => !p.deleted_at);
+  const activeIn = db.pemasukan.filter((p) => !p.deleted_at);
+  const activeOut = db.pengeluaran.filter((p) => !p.deleted_at);
+
+  const bayarHariIni = activePays.filter((p) => p.tanggal === todayStr).reduce((s, p) => s + p.nominal, 0);
+  const masukLainHariIni = activeIn.filter((p) => p.tanggal === todayStr).reduce((s, p) => s + p.nominal, 0);
+  const keluarHariIni = activeOut.filter((p) => p.tanggal === todayStr).reduce((s, p) => s + p.nominal, 0);
+  const trxHariIni = activePays.filter((p) => p.tanggal === todayStr).length;
+
+  const bayarBulanIni = activePays.filter((p) => p.tanggal.startsWith(monthPrefix)).reduce((s, p) => s + p.nominal, 0);
+  const masukLainBulanIni = activeIn.filter((p) => p.tanggal.startsWith(monthPrefix)).reduce((s, p) => s + p.nominal, 0);
+  const keluarBulanIni = activeOut.filter((p) => p.tanggal.startsWith(monthPrefix)).reduce((s, p) => s + p.nominal, 0);
+
+  // 7-day trend
+  const trend: Array<{ tanggal: string; label: string; masuk: number; keluar: number }> = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const label = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+    const masuk =
+      activePays.filter((p) => p.tanggal === key).reduce((s, p) => s + p.nominal, 0) +
+      activeIn.filter((p) => p.tanggal === key).reduce((s, p) => s + p.nominal, 0);
+    const keluar = activeOut.filter((p) => p.tanggal === key).reduce((s, p) => s + p.nominal, 0);
+    trend.push({ tanggal: key, label, masuk, keluar });
+  }
+
+  // Breakdown by jenjang (active jenjang + inactive ones that still have historical data)
+  const byJenjang = db.jenjang
+    .map((j) => ({
+      id: j.id,
+      nama: j.nama,
+      is_active: j.is_active !== false,
+      siswa_count: activeSiswa.filter((s) => s.id_jenjang === j.id).length,
+      total_bayar: activePays.filter((p) => p.id_jenjang === j.id).reduce((s, p) => s + p.nominal, 0),
+    }))
+    .filter((j) => j.is_active || j.siswa_count > 0 || j.total_bayar > 0);
+
+  const recentPayments = enrichPembayaran(
+    [...activePays].sort((a, b) => (b.tanggal + b.updated_at).localeCompare(a.tanggal + a.updated_at)).slice(0, 8)
+  );
+
+  res.json({
+    today: todayStr,
+    summary: {
+      total_siswa: activeSiswa.length,
+      masuk_hari_ini: bayarHariIni + masukLainHariIni,
+      keluar_hari_ini: keluarHariIni,
+      trx_hari_ini: trxHariIni,
+      masuk_bulan_ini: bayarBulanIni + masukLainBulanIni,
+      keluar_bulan_ini: keluarBulanIni,
+      saldo_bulan_ini: bayarBulanIni + masukLainBulanIni - keluarBulanIni,
+    },
+    trend,
+    by_jenjang: byJenjang,
+    recent_payments: recentPayments,
+    sync_pending: db.sync_queue.filter((q) => q.status === 'pending' || q.status === 'failed').length,
+  });
+});
+
+// ---------- Students (Ramping: hanya field penting) ----------
+app.get('/api/siswa', requireAuth, (req, res) => {
+  const db = getDb();
+  if (req.auth!.role === 'siswa') {
+    const s = db.siswa.find((x) => x.nis === req.auth!.nisLink && !x.deleted_at);
+    res.json(s ? [s] : []);
+    return;
+  }
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const jenjang = String(req.query.jenjang || '').trim();
+  const kelas = String(req.query.kelas || '').trim();
+
+  let list = db.siswa.filter((s) => !s.deleted_at);
+  if (jenjang && jenjang !== 'ALL') list = list.filter((s) => s.id_jenjang === jenjang);
+  if (kelas && kelas !== 'ALL') list = list.filter((s) => s.kelas === kelas);
+  if (q) {
+    list = list.filter(
+      (s) => s.nis.toLowerCase().includes(q) || s.nama.toLowerCase().includes(q) || s.kelas.toLowerCase().includes(q)
+    );
+  }
+  list.sort((a, b) => a.nama.localeCompare(b.nama));
+  res.json(list);
+});
+
+app.get('/api/siswa/:nis', requireAuth, (req, res) => {
+  const db = getDb();
+  const nis = req.params.nis.trim();
+  if (req.auth!.role === 'siswa' && req.auth!.nisLink !== nis) {
+    res.status(403).json({ error: 'Tidak dapat melihat data siswa lain.' });
+    return;
+  }
+  const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
+  if (!siswa) {
+    res.status(404).json({ error: 'Siswa dengan NIS tersebut tidak ditemukan.' });
+    return;
+  }
+  const tahun = String(req.query.tahun || db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627');
+  const payments = enrichPembayaran(
+    db.pembayaran
+      .filter((p) => !p.deleted_at && p.nis === nis)
+      .sort((a, b) => b.tanggal.localeCompare(a.tanggal))
+  );
+  const sppPaidMonths = payments
+    .filter((p) => p.jenis === 'SPP' && p.id_tahun === tahun && p.id_bulan)
+    .map((p) => p.id_bulan as string);
+
+  res.json({
+    siswa,
+    tahun_ajaran: tahun,
+    spp_paid_months: [...new Set(sppPaidMonths)],
+    payments,
+  });
+});
+
+const siswaSchema = z.object({
+  nis: z.string().min(2).max(30),
+  nama: z.string().min(2).max(100),
+  id_jenjang: z.string().min(1).max(10),
+  kelas: z.string().min(1).max(30),
+  spp_nominal: z.number().int().min(0),
+  angkatan: z.number().int().min(2000).max(2100),
+  ttl: z.string().max(100).optional(),
+  kelamin: z.enum(['', 'L', 'P']).optional(),
+});
+
+app.post('/api/siswa', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+  const parsed = siswaSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data siswa tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const nis = parsed.data.nis.trim();
+  const existing = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
+  if (existing) {
+    res.status(409).json({ error: `NIS ${nis} sudah terdaftar.` });
+    return;
+  }
+  const ts = new Date().toISOString();
+  const today = ts.slice(0, 10);
+  const rec = {
+    nis,
+    nama: parsed.data.nama.trim(),
+    id_jenjang: parsed.data.id_jenjang.trim(),
+    kelas: parsed.data.kelas.trim(),
+    spp_nominal: parsed.data.spp_nominal,
+    angkatan: parsed.data.angkatan,
+    ttl: parsed.data.ttl?.trim() || '',
+    kelamin: (parsed.data.kelamin || '') as '' | 'L' | 'P',
+    created_at: today,
+    updated_at: ts,
+    deleted_at: null,
+  };
+  db.siswa.push(rec);
+  enqueueSync('siswa', rec.nis, 'upsert', rec);
+
+  const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
+  const ks = {
+    id: crypto.randomUUID(),
+    nis: rec.nis,
+    id_tahun: activeTa,
+    nama_kelas: rec.kelas,
+    tgl_upload: today,
+    updated_at: ts,
+    deleted_at: null,
+  };
+  db.kelas_siswa.push(ks);
+  enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+
+  writeAudit(req.auth!, 'CREATE', 'siswa', `Menambahkan siswa ${rec.nis} - ${rec.nama} (${rec.kelas}).`);
+  saveDb();
+  res.status(201).json(rec);
+});
+
+app.put('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+  const nis = req.params.nis.trim();
+  const parsed = siswaSchema.omit({ nis: true }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data perubahan siswa tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const rec = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
+  if (!rec) {
+    res.status(404).json({ error: 'Siswa tidak ditemukan.' });
+    return;
+  }
+  Object.assign(rec, {
+    nama: parsed.data.nama.trim(),
+    id_jenjang: parsed.data.id_jenjang.trim(),
+    kelas: parsed.data.kelas.trim(),
+    spp_nominal: parsed.data.spp_nominal,
+    angkatan: parsed.data.angkatan,
+    ttl: parsed.data.ttl?.trim() || '',
+    kelamin: parsed.data.kelamin || '',
+    updated_at: new Date().toISOString(),
+  });
+  enqueueSync('siswa', rec.nis, 'upsert', rec as unknown as Record<string, unknown>);
+  writeAudit(req.auth!, 'UPDATE', 'siswa', `Memperbarui siswa ${rec.nis} - ${rec.nama}.`);
+  saveDb();
+  res.json(rec);
+});
+
+app.delete('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+  const nis = req.params.nis.trim();
+  const db = getDb();
+  const rec = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
+  if (!rec) {
+    res.status(404).json({ error: 'Siswa tidak ditemukan.' });
+    return;
+  }
+  rec.deleted_at = new Date().toISOString();
+  rec.updated_at = rec.deleted_at;
+  enqueueSync('siswa', rec.nis, 'delete', rec as unknown as Record<string, unknown>);
+  writeAudit(req.auth!, 'DELETE', 'siswa', `Menghapus siswa ${rec.nis} - ${rec.nama}.`);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// Mapping Kelas Massal (kenaikan / pindah kelas per tahun ajaran)
+const mappingSchema = z.object({
+  id_tahun: z.string().min(2).max(12),
+  nama_kelas_baru: z.string().min(1).max(30),
+  id_jenjang_baru: z.string().min(1).max(10).optional(),
+  nis_list: z.array(z.string().min(1)).min(1),
+});
+
+app.post('/api/siswa/mapping', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+  const parsed = mappingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data mapping kelas tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const ts = new Date().toISOString();
+  const today = ts.slice(0, 10);
+  let updated = 0;
+
+  for (const nis of parsed.data.nis_list) {
+    const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
+    if (!siswa) continue;
+    siswa.kelas = parsed.data.nama_kelas_baru.trim();
+    if (parsed.data.id_jenjang_baru) siswa.id_jenjang = parsed.data.id_jenjang_baru;
+    siswa.updated_at = ts;
+    enqueueSync('siswa', siswa.nis, 'upsert', siswa as unknown as Record<string, unknown>);
+
+    const ks = {
+      id: crypto.randomUUID(),
+      nis,
+      id_tahun: parsed.data.id_tahun,
+      nama_kelas: parsed.data.nama_kelas_baru.trim(),
+      tgl_upload: today,
+      updated_at: ts,
+      deleted_at: null,
+    };
+    db.kelas_siswa.push(ks);
+    enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+    updated++;
+  }
+
+  writeAudit(
+    req.auth!,
+    'MAPPING_KELAS',
+    'kelas_siswa',
+    `Memindahkan ${updated} siswa ke kelas "${parsed.data.nama_kelas_baru}" (${parsed.data.id_tahun}).`
+  );
+  saveDb();
+  res.json({ ok: true, updated });
+});
+
+function csvCell(value: unknown): string {
+  let str = String(value ?? '');
+  // Neutralize spreadsheet formula injection
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+function xlsHeader(labels: string[]): Row {
+  return labels.map((v) => ({
+    value: v,
+    type: String,
+    fontWeight: 'bold' as const,
+    backgroundColor: '#E0E7FF',
+  }));
+}
+
+function buildReferenceSheet(): Row[] {
+  const db = getDb();
+  const rows: Row[] = [
+    xlsHeader(['Jenis Referensi', 'Kode', 'Nama / Label', 'Status']),
+  ];
+  for (const j of db.jenjang) {
+    rows.push(['Jenjang', j.id, j.nama, j.is_active !== false ? 'Aktif' : 'Nonaktif']);
+  }
+  for (const t of db.tahun_ajaran) {
+    rows.push(['Tahun Ajaran', t.id, t.label, t.is_active ? 'Aktif' : 'Arsip']);
+  }
+  return rows;
+}
+
+// Export Siswa (Excel .xlsx asli)
+app.get('/api/siswa/export/xlsx', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha', 'kepsek', 'bendahara'), async (_req, res) => {
+  try {
+    const db = getDb();
+    const jenjangMap = new Map(db.jenjang.map((j) => [j.id, j.nama]));
+    const data: Row[] = [
+      xlsHeader(['NIS', 'Nama', 'Kode Jenjang', 'Jenjang', 'Kelas', 'Nominal SPP', 'Angkatan', 'JK', 'TTL']),
+      ...db.siswa
+        .filter((x) => !x.deleted_at)
+        .map((s): Row => [
+          { value: s.nis, type: String },
+          { value: s.nama, type: String },
+          { value: s.id_jenjang, type: String },
+          { value: jenjangMap.get(s.id_jenjang) || s.id_jenjang, type: String },
+          { value: s.kelas, type: String },
+          { value: s.spp_nominal, type: Number },
+          { value: s.angkatan, type: Number },
+          { value: s.kelamin, type: String },
+          { value: s.ttl, type: String },
+        ]),
+    ];
+    const buffer = await writeXlsxFile(data, {
+      sheet: 'Data Siswa',
+      columns: [
+        { width: 15 }, { width: 28 }, { width: 14 }, { width: 24 },
+        { width: 14 }, { width: 15 }, { width: 11 }, { width: 6 }, { width: 24 },
+      ],
+    }).toBuffer();
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader('Content-Disposition', 'attachment; filename="data-siswa-kassekolah.xlsx"');
+    res.send(buffer);
+  } catch {
+    res.status(500).json({ error: 'Gagal membuat file Excel data siswa.' });
+  }
+});
+
+// Download Template Excel Data Siswa (.xlsx dengan sheet Referensi Kode)
+app.get('/api/siswa/template/siswa', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha', 'kepsek', 'bendahara'), async (_req, res) => {
+  try {
+    const db = getDb();
+    const activeJenjang = db.jenjang.filter((j) => j.is_active !== false);
+    const j1 = activeJenjang[0]?.id || db.jenjang[0]?.id || 'J02';
+    const j2 = activeJenjang[1]?.id || j1;
+    const year = new Date().getFullYear();
+    const sheet1: Row[] = [
+      xlsHeader(['nis', 'nama', 'id_jenjang', 'kelas', 'spp_nominal', 'angkatan', 'kelamin', 'ttl']),
+      [{ value: `${String(year).slice(-2)}001`, type: String }, { value: 'Contoh Siswa Satu', type: String }, { value: j1, type: String }, { value: '7 A', type: String }, { value: 185000, type: Number }, { value: year, type: Number }, { value: 'L', type: String }, { value: 'Bogor, 12 Mei 2013', type: String }],
+      [{ value: `${String(year).slice(-2)}002`, type: String }, { value: 'Contoh Siswa Dua', type: String }, { value: j2, type: String }, { value: '10 IPA 1', type: String }, { value: 250000, type: Number }, { value: year, type: Number }, { value: 'P', type: String }, { value: 'Jakarta, 04 Agustus 2010', type: String }],
+    ];
+    const buffer = await writeXlsxFile([
+      {
+        sheet: 'Data Siswa',
+        data: sheet1,
+        columns: [
+          { width: 15 }, { width: 26 }, { width: 13 }, { width: 14 },
+          { width: 14 }, { width: 11 }, { width: 10 }, { width: 26 },
+        ],
+      },
+      {
+        sheet: 'Referensi Kode',
+        data: buildReferenceSheet(),
+        columns: [{ width: 16 }, { width: 12 }, { width: 32 }, { width: 12 }],
+      },
+    ]).toBuffer();
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader('Content-Disposition', 'attachment; filename="template-data-siswa.xlsx"');
+    res.send(buffer);
+  } catch {
+    res.status(500).json({ error: 'Gagal membuat template Excel data siswa.' });
+  }
+});
+
+// Download Template Excel Mapping Kelas Siswa (.xlsx dengan sheet Referensi Kode)
+app.get('/api/siswa/template/kelas', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha', 'kepsek', 'bendahara'), async (_req, res) => {
+  try {
+    const db = getDb();
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || 'TH2627';
+    const activeSiswa = db.siswa.filter((s) => !s.deleted_at).slice(0, 3);
+    const defaultJenjang = db.jenjang.find((j) => j.is_active !== false)?.id || 'J02';
+    const sampleRows: Row[] =
+      activeSiswa.length > 0
+        ? activeSiswa.map((s): Row => [
+            { value: s.nis, type: String },
+            { value: activeTa, type: String },
+            { value: s.kelas, type: String },
+            { value: s.id_jenjang, type: String },
+          ])
+        : [
+            [{ value: '26001', type: String }, { value: activeTa, type: String }, { value: '8 A', type: String }, { value: defaultJenjang, type: String }],
+            [{ value: '26002', type: String }, { value: activeTa, type: String }, { value: '11 IPA 1', type: String }, { value: defaultJenjang, type: String }],
+          ];
+    const buffer = await writeXlsxFile([
+      {
+        sheet: 'Mapping Kelas',
+        data: [xlsHeader(['nis', 'id_tahun', 'nama_kelas_baru', 'id_jenjang_baru']), ...sampleRows],
+        columns: [{ width: 16 }, { width: 13 }, { width: 20 }, { width: 18 }],
+      },
+      {
+        sheet: 'Referensi Kode',
+        data: buildReferenceSheet(),
+        columns: [{ width: 16 }, { width: 12 }, { width: 32 }, { width: 12 }],
+      },
+    ]).toBuffer();
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader('Content-Disposition', 'attachment; filename="template-mapping-kelas.xlsx"');
+    res.send(buffer);
+  } catch {
+    res.status(500).json({ error: 'Gagal membuat template Excel mapping kelas.' });
+  }
+});
+
+// Bulk import Mapping Kelas dari CSV
+const importMappingSchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        nis: z.string().min(1).max(30),
+        id_tahun: z.string().min(2).max(12),
+        nama_kelas_baru: z.string().min(1).max(30),
+        id_jenjang_baru: z.string().max(10).optional(),
+      })
+    )
+    .min(1)
+    .max(500),
+});
+
+app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+  const parsed = importMappingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Format baris CSV mapping kelas tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const ts = new Date().toISOString();
+  const today = ts.slice(0, 10);
+  let updated = 0;
+  let skipped = 0;
+
+  for (const row of parsed.data.rows) {
+    const nis = row.nis.trim();
+    const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
+    if (!siswa) {
+      skipped++;
+      continue;
+    }
+    siswa.kelas = row.nama_kelas_baru.trim();
+    if (row.id_jenjang_baru && row.id_jenjang_baru.trim()) {
+      siswa.id_jenjang = row.id_jenjang_baru.trim().toUpperCase();
+    }
+    siswa.updated_at = ts;
+    enqueueSync('siswa', siswa.nis, 'upsert', siswa as unknown as Record<string, unknown>);
+
+    const ks = {
+      id: crypto.randomUUID(),
+      nis,
+      id_tahun: row.id_tahun.trim().toUpperCase(),
+      nama_kelas: siswa.kelas,
+      tgl_upload: today,
+      updated_at: ts,
+      deleted_at: null,
+    };
+    db.kelas_siswa.push(ks);
+    enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+    updated++;
+  }
+
+  writeAudit(
+    req.auth!,
+    'IMPORT_MAPPING_KELAS',
+    'kelas_siswa',
+    `Impor CSV mapping kelas: ${updated} siswa diperbarui, ${skipped} NIS tidak ditemukan.`
+  );
+  saveDb();
+  res.json({ ok: true, updated, skipped });
+});
+
+// Bulk import siswa (parsed JSON array from frontend/CSV)
+const importSiswaSchema = z.object({
+  rows: z.array(siswaSchema).min(1).max(500),
+});
+
+app.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+  const parsed = importSiswaSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Format baris impor tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const ts = new Date().toISOString();
+  const today = ts.slice(0, 10);
+  let inserted = 0;
+  let updated = 0;
+
+  for (const row of parsed.data.rows) {
+    const nis = row.nis.trim();
+    const existing = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
+    if (existing) {
+      Object.assign(existing, {
+        nama: row.nama.trim(),
+        id_jenjang: row.id_jenjang.trim(),
+        kelas: row.kelas.trim(),
+        spp_nominal: row.spp_nominal,
+        angkatan: row.angkatan,
+        ttl: row.ttl?.trim() || existing.ttl,
+        kelamin: row.kelamin ?? existing.kelamin,
+        updated_at: ts,
+      });
+      enqueueSync('siswa', nis, 'upsert', existing as unknown as Record<string, unknown>);
+      updated++;
+    } else {
+      const rec = {
+        nis,
+        nama: row.nama.trim(),
+        id_jenjang: row.id_jenjang.trim(),
+        kelas: row.kelas.trim(),
+        spp_nominal: row.spp_nominal,
+        angkatan: row.angkatan,
+        ttl: row.ttl?.trim() || '',
+        kelamin: (row.kelamin || '') as '' | 'L' | 'P',
+        created_at: today,
+        updated_at: ts,
+        deleted_at: null,
+      };
+      db.siswa.push(rec);
+      enqueueSync('siswa', nis, 'upsert', rec);
+      inserted++;
+    }
+  }
+  writeAudit(req.auth!, 'IMPORT_SISWA', 'siswa', `Impor massal: ${inserted} baru, ${updated} diperbarui.`);
+  saveDb();
+  res.json({ ok: true, inserted, updated });
+});
+
+// ---------- Pembayaran (SPP & Lain-lain, kode SP dinormalisasi ke SPP) ----------
+app.get('/api/pembayaran', requireAuth, (req, res) => {
+  const db = getDb();
+  let rows = db.pembayaran.filter((p) => !p.deleted_at);
+
+  if (req.auth!.role === 'siswa') {
+    rows = rows.filter((p) => p.nis === req.auth!.nisLink);
+  } else {
+    const start = String(req.query.start || '');
+    const end = String(req.query.end || '');
+    const jenis = String(req.query.jenis || '');
+    const jenjang = String(req.query.jenjang || '');
+    const q = String(req.query.q || '').trim().toLowerCase();
+
+    if (start) rows = rows.filter((p) => p.tanggal >= start);
+    if (end) rows = rows.filter((p) => p.tanggal <= end);
+    if (jenis && jenis !== 'ALL') rows = rows.filter((p) => p.jenis === jenis);
+    if (jenjang && jenjang !== 'ALL') rows = rows.filter((p) => p.id_jenjang === jenjang);
+    if (q) {
+      const sMap = new Map(db.siswa.map((s) => [s.nis, s.nama.toLowerCase()]));
+      rows = rows.filter(
+        (p) =>
+          p.nis.toLowerCase().includes(q) ||
+          p.kode_transaksi.toLowerCase().includes(q) ||
+          (sMap.get(p.nis) || '').includes(q) ||
+          p.keterangan.toLowerCase().includes(q)
+      );
+    }
+  }
+
+  rows.sort((a, b) => (b.tanggal + b.updated_at).localeCompare(a.tanggal + a.updated_at));
+  res.json(enrichPembayaran(rows.slice(0, 300)));
+});
+
+const paySchema = z.object({
+  nis: z.string().min(1).max(30),
+  id_tahun: z.string().min(1).max(12),
+  tanggal: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  items: z
+    .array(
+      z.object({
+        jenis: z.string().min(1).max(10),
+        id_bulan: z.string().nullable().optional(),
+        nominal: z.number().int().positive(),
+        keterangan: z.string().max(150).optional(),
+      })
+    )
+    .min(1),
+});
+
+app.post('/api/pembayaran', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (req, res) => {
+  const parsed = paySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data transaksi pembayaran tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const siswa = db.siswa.find((s) => s.nis === parsed.data.nis.trim() && !s.deleted_at);
+  if (!siswa) {
+    res.status(404).json({ error: 'Siswa tidak ditemukan.' });
+    return;
+  }
+
+  const ts = new Date().toISOString();
+  const kodeTransaksi = nextReceiptCode(parsed.data.tanggal);
+  const created: Pembayaran[] = [];
+
+  for (const item of parsed.data.items) {
+    // Normalization: unify legacy SP into SPP
+    const normalizedJenis = item.jenis.trim().toUpperCase() === 'SP' ? 'SPP' : item.jenis.trim().toUpperCase();
+    const idBulan = normalizedJenis === 'SPP' ? item.id_bulan || null : null;
+
+    if (normalizedJenis === 'SPP' && idBulan) {
+      const duplicate = db.pembayaran.find(
+        (p) =>
+          !p.deleted_at &&
+          p.nis === siswa.nis &&
+          p.id_tahun === parsed.data.id_tahun &&
+          p.jenis === 'SPP' &&
+          p.id_bulan === idBulan
+      );
+      if (duplicate) {
+        const bName = db.bulan_akademik.find((b) => b.id === idBulan)?.nama || idBulan;
+        res.status(409).json({ error: `SPP bulan ${bName} untuk tahun ajaran ini sudah dibayar.` });
+        return;
+      }
+    }
+
+    const pay: Pembayaran = {
+      id: crypto.randomUUID(),
+      kode_transaksi: kodeTransaksi,
+      id_bayar: idBulan
+        ? `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}`
+        : `${siswa.nis}-${normalizedJenis}-${Date.now().toString(36).slice(-4)}`,
+      nis: siswa.nis,
+      id_jenjang: siswa.id_jenjang,
+      ket_kelas: siswa.kelas,
+      id_tahun: parsed.data.id_tahun,
+      jenis: normalizedJenis,
+      id_bulan: idBulan,
+      nominal: item.nominal,
+      tanggal: parsed.data.tanggal,
+      keterangan: item.keterangan?.trim() || '',
+      user_id: req.auth!.userId,
+      updated_at: ts,
+      deleted_at: null,
+    };
+    db.pembayaran.push(pay);
+    enqueueSync('pembayaran', pay.id, 'upsert', pay as unknown as Record<string, unknown>);
+    created.push(pay);
+  }
+
+  const total = created.reduce((s, i) => s + i.nominal, 0);
+  writeAudit(
+    req.auth!,
+    'PEMBAYARAN',
+    'pembayaran',
+    `${kodeTransaksi} · ${siswa.nis} (${siswa.nama}) · ${created.length} item · Rp ${total.toLocaleString('id-ID')}`
+  );
+  saveDb();
+
+  res.status(201).json({
+    kode_transaksi: kodeTransaksi,
+    receipt: buildReceiptFromCode(kodeTransaksi),
+    items: enrichPembayaran(created),
+  });
+});
+
+// Grouped last transactions for Kasir Pembayaran panel
+app.get('/api/pembayaran/last', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 30);
+  const db = getDb();
+  const siswaMap = new Map(db.siswa.map((s) => [s.nis, s.nama]));
+  const jenjangMap = new Map(db.jenjang.map((j) => [j.id, j.nama]));
+  const jenisMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
+  const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
+  const userMap = new Map(db.users.map((u) => [u.id, u.nama_lengkap]));
+
+  const groups = new Map<
+    string,
+    {
+      kode_transaksi: string;
+      tanggal: string;
+      updated_at: string;
+      nis: string;
+      siswa_nama: string;
+      kelas: string;
+      jenjang: string;
+      labels: string[];
+      item_count: number;
+      total: number;
+      kasir: string;
+    }
+  >();
+
+  const active = db.pembayaran
+    .filter((p) => !p.deleted_at)
+    .sort((a, b) => (b.tanggal + b.updated_at).localeCompare(a.tanggal + a.updated_at));
+
+  for (const p of active) {
+    let g = groups.get(p.kode_transaksi);
+    if (!g) {
+      if (groups.size >= limit) continue;
+      g = {
+        kode_transaksi: p.kode_transaksi,
+        tanggal: p.tanggal,
+        updated_at: p.updated_at,
+        nis: p.nis,
+        siswa_nama: siswaMap.get(p.nis) || p.nis,
+        kelas: p.ket_kelas,
+        jenjang: jenjangMap.get(p.id_jenjang) || p.id_jenjang,
+        labels: [],
+        item_count: 0,
+        total: 0,
+        kasir: userMap.get(p.user_id) || 'Petugas',
+      };
+      groups.set(p.kode_transaksi, g);
+    }
+    const lbl = p.jenis === 'SPP' && p.id_bulan ? `SPP ${bulanMap.get(p.id_bulan) || p.id_bulan}` : jenisMap.get(p.jenis) || p.jenis;
+    g.labels.push(lbl);
+    g.item_count += 1;
+    g.total += p.nominal;
+  }
+
+  res.json(
+    [...groups.values()].map((g) => ({
+      kode_transaksi: g.kode_transaksi,
+      tanggal: g.tanggal,
+      nis: g.nis,
+      siswa_nama: g.siswa_nama,
+      kelas: g.kelas,
+      jenjang: g.jenjang,
+      ringkasan: g.labels.slice(0, 3).join(', ') + (g.labels.length > 3 ? ` +${g.labels.length - 3}` : ''),
+      item_count: g.item_count,
+      total: g.total,
+      kasir: g.kasir,
+    }))
+  );
+});
+
+app.get('/api/pembayaran/receipt/:kode', requireAuth, (req, res) => {
+  const receipt = buildReceiptFromCode(req.params.kode);
+  if (!receipt) {
+    res.status(404).json({ error: 'Kwitansi tidak ditemukan.' });
+    return;
+  }
+  if (req.auth!.role === 'siswa' && receipt.nis !== req.auth!.nisLink) {
+    res.status(403).json({ error: 'Tidak memiliki akses ke kwitansi ini.' });
+    return;
+  }
+  res.json(receipt);
+});
+
+// Cetak Kwitansi Gabungan 1 Hari per Siswa (seperti cetak_kwitansi_hari.php)
+app.get('/api/pembayaran/receipt-day/:nis/:tanggal', requireAuth, (req, res) => {
+  const nis = req.params.nis.trim();
+  const tanggal = req.params.tanggal.trim().slice(0, 10);
+  if (req.auth!.role === 'siswa' && nis !== req.auth!.nisLink) {
+    res.status(403).json({ error: 'Tidak memiliki akses ke kwitansi siswa lain.' });
+    return;
+  }
+  const db = getDb();
+  const rows = db.pembayaran
+    .filter((p) => !p.deleted_at && p.nis === nis && p.tanggal === tanggal)
+    .sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+  const receipt = buildReceiptFromRows(rows, `HARI-${tanggal.replace(/-/g, '')}-${nis}`);
+  if (!receipt) {
+    res.status(404).json({ error: 'Tidak ada transaksi siswa pada tanggal tersebut.' });
+    return;
+  }
+  res.json(receipt);
+});
+
+// Cetak Kwitansi Detail 1 Item Transaksi
+app.get('/api/pembayaran/receipt-item/:id', requireAuth, (req, res) => {
+  const db = getDb();
+  const row = db.pembayaran.find((p) => !p.deleted_at && p.id === req.params.id.trim());
+  if (!row) {
+    res.status(404).json({ error: 'Item transaksi tidak ditemukan.' });
+    return;
+  }
+  if (req.auth!.role === 'siswa' && row.nis !== req.auth!.nisLink) {
+    res.status(403).json({ error: 'Tidak memiliki akses ke transaksi siswa lain.' });
+    return;
+  }
+  const receipt = buildReceiptFromRows([row]);
+  res.json(receipt);
+});
+
+app.delete('/api/pembayaran/:id', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (req, res) => {
+  const db = getDb();
+  const row = db.pembayaran.find((p) => p.id === req.params.id && !p.deleted_at);
+  if (!row) {
+    res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+    return;
+  }
+  row.deleted_at = new Date().toISOString();
+  row.updated_at = row.deleted_at;
+  enqueueSync('pembayaran', row.id, 'delete', row as unknown as Record<string, unknown>);
+  writeAudit(req.auth!, 'DELETE', 'pembayaran', `Membatalkan ${row.kode_transaksi} (${row.jenis}) Rp ${row.nominal}`);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// ---------- Pemasukan & Pengeluaran ----------
+const kasSchema = z.object({
+  id_jenis: z.string().min(1).max(10),
+  nominal: z.number().int().positive(),
+  tanggal: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  keterangan: z.string().min(1).max(160),
+});
+
+app.get('/api/kas/:kind', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
+  const kind = req.params.kind;
+  if (kind !== 'pemasukan' && kind !== 'pengeluaran') {
+    res.status(404).json({ error: 'Jenis kas tidak dikenali.' });
+    return;
+  }
+  const db = getDb();
+  const start = String(req.query.start || '');
+  const end = String(req.query.end || '');
+  const jenisMap = new Map(
+    (kind === 'pemasukan' ? db.jenis_masuk : db.jenis_keluar).map((j) => [j.id, j.nama])
+  );
+  const userMap = new Map(db.users.map((u) => [u.id, u.nama_lengkap]));
+
+  let rows = db[kind].filter((r) => !r.deleted_at);
+  if (start) rows = rows.filter((r) => r.tanggal >= start);
+  if (end) rows = rows.filter((r) => r.tanggal <= end);
+  rows.sort((a, b) => (b.tanggal + b.updated_at).localeCompare(a.tanggal + a.updated_at));
+
+  res.json(
+    rows.map((r) => ({
+      ...r,
+      jenis_nama: jenisMap.get(r.id_jenis) || r.id_jenis,
+      user_nama: userMap.get(r.user_id) || 'Petugas',
+    }))
+  );
+});
+
+app.post('/api/kas/:kind', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (req, res) => {
+  const kind = req.params.kind;
+  if (kind !== 'pemasukan' && kind !== 'pengeluaran') {
+    res.status(404).json({ error: 'Jenis kas tidak dikenali.' });
+    return;
+  }
+  const parsed = kasSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Data transaksi kas tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const entry = {
+    id: crypto.randomUUID(),
+    id_jenis: parsed.data.id_jenis.trim().toUpperCase(),
+    nominal: parsed.data.nominal,
+    tanggal: parsed.data.tanggal,
+    keterangan: parsed.data.keterangan.trim(),
+    user_id: req.auth!.userId,
+    updated_at: new Date().toISOString(),
+    deleted_at: null,
+  };
+  db[kind].push(entry);
+  enqueueSync(kind, entry.id, 'upsert', entry as unknown as Record<string, unknown>);
+  writeAudit(req.auth!, 'CREATE', kind, `${entry.id_jenis} · ${entry.keterangan} · Rp ${entry.nominal.toLocaleString('id-ID')}`);
+  saveDb();
+  res.status(201).json(entry);
+});
+
+app.delete('/api/kas/:kind/:id', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (req, res) => {
+  const kind = req.params.kind;
+  if (kind !== 'pemasukan' && kind !== 'pengeluaran') {
+    res.status(404).json({ error: 'Jenis kas tidak dikenali.' });
+    return;
+  }
+  const db = getDb();
+  const row = db[kind].find((r) => r.id === req.params.id && !r.deleted_at);
+  if (!row) {
+    res.status(404).json({ error: 'Data kas tidak ditemukan.' });
+    return;
+  }
+  row.deleted_at = new Date().toISOString();
+  row.updated_at = row.deleted_at;
+  enqueueSync(kind, row.id, 'delete', row as unknown as Record<string, unknown>);
+  writeAudit(req.auth!, 'DELETE', kind, `Menghapus ${row.keterangan} (Rp ${row.nominal})`);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// ---------- Laporan (Harian / Periode / Pos / A4 & Thermal 80mm) ----------
+app.get('/api/laporan', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
+  const db = getDb();
+  const today = new Date().toISOString().slice(0, 10);
+  const start = String(req.query.start || today);
+  const end = String(req.query.end || start);
+  const jenjang = String(req.query.jenjang || 'ALL');
+  const jenis = String(req.query.jenis || 'ALL');
+
+  let pays = db.pembayaran.filter((p) => !p.deleted_at && p.tanggal >= start && p.tanggal <= end);
+  if (jenjang !== 'ALL') pays = pays.filter((p) => p.id_jenjang === jenjang);
+  if (jenis !== 'ALL') pays = pays.filter((p) => p.jenis === jenis);
+
+  const masukLain =
+    jenjang === 'ALL' && jenis === 'ALL'
+      ? db.pemasukan.filter((p) => !p.deleted_at && p.tanggal >= start && p.tanggal <= end)
+      : [];
+  const keluar =
+    jenjang === 'ALL' && jenis === 'ALL'
+      ? db.pengeluaran.filter((p) => !p.deleted_at && p.tanggal >= start && p.tanggal <= end)
+      : [];
+
+  const jenisBayarMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
+  const jenisMasukMap = new Map(db.jenis_masuk.map((j) => [j.id, j.nama]));
+  const jenisKeluarMap = new Map(db.jenis_keluar.map((j) => [j.id, j.nama]));
+
+  const rekapPosMap = new Map<string, { kode: string; nama: string; count: number; total: number }>();
+  for (const p of pays) {
+    const cur = rekapPosMap.get(p.jenis) || {
+      kode: p.jenis,
+      nama: jenisBayarMap.get(p.jenis) || p.jenis,
+      count: 0,
+      total: 0,
+    };
+    cur.count += 1;
+    cur.total += p.nominal;
+    rekapPosMap.set(p.jenis, cur);
+  }
+
+  const totalBayar = pays.reduce((s, p) => s + p.nominal, 0);
+  const totalMasukLain = masukLain.reduce((s, p) => s + p.nominal, 0);
+  const totalKeluar = keluar.reduce((s, p) => s + p.nominal, 0);
+
+  res.json({
+    start,
+    end,
+    profile: db.school_profile,
+    total_pembayaran: totalBayar,
+    total_masuk_lain: totalMasukLain,
+    total_pemasukan: totalBayar + totalMasukLain,
+    total_pengeluaran: totalKeluar,
+    saldo_bersih: totalBayar + totalMasukLain - totalKeluar,
+    rekap_pos: [...rekapPosMap.values()].sort((a, b) => b.total - a.total),
+    pembayaran: enrichPembayaran([...pays].sort((a, b) => a.tanggal.localeCompare(b.tanggal))),
+    pemasukan: masukLain.map((r) => ({ ...r, jenis_nama: jenisMasukMap.get(r.id_jenis) || r.id_jenis })),
+    pengeluaran: keluar.map((r) => ({ ...r, jenis_nama: jenisKeluarMap.get(r.id_jenis) || r.id_jenis })),
+  });
+});
+
+// 1. Laporan Siswa (angkatan, jenjang, kelas — hanya kolom aktif)
+app.get('/api/laporan/siswa', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek', 'ttusaha'), (req, res) => {
+  const db = getDb();
+  const angkatan = String(req.query.angkatan || 'ALL');
+  const jenjang = String(req.query.jenjang || 'ALL');
+  const kelas = String(req.query.kelas || 'ALL');
+  const jenjangMap = new Map(db.jenjang.map((j) => [j.id, j.nama]));
+
+  let list = db.siswa.filter((s) => !s.deleted_at);
+  if (angkatan !== 'ALL') list = list.filter((s) => String(s.angkatan) === angkatan);
+  if (jenjang !== 'ALL') list = list.filter((s) => s.id_jenjang === jenjang);
+  if (kelas !== 'ALL') list = list.filter((s) => s.kelas === kelas);
+  list.sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+
+  const angkatanOptions = [...new Set(db.siswa.filter((s) => !s.deleted_at).map((s) => s.angkatan))].sort((a, b) => b - a);
+  const kelasOptions = [...new Set(db.siswa.filter((s) => !s.deleted_at).map((s) => s.kelas))].sort();
+
+  res.json({
+    profile: db.school_profile,
+    angkatan,
+    jenjang,
+    kelas,
+    angkatan_options: angkatanOptions,
+    kelas_options: kelasOptions,
+    total_siswa: list.length,
+    total_potensi_spp: list.reduce((s, r) => s + r.spp_nominal, 0),
+    rows: list.map((s) => ({ ...s, jenjang_nama: jenjangMap.get(s.id_jenjang) || s.id_jenjang })),
+  });
+});
+
+// 2. Laporan SPP (per NIS, per Kelas matriks 12 bulan, per Tanggal Bayar)
+app.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
+  const db = getDb();
+  const mode = String(req.query.mode || 'kelas');
+  const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
+  const tahun = String(req.query.tahun || activeTa);
+  const jenjangMap = new Map(db.jenjang.map((j) => [j.id, j.nama]));
+  const tahunLabel = db.tahun_ajaran.find((t) => t.id === tahun)?.label || tahun;
+  const kelasOptions = [...new Set(db.siswa.filter((s) => !s.deleted_at).map((s) => s.kelas))].sort();
+
+  if (mode === 'nis') {
+    const nis = String(req.query.nis || '').trim();
+    const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at) || null;
+    const pays = siswa
+      ? db.pembayaran.filter((p) => !p.deleted_at && p.nis === nis && p.id_tahun === tahun && p.jenis === 'SPP')
+      : [];
+    const byBulan = new Map(pays.map((p) => [p.id_bulan, p]));
+    const rows = db.bulan_akademik.map((b) => {
+      const p = byBulan.get(b.id);
+      return {
+        id_bulan: b.id,
+        bulan: b.nama,
+        lunas: Boolean(p),
+        tanggal: p?.tanggal || null,
+        kode_transaksi: p?.kode_transaksi || null,
+        nominal: p?.nominal || 0,
+      };
+    });
+    res.json({
+      mode,
+      profile: db.school_profile,
+      tahun,
+      tahun_label: tahunLabel,
+      kelas_options: kelasOptions,
+      siswa: siswa ? { ...siswa, jenjang_nama: jenjangMap.get(siswa.id_jenjang) || siswa.id_jenjang } : null,
+      rows,
+      total: rows.reduce((s, r) => s + r.nominal, 0),
+    });
+    return;
+  }
+
+  if (mode === 'tanggal') {
+    const today = new Date().toISOString().slice(0, 10);
+    const start = String(req.query.start || today);
+    const end = String(req.query.end || start);
+    const rows = enrichPembayaran(
+      db.pembayaran
+        .filter((p) => !p.deleted_at && p.jenis === 'SPP' && p.tanggal >= start && p.tanggal <= end)
+        .sort((a, b) => a.tanggal.localeCompare(b.tanggal))
+    );
+    res.json({
+      mode,
+      profile: db.school_profile,
+      start,
+      end,
+      kelas_options: kelasOptions,
+      rows,
+      total: rows.reduce((s, r) => s + r.nominal, 0),
+    });
+    return;
+  }
+
+  // mode === 'kelas' (matriks 12 bulan seperti sppkelas.php)
+  const kelas = String(req.query.kelas || 'ALL');
+  let students = db.siswa.filter((s) => !s.deleted_at);
+  if (kelas !== 'ALL') students = students.filter((s) => s.kelas === kelas);
+  students.sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+
+  const pays = db.pembayaran.filter((p) => !p.deleted_at && p.id_tahun === tahun && p.jenis === 'SPP');
+  const payIndex = new Map<string, number>();
+  for (const p of pays) {
+    if (p.id_bulan) payIndex.set(`${p.nis}:${p.id_bulan}`, p.nominal);
+  }
+
+  const rows = students.map((s) => {
+    const bulanStatus: Record<string, number> = {};
+    let total = 0;
+    let lunasCount = 0;
+    for (const b of db.bulan_akademik) {
+      const val = payIndex.get(`${s.nis}:${b.id}`) || 0;
+      bulanStatus[b.id] = val;
+      if (val > 0) {
+        total += val;
+        lunasCount += 1;
+      }
+    }
+    return {
+      nis: s.nis,
+      nama: s.nama,
+      kelas: s.kelas,
+      jenjang: jenjangMap.get(s.id_jenjang) || s.id_jenjang,
+      spp_nominal: s.spp_nominal,
+      bulan: bulanStatus,
+      lunas_count: lunasCount,
+      total,
+    };
+  });
+
+  res.json({
+    mode: 'kelas',
+    profile: db.school_profile,
+    tahun,
+    tahun_label: tahunLabel,
+    kelas,
+    kelas_options: kelasOptions,
+    bulan_list: db.bulan_akademik,
+    rows,
+    total: rows.reduce((s, r) => s + r.total, 0),
+  });
+});
+
+// 3. Laporan Pembayaran Lain (per NIS, per Kelas, per Tanggal Bayar & Jenjang)
+app.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
+  const db = getDb();
+  const mode = String(req.query.mode || 'tanggal');
+  const jenis = String(req.query.jenis || 'ALL');
+  const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
+  const tahun = String(req.query.tahun || activeTa);
+  const kelasOptions = [...new Set(db.siswa.filter((s) => !s.deleted_at).map((s) => s.kelas))].sort();
+
+  let rows = db.pembayaran.filter((p) => !p.deleted_at && p.jenis !== 'SPP');
+  if (jenis !== 'ALL') rows = rows.filter((p) => p.jenis === jenis);
+
+  if (mode === 'nis') {
+    const nis = String(req.query.nis || '').trim();
+    rows = nis ? rows.filter((p) => p.nis === nis) : [];
+  } else if (mode === 'kelas') {
+    const kelas = String(req.query.kelas || 'ALL');
+    rows = rows.filter((p) => p.id_tahun === tahun);
+    if (kelas !== 'ALL') rows = rows.filter((p) => p.ket_kelas === kelas);
+  } else {
+    const today = new Date().toISOString().slice(0, 10);
+    const start = String(req.query.start || today);
+    const end = String(req.query.end || start);
+    const jenjang = String(req.query.jenjang || 'ALL');
+    rows = rows.filter((p) => p.tanggal >= start && p.tanggal <= end);
+    if (jenjang !== 'ALL') rows = rows.filter((p) => p.id_jenjang === jenjang);
+  }
+
+  rows.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+  const enriched = enrichPembayaran(rows);
+  res.json({
+    mode,
+    profile: db.school_profile,
+    kelas_options: kelasOptions,
+    rows: enriched,
+    total: enriched.reduce((s, r) => s + r.nominal, 0),
+  });
+});
+
+// 4. Laporan Keseluruhan (total_harian, transaksi_harian, transaksi_periode, bulanan)
+app.get('/api/laporan/keseluruhan', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
+  const db = getDb();
+  const mode = String(req.query.mode || 'total_harian');
+  const today = new Date().toISOString().slice(0, 10);
+  const tanggal = String(req.query.tanggal || today);
+  const start = mode === 'total_harian' || mode === 'transaksi_harian' ? tanggal : String(req.query.start || today);
+  const end = mode === 'total_harian' || mode === 'transaksi_harian' ? tanggal : String(req.query.end || start);
+  const jenjangFilter = String(req.query.jenjang || 'ALL');
+  const bulan = String(req.query.bulan || today.slice(5, 7)).padStart(2, '0');
+  const tahunKalender = String(req.query.tahun || today.slice(0, 4));
+
+  const filterStart = mode === 'bulanan' ? `${tahunKalender}-${bulan}-01` : start;
+  const filterEnd = mode === 'bulanan' ? `${tahunKalender}-${bulan}-31` : end;
+
+  let pays = db.pembayaran.filter((p) => !p.deleted_at && p.tanggal >= filterStart && p.tanggal <= filterEnd);
+  if (mode === 'bulanan' && jenjangFilter !== 'ALL') {
+    pays = pays.filter((p) => p.id_jenjang === jenjangFilter);
+  }
+  const masukLain =
+    mode === 'bulanan' && jenjangFilter !== 'ALL'
+      ? []
+      : db.pemasukan.filter((p) => !p.deleted_at && p.tanggal >= filterStart && p.tanggal <= filterEnd);
+  const keluar =
+    mode === 'bulanan' && jenjangFilter !== 'ALL'
+      ? []
+      : db.pengeluaran.filter((p) => !p.deleted_at && p.tanggal >= filterStart && p.tanggal <= filterEnd);
+
+  const jenisBayarMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
+  const jenisMasukMap = new Map(db.jenis_masuk.map((j) => [j.id, j.nama]));
+  const jenisKeluarMap = new Map(db.jenis_keluar.map((j) => [j.id, j.nama]));
+
+  // Grouped by Jenjang (like laporantoday.php / laporanperday.php / laporanperperiode.php)
+  const byJenjang = db.jenjang
+    .filter((j) => {
+      if (mode === 'bulanan' && jenjangFilter !== 'ALL' && j.id !== jenjangFilter) return false;
+      const hasData = pays.some((p) => p.id_jenjang === j.id);
+      return j.is_active !== false || hasData;
+    })
+    .map((j) => {
+      const jPays = enrichPembayaran(
+        pays.filter((p) => p.id_jenjang === j.id).sort((a, b) => a.tanggal.localeCompare(b.tanggal))
+      );
+      const posMap = new Map<string, { kode: string; nama: string; count: number; total: number }>();
+      // Order SPP first to match laporantoday.php
+      for (const p of jPays) {
+        const cur = posMap.get(p.jenis) || {
+          kode: p.jenis,
+          nama: p.jenis === 'SPP' ? 'SPP' : jenisBayarMap.get(p.jenis) || p.jenis,
+          count: 0,
+          total: 0,
+        };
+        cur.count += 1;
+        cur.total += p.nominal;
+        posMap.set(p.jenis, cur);
+      }
+      const rekapPos = [...posMap.values()].sort((a, b) => {
+        if (a.kode === 'SPP') return -1;
+        if (b.kode === 'SPP') return 1;
+        return a.nama.localeCompare(b.nama);
+      });
+      return {
+        id: j.id,
+        nama: j.nama,
+        is_active: j.is_active !== false,
+        subtotal: jPays.reduce((s, p) => s + p.nominal, 0),
+        rekap_pos: rekapPos,
+        items: jPays,
+      };
+    });
+
+  // Grouped Pemasukan Lain (like the "Pemasukan Lain" box in laporantoday.php)
+  const masukLainMap = new Map<string, { kode: string; nama: string; count: number; total: number }>();
+  for (const m of masukLain) {
+    const cur = masukLainMap.get(m.id_jenis) || {
+      kode: m.id_jenis,
+      nama: jenisMasukMap.get(m.id_jenis) || m.id_jenis,
+      count: 0,
+      total: 0,
+    };
+    cur.count += 1;
+    cur.total += m.nominal;
+    masukLainMap.set(m.id_jenis, cur);
+  }
+
+  const totalBayar = pays.reduce((s, p) => s + p.nominal, 0);
+  const totalMasukLain = masukLain.reduce((s, p) => s + p.nominal, 0);
+  const totalKeluar = keluar.reduce((s, p) => s + p.nominal, 0);
+
+  res.json({
+    mode,
+    profile: db.school_profile,
+    start: filterStart,
+    end: filterEnd,
+    bulan,
+    tahun: tahunKalender,
+    total_pembayaran: totalBayar,
+    total_masuk_lain: totalMasukLain,
+    total_pemasukan: totalBayar + totalMasukLain,
+    total_pengeluaran: totalKeluar,
+    saldo_bersih: totalBayar + totalMasukLain - totalKeluar,
+    by_jenjang: byJenjang,
+    rekap_pemasukan_lain: [...masukLainMap.values()],
+    pemasukan: masukLain.map((r) => ({ ...r, jenis_nama: jenisMasukMap.get(r.id_jenis) || r.id_jenis })),
+    pengeluaran: keluar.map((r) => ({ ...r, jenis_nama: jenisKeluarMap.get(r.id_jenis) || r.id_jenis })),
+  });
+});
+
+// 5. Laporan Keluar Masuk (Pengeluaran & Pemasukan Lain)
+app.get('/api/laporan/kas', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
+  const db = getDb();
+  const kind = req.query.kind === 'pemasukan' ? 'pemasukan' : 'pengeluaran';
+  const today = new Date().toISOString().slice(0, 10);
+  const start = String(req.query.start || today);
+  const end = String(req.query.end || start);
+  const jenis = String(req.query.jenis || 'ALL');
+  const jenisMap = new Map(
+    (kind === 'pemasukan' ? db.jenis_masuk : db.jenis_keluar).map((j) => [j.id, j.nama])
+  );
+  const userMap = new Map(db.users.map((u) => [u.id, u.nama_lengkap]));
+
+  let rows = db[kind].filter((r) => !r.deleted_at && r.tanggal >= start && r.tanggal <= end);
+  if (jenis !== 'ALL') rows = rows.filter((r) => r.id_jenis === jenis);
+  rows.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+
+  res.json({
+    kind,
+    start,
+    end,
+    jenis,
+    profile: db.school_profile,
+    rows: rows.map((r) => ({
+      ...r,
+      jenis_nama: jenisMap.get(r.id_jenis) || r.id_jenis,
+      user_nama: userMap.get(r.user_id) || 'Petugas',
+    })),
+    total: rows.reduce((s, r) => s + r.nominal, 0),
+  });
+});
+
+// Export Laporan (Excel .xlsx asli)
+app.get('/api/laporan/export/xlsx', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), async (req, res) => {
+  try {
+    const db = getDb();
+    const today = new Date().toISOString().slice(0, 10);
+    const start = String(req.query.start || today);
+    const end = String(req.query.end || start);
+    const pays = enrichPembayaran(
+      db.pembayaran
+        .filter((p) => !p.deleted_at && p.tanggal >= start && p.tanggal <= end)
+        .sort((a, b) => a.tanggal.localeCompare(b.tanggal))
+    );
+    const data: Row[] = [
+      xlsHeader(['Tanggal', 'No Kwitansi', 'NIS', 'Nama Siswa', 'Kelas', 'Pos Bayar', 'Bulan', 'Nominal', 'Keterangan', 'Petugas']),
+      ...pays.map((r): Row => [
+        { value: r.tanggal, type: String },
+        { value: r.kode_transaksi, type: String },
+        { value: r.nis, type: String },
+        { value: r.siswa_nama || r.nis, type: String },
+        { value: r.ket_kelas, type: String },
+        { value: r.jenis_nama || r.jenis, type: String },
+        { value: r.bulan_nama || '', type: String },
+        { value: r.nominal, type: Number },
+        { value: r.keterangan || '', type: String },
+        { value: r.user_nama || '', type: String },
+      ]),
+    ];
+    const buffer = await writeXlsxFile(data, {
+      sheet: 'Laporan Transaksi',
+      columns: [
+        { width: 12 }, { width: 18 }, { width: 14 }, { width: 24 }, { width: 12 },
+        { width: 20 }, { width: 12 }, { width: 14 }, { width: 26 }, { width: 16 },
+      ],
+    }).toBuffer();
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader('Content-Disposition', `attachment; filename="laporan-${start}-sd-${end}.xlsx"`);
+    res.send(buffer);
+  } catch {
+    res.status(500).json({ error: 'Gagal membuat file Excel laporan.' });
+  }
+});
+
+// ---------- Audit Logs ----------
+app.get('/api/audit', requireAuth, requireRoles('superadmin', 'admin', 'kepsek'), (req, res) => {
+  const db = getDb();
+  const start = String(req.query.start || '');
+  const end = String(req.query.end || '');
+  let logs = db.audit_logs;
+  if (start) logs = logs.filter((l) => l.created_at.slice(0, 10) >= start);
+  if (end) logs = logs.filter((l) => l.created_at.slice(0, 10) <= end);
+  res.json(logs.slice(0, 1000));
+});
+
+app.delete('/api/audit/prune', requireAuth, requireRoles('superadmin'), (req, res) => {
+  const days = Math.min(Math.max(Number(req.query.days) || 90, 7), 730);
+  const cutoff = Date.now() - days * 86400 * 1000;
+  const db = getDb();
+  const before = db.audit_logs.length;
+  db.audit_logs = db.audit_logs.filter((l) => new Date(l.created_at).getTime() >= cutoff);
+  const removed = before - db.audit_logs.length;
+  writeAudit(
+    req.auth!,
+    'PRUNE_AUDIT',
+    'audit_logs',
+    `Membersihkan ${removed} log audit yang lebih lama dari ${days} hari.`
+  );
+  saveDb();
+  res.json({ ok: true, removed, remaining: db.audit_logs.length });
+});
+
+// ---------- Sync & Backup aaPanel PHP ----------
+app.get('/api/sync/status', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (_req, res) => {
+  res.json(getSyncStatusPublic());
+});
+
+const syncConfigSchema = z.object({
+  endpoint_url: z.string().max(300),
+  api_token: z.string().max(200).optional(),
+  interval_mode: z.enum(['manual', '1m', '5m', '15m', '30m', '1h', '6h', '1d', '3d', '7d']),
+  auto_sync_enabled: z.boolean(),
+  offline_simulation: z.boolean(),
+});
+
+app.put('/api/sync/config', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const parsed = syncConfigSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Konfigurasi sinkronisasi tidak valid.' });
+    return;
+  }
+  if (parsed.data.endpoint_url.trim()) {
+    const check = validateSyncEndpointUrl(parsed.data.endpoint_url);
+    if (!check.ok) {
+      res.status(400).json({ error: check.reason });
+      return;
+    }
+  }
+  const db = getDb();
+  db.sync_config.endpoint_url = parsed.data.endpoint_url.trim();
+  if (parsed.data.api_token && parsed.data.api_token.trim() !== '') {
+    db.sync_config.api_token = parsed.data.api_token.trim();
+  }
+  db.sync_config.interval_mode = parsed.data.interval_mode as IntervalMode;
+  db.sync_config.auto_sync_enabled = parsed.data.auto_sync_enabled;
+  db.sync_config.offline_simulation = parsed.data.offline_simulation;
+  if (parsed.data.offline_simulation) {
+    db.sync_config.last_status = 'offline';
+    db.sync_config.last_message = 'Mode Offline aktif — transaksi ditampung di lokal.';
+  }
+  writeAudit(
+    req.auth!,
+    'SYNC_CONFIG',
+    'sinkronisasi',
+    `Interval: ${parsed.data.interval_mode}, auto: ${parsed.data.auto_sync_enabled ? 'aktif' : 'nonaktif'}`
+  );
+  saveDb();
+  restartSyncScheduler();
+  res.json(getSyncStatusPublic());
+});
+
+app.post('/api/sync/push', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), async (_req, res) => {
+  const result = await runPushSync();
+  res.json({ ...result, status: getSyncStatusPublic() });
+});
+
+app.post('/api/sync/snapshot', requireAuth, requireRoles('superadmin', 'admin'), async (_req, res) => {
+  const result = await runFullSnapshotPush();
+  res.json({ ...result, status: getSyncStatusPublic() });
+});
+
+app.post('/api/sync/pull', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+  const mode = req.body?.mode === 'restore' ? 'restore' : 'pull';
+  const result = await runPullOrRestore(mode);
+  if (result.ok) {
+    writeAudit(req.auth!, mode === 'restore' ? 'RESTORE_CLOUD' : 'PULL_CLOUD', 'sinkronisasi', result.message);
+    saveDb();
+  }
+  res.json({ ...result, status: getSyncStatusPublic() });
+});
+
+// Download local JSON backup directly to user PC
+app.get('/api/sync/backup-local', requireAuth, requireRoles('superadmin', 'admin'), (_req, res) => {
+  const db = getDb();
+  const safeExport = {
+    version: db.version,
+    exported_at: new Date().toISOString(),
+    school_profile: db.school_profile,
+    jenjang: db.jenjang,
+    tahun_ajaran: db.tahun_ajaran,
+    bulan_akademik: db.bulan_akademik,
+    jenis_bayar: db.jenis_bayar,
+    jenis_masuk: db.jenis_masuk,
+    jenis_keluar: db.jenis_keluar,
+    siswa: db.siswa,
+    kelas_siswa: db.kelas_siswa,
+    pembayaran: db.pembayaran,
+    pemasukan: db.pemasukan,
+    pengeluaran: db.pengeluaran,
+  };
+  const dateStr = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Content-Disposition', `attachment; filename="backup-kassekolah-${dateStr}.json"`);
+  res.send(JSON.stringify(safeExport, null, 2));
+});
+
+// Serve aaPanel PHP bundle files safely via strict allowlist
+const SYNC_BUNDLE_FILES: Record<string, string> = {
+  'api_sync.php': 'api_sync.php',
+  'config.example.php': 'config.example.php',
+  'schema_mysql.sql': 'schema_mysql.sql',
+  'README_AAPANEL.md': 'README_AAPANEL.md',
+};
+
+app.get('/api/sync/bundle/:file', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const allowed = SYNC_BUNDLE_FILES[req.params.file];
+  if (!allowed) {
+    res.status(404).json({ error: 'File tidak tersedia.' });
+    return;
+  }
+  const baseDir = path.resolve(process.cwd(), 'sync-aapanel');
+  const fullPath = path.resolve(baseDir, allowed);
+  if (!fullPath.startsWith(baseDir + path.sep) || !fs.existsSync(fullPath)) {
+    res.status(404).json({ error: 'File belum ditemukan di server.' });
+    return;
+  }
+  res.setHeader('Content-Disposition', `attachment; filename="${allowed}"`);
+  res.sendFile(fullPath);
+});
+
+// ---------- Migrasi Data Aplikasi Lama (khusus Super Admin, kredensial tidak disimpan ke DB) ----------
+const legacyCredsSchema = z.object({
+  pma_url: z.string().min(8).max(400),
+  username: z.string().min(1).max(120),
+  password: z.string().max(200).optional().default(''),
+  db_name: z.string().min(1).max(120),
+});
+
+const legacyTargetEnum = z.enum([
+  'skip',
+  'jenjang',
+  'tahun_ajaran',
+  'jenis_bayar',
+  'jenis_masuk',
+  'jenis_keluar',
+  'siswa',
+  'kelas_siswa',
+  'pembayaran',
+  'pemasukan',
+  'pengeluaran',
+  'school_profile',
+]);
+
+const legacyMappingItemSchema = z.object({
+  name: z.string().min(1).max(120),
+  target: legacyTargetEnum,
+});
+
+app.get('/api/legacy/targets', requireAuth, requireRoles('superadmin'), (_req, res) => {
+  res.json(LEGACY_TARGET_META);
+});
+
+app.post('/api/legacy/inspect', requireAuth, requireRoles('superadmin'), async (req, res) => {
+  const parsed = legacyCredsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Lengkapi URL phpMyAdmin, username, dan nama database dengan format yang valid.' });
+    return;
+  }
+  try {
+    const info = await inspectPhpMyAdminTables({
+      pma_url: parsed.data.pma_url,
+      username: parsed.data.username,
+      password: parsed.data.password || '',
+      db_name: parsed.data.db_name,
+    });
+    writeAudit(
+      req.auth!,
+      'LEGACY_INSPECT',
+      'migrasi',
+      `Membaca daftar tabel aplikasi lama (${info.tables.length} tabel ditemukan). Kredensial tidak disimpan.`
+    );
+    saveDb();
+    res.json(info);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal terhubung ke phpMyAdmin.',
+    });
+  }
+});
+
+const legacyPullSchema = legacyCredsSchema.extend({
+  mappings: z.array(legacyMappingItemSchema).min(1),
+  enqueue_cloud: z.boolean().optional().default(false),
+});
+
+app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req, res) => {
+  const parsed = legacyPullSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Parameter penarikan data tidak valid.' });
+    return;
+  }
+  const activeMappings = parsed.data.mappings.filter((m) => m.target !== 'skip');
+  if (activeMappings.length === 0) {
+    res.status(400).json({ error: 'Pilih minimal satu tabel untuk ditarik.' });
+    return;
+  }
+  try {
+    const exported = await exportTablesFromPhpMyAdmin(
+      {
+        pma_url: parsed.data.pma_url,
+        username: parsed.data.username,
+        password: parsed.data.password || '',
+        db_name: parsed.data.db_name,
+      },
+      activeMappings.map((m) => m.name)
+    );
+    const { tables } = parseAnyDump(exported.content);
+    const result = normalizeAndImportTables(
+      tables,
+      activeMappings.map((m) => ({ name: m.name, target: m.target as LegacyTargetTable })),
+      'phpmyadmin',
+      req.auth!,
+      parsed.data.enqueue_cloud
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal menarik data dari phpMyAdmin.',
+    });
+  }
+});
+
+const legacyDumpParseSchema = z.object({
+  content: z.string().min(10),
+});
+
+app.post(
+  '/api/legacy/parse-dump',
+  express.json({ limit: '25mb' }),
+  requireAuth,
+  requireRoles('superadmin'),
+  (req, res) => {
+    const parsed = legacyDumpParseSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Isi file dump .sql / .json kosong atau tidak valid.' });
+      return;
+    }
+    try {
+      const { format, tables } = parseAnyDump(parsed.data.content);
+      const discovered = [...tables.entries()].map(([name, rows]) => {
+        const target = suggestTargetForTable(name);
+        return {
+          name,
+          row_count: rows.length,
+          suggested_target: target,
+          selected_default: target !== 'skip',
+          adjustment_note: getAdjustmentNote(target),
+        };
+      });
+      if (discovered.length === 0) {
+        res.status(400).json({
+          error: 'Tidak ada perintah INSERT / data tabel yang ditemukan di file tersebut. Pastikan Anda mengekspor Data dari phpMyAdmin.',
+        });
+        return;
+      }
+      res.json({ format, tables: discovered });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membaca file dump.',
+      });
+    }
+  }
+);
+
+const legacyDumpImportSchema = z.object({
+  content: z.string().min(10),
+  mappings: z.array(legacyMappingItemSchema).min(1),
+  enqueue_cloud: z.boolean().optional().default(false),
+});
+
+app.post(
+  '/api/legacy/import-dump',
+  express.json({ limit: '25mb' }),
+  requireAuth,
+  requireRoles('superadmin'),
+  (req, res) => {
+    const parsed = legacyDumpImportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Parameter impor dump tidak valid.' });
+      return;
+    }
+    const activeMappings = parsed.data.mappings.filter((m) => m.target !== 'skip');
+    if (activeMappings.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu tabel untuk diimpor.' });
+      return;
+    }
+    try {
+      const { tables } = parseAnyDump(parsed.data.content);
+      const result = normalizeAndImportTables(
+        tables,
+        activeMappings.map((m) => ({ name: m.name, target: m.target as LegacyTargetTable })),
+        'dump',
+        req.auth!,
+        parsed.data.enqueue_cloud
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal mengimpor file dump.',
+      });
+    }
+  }
+);
+
+// ---------- Vite / Static Serving ----------
+async function startServer() {
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
+        return;
+      }
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`KasSekolah server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+void startServer();

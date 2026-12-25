@@ -1,0 +1,414 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  CloudDownload,
+  CloudUpload,
+  Download,
+  HardDrive,
+  RefreshCw,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import { apiDownload, apiFetch, formatWaktu } from '../lib/api';
+import { INTERVAL_LABELS, type IntervalMode, type SyncStatus } from '../types';
+
+interface SyncViewProps {
+  canConfigure: boolean;
+  onStatusChange: (status: SyncStatus) => void;
+}
+
+export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [endpointUrl, setEndpointUrl] = useState('');
+  const [apiToken, setApiToken] = useState('');
+  const [intervalMode, setIntervalMode] = useState<IntervalMode>('15m');
+  const [autoEnabled, setAutoEnabled] = useState(false);
+  const [offlineSim, setOfflineSim] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<SyncStatus>('/api/sync/status');
+      setStatus(res);
+      setEndpointUrl(res.endpoint_url);
+      setIntervalMode(res.interval_mode);
+      setAutoEnabled(res.auto_sync_enabled);
+      setOfflineSim(res.offline_simulation);
+      onStatusChange(res);
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat status sinkronisasi.' });
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const handleSaveConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await apiFetch<SyncStatus>('/api/sync/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          endpoint_url: endpointUrl,
+          api_token: apiToken || undefined,
+          interval_mode: intervalMode,
+          auto_sync_enabled: autoEnabled,
+          offline_simulation: offlineSim,
+        }),
+      });
+      setStatus(res);
+      setApiToken('');
+      onStatusChange(res);
+      setMsg({ type: 'ok', text: 'Pengaturan sinkronisasi berhasil disimpan.' });
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAction = async (path: string, body?: object, confirmText?: string) => {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string; status: SyncStatus }>(path, {
+        method: 'POST',
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      setStatus(res.status);
+      onStatusChange(res.status);
+      setMsg({ type: res.ok ? 'ok' : 'err', text: res.message });
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Operasi gagal.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bundleFiles = [
+    { file: 'api_sync.php', label: 'api_sync.php', desc: 'Endpoint PHP penerima push/pull/restore' },
+    { file: 'config.example.php', label: 'config.example.php', desc: 'Template kredensial MySQL & token' },
+    { file: 'schema_mysql.sql', label: 'schema_mysql.sql', desc: 'Struktur tabel MySQL untuk aaPanel' },
+    { file: 'README_AAPANEL.md', label: 'README_AAPANEL.md', desc: 'Panduan instalasi localhost & aaPanel' },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">
+            Sinkronisasi Cloud & Backup (aaPanel PHP)
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Transaksi disimpan lokal terlebih dahulu, lalu disinkronkan di latar belakang saat online. Mendukung restore saat pindah komputer.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void apiDownload('/api/sync/backup-local', `backup-kassekolah-${new Date().toISOString().slice(0, 10)}.json`)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+        >
+          <HardDrive className="h-3.5 w-3.5" />
+          Unduh Backup JSON Lokal
+        </button>
+      </div>
+
+      {/* Status strip */}
+      {status && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="text-xs font-medium text-slate-500">Status Koneksi</div>
+            <div className="mt-2 flex items-center gap-2 text-base font-bold text-slate-900">
+              {status.offline_simulation || status.last_status === 'offline' ? (
+                <>
+                  <WifiOff className="h-4 w-4 text-amber-600" />
+                  <span className="text-amber-700">Offline</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="h-4 w-4 text-emerald-600" />
+                  <span className="text-emerald-700">Online</span>
+                </>
+              )}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">ID Perangkat: {status.device_id}</div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="text-xs font-medium text-slate-500">Antrean Menunggu</div>
+            <div className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
+              {status.pending_count}
+            </div>
+            <div className="mt-1 text-xs text-slate-500 tabular-nums">
+              Gagal: {status.failed_count} · Terkirim: {status.synced_count}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="text-xs font-medium text-slate-500">Backup Terakhir (Push)</div>
+            <div className="mt-2 text-sm font-semibold text-slate-900 tabular-nums">
+              {formatWaktu(status.last_sync_at)}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              Jadwal: {status.auto_sync_enabled ? INTERVAL_LABELS[status.interval_mode] : 'Nonaktif'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="text-xs font-medium text-slate-500">Restore / Tarik Terakhir</div>
+            <div className="mt-2 text-sm font-semibold text-slate-900 tabular-nums">
+              {formatWaktu(status.last_pull_at)}
+            </div>
+            <div className="mt-1 truncate text-xs text-slate-500">{status.last_message}</div>
+          </div>
+        </div>
+      )}
+
+      {msg && (
+        <div
+          className={`rounded-lg border px-4 py-2.5 text-xs font-medium ${
+            msg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      {/* Action buttons */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void runAction('/api/sync/push')}
+          className="ks-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Sync Antrean Sekarang
+        </button>
+        {canConfigure && (
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void runAction(
+                  '/api/sync/snapshot',
+                  undefined,
+                  'Kirim seluruh data lokal saat ini ke server aaPanel sebagai backup penuh?'
+                )
+              }
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <CloudUpload className="h-3.5 w-3.5" />
+              Backup Penuh ke Cloud
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runAction('/api/sync/pull', { mode: 'pull' })}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <CloudDownload className="h-3.5 w-3.5" />
+              Tarik Pembaruan
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void runAction(
+                  '/api/sync/pull',
+                  { mode: 'restore' },
+                  'Restore seluruh data dari server aaPanel ke komputer ini? Data dengan timestamp lebih baru akan diperbarui.'
+                )
+              }
+              className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+            >
+              <CloudDownload className="h-3.5 w-3.5" />
+              Restore dari Cloud (Ganti PC)
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Config Form */}
+        {canConfigure && (
+          <form
+            onSubmit={handleSaveConfig}
+            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-6"
+          >
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Konfigurasi Endpoint PHP</h2>
+              <p className="text-xs text-slate-500">
+                Arahkan ke `api_sync.php` di server aaPanel (HTTPS) atau localhost PHP untuk uji coba.
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">URL Endpoint PHP</label>
+              <input
+                type="url"
+                value={endpointUrl}
+                onChange={(e) => setEndpointUrl(e.target.value)}
+                placeholder="https://sync.sekolahanda.sch.id/api_sync.php"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Token API {status?.has_token ? '(Sudah tersimpan — isi hanya jika ingin mengganti)' : ''}
+              </label>
+              <input
+                type="password"
+                value={apiToken}
+                onChange={(e) => setApiToken(e.target.value)}
+                placeholder={status?.has_token ? '••••••••••••••' : 'Masukkan token sama dengan config.php'}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Frekuensi Sinkronisasi Latar Belakang
+              </label>
+              <select
+                value={intervalMode}
+                onChange={(e) => setIntervalMode(e.target.value as IntervalMode)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              >
+                {(Object.keys(INTERVAL_LABELS) as IntervalMode[]).map((k) => (
+                  <option key={k} value={k}>
+                    {INTERVAL_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={autoEnabled}
+                onChange={(e) => setAutoEnabled(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-blue-700"
+              />
+              Aktifkan sinkronisasi otomatis di latar belakang saat online
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900">
+              <input
+                type="checkbox"
+                checked={offlineSim}
+                onChange={(e) => setOfflineSim(e.target.checked)}
+                className="h-4 w-4 rounded border-amber-400 accent-amber-600"
+              />
+              Mode Offline (Simulasi) — tahan semua transaksi di antrean lokal untuk pengujian
+            </label>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              Simpan Pengaturan
+            </button>
+          </form>
+        )}
+
+        {/* Download PHP Bundle */}
+        <div className={`rounded-xl border border-slate-200 bg-white p-5 ${canConfigure ? 'lg:col-span-6' : 'lg:col-span-12'}`}>
+          <h2 className="text-sm font-semibold text-slate-900">Paket Backend PHP Siap Pasang</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Unduh file berikut untuk dipasang di localhost (XAMPP/Laragon/PHP CLI) atau server aaPanel.
+          </p>
+          <div className="mt-4 divide-y divide-slate-100">
+            {bundleFiles.map((f) => (
+              <div key={f.file} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="font-mono text-xs font-semibold text-slate-900">{f.label}</div>
+                  <div className="text-xs text-slate-500">{f.desc}</div>
+                </div>
+                {canConfigure && (
+                  <button
+                    type="button"
+                    onClick={() => void apiDownload(`/api/sync/bundle/${f.file}`, f.file)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Unduh
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="mt-4 rounded-lg bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600">
+            <strong>Installer Windows:</strong> Seluruh konfigurasi Electron NSIS (`.exe`) sudah tersedia di folder <span className="font-mono">packaging/windows/</span>. Jalankan <span className="font-mono">build-windows.bat</span> di Windows untuk menghasilkan installer desktop.
+          </div>
+        </div>
+      </div>
+
+      {/* Queue History Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-slate-900">Antrean Sinkronisasi Terbaru</h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
+              <tr>
+                <th className="px-4 py-2.5">Waktu</th>
+                <th className="px-4 py-2.5">Entitas</th>
+                <th className="px-4 py-2.5">Aksi</th>
+                <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5">Keterangan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {!status || status.recent_queue.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                    Antrean sinkronisasi masih kosong.
+                  </td>
+                </tr>
+              ) : (
+                status.recent_queue.map((q) => (
+                  <tr key={q.id} className="hover:bg-slate-50">
+                    <td className="whitespace-nowrap px-4 py-2 tabular-nums text-slate-600">
+                      {formatWaktu(q.created_at)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2 font-mono text-slate-800">
+                      {q.entity_type} · {q.entity_id.slice(0, 12)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2 text-slate-600">{q.operation}</td>
+                    <td className="whitespace-nowrap px-4 py-2 font-semibold">
+                      <span
+                        className={
+                          q.status === 'synced'
+                            ? 'text-emerald-700'
+                            : q.status === 'failed'
+                              ? 'text-red-700'
+                              : 'text-amber-700'
+                        }
+                      >
+                        {q.status === 'synced' ? 'Terkirim' : q.status === 'failed' ? 'Gagal' : 'Menunggu'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 text-slate-500">
+                      {q.last_error || (q.synced_at ? `Tersinkron ${formatWaktu(q.synced_at)}` : 'Siap dikirim saat online')}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

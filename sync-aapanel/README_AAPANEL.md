@@ -1,0 +1,27 @@
+# Panduan Pemasangan Endpoint Sinkronisasi PHP (aaPanel & Localhost)
+
+Folder `sync-aapanel/` ini digunakan sebagai tujuan **backup otomatis** dan **restore saat pindah komputer** dari aplikasi KasSekolah.
+
+## 1. Uji Coba Cepat di Localhost (XAMPP / Laragon / PHP CLI)
+1. Buat database MySQL bernama `kassekolah_cloud` melalui phpMyAdmin.
+2. Impor file `schema_mysql.sql`.
+3. Salin `config.example.php` menjadi `config.php`, sesuaikan `db_user`, `db_pass`, dan isi `api_token` acak minimal 32 karakter.
+4. Jalankan server PHP lokal:
+   ```bash
+   cd sync-aapanel
+   php -S 127.0.0.1:8088
+   ```
+5. Pada aplikasi KasSekolah lokal, set `.env`:
+   ```env
+   ALLOW_LOCAL_SYNC_TARGET=true
+   SYNC_API_TOKEN=<token_yang_sama_dengan_config.php>
+   ```
+6. Buka menu **Sinkronisasi** di KasSekolah → isi URL `http://127.0.0.1:8088/api_sync.php` → pilih interval → klik **Simpan** → **Backup Penuh** / **Sync Sekarang**.
+
+## 2. Pasang di Server aaPanel (Produksi)
+1. Buat Website PHP baru di aaPanel (aktifkan **SSL / HTTPS** Let's Encrypt).
+2. Buat database MySQL baru di menu **Databases** aaPanel, lalu impor `schema_mysql.sql`.
+3. Upload `api_sync.php` dan `config.php` ke folder web (disarankan di subdomain khusus, mis. `https://sync.sekolahanda.sch.id/api_sync.php`).
+4. Pastikan header `Authorization` diteruskan oleh Nginx/Apache (umumnya default aktif; untuk Apache `.htaccess` sudah bisa menambahkan `SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1`).
+5. Di PC Windows KasSekolah, masukkan URL HTTPS tersebut dan token yang sama di menu **Sinkronisasi**.
+6. Saat ganti PC baru: instal KasSekolah → buka menu **Sinkronisasi** → isi URL & token → klik **Restore dari Cloud**.

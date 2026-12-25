@@ -1,0 +1,682 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Clock, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { apiFetch, formatAngka, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
+import { TablePagination, usePagination } from './TablePagination';
+import type { LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa } from '../types';
+
+interface CartItem {
+  key: string;
+  jenis: string;
+  label: string;
+  id_bulan: string | null;
+  nominal: number;
+  keterangan: string;
+}
+
+interface KasirViewProps {
+  master: MasterData;
+  onPaymentComplete: (receipt: ReceiptData) => void;
+  onSyncPendingChanged: () => void;
+}
+
+export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: KasirViewProps) {
+  const defaultTa = master.tahun_ajaran.find((t) => t.is_active)?.id || master.tahun_ajaran[0]?.id || 'TH2627';
+  const [searchQuery, setSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<Siswa[]>([]);
+  const [selectedSiswa, setSelectedSiswa] = useState<Siswa | null>(null);
+  const [tahunAjaran, setTahunAjaran] = useState(defaultTa);
+  const [tanggal, setTanggal] = useState(todayIsoDate());
+  const [paidMonths, setPaidMonths] = useState<string[]>([]);
+  const [history, setHistory] = useState<Pembayaran[]>([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [lastTx, setLastTx] = useState<LastTransactionSummary[]>([]);
+
+  const nonSppTypes = useMemo(() => master.jenis_bayar.filter((j) => !j.is_spp), [master.jenis_bayar]);
+  const [otherJenis, setOtherJenis] = useState(nonSppTypes[0]?.id || 'PS');
+  const [otherNominal, setOtherNominal] = useState(String(nonSppTypes[0]?.nominal_default || 135000));
+  const [otherKet, setOtherKet] = useState('');
+
+  const [tab, setTab] = useState<'spp' | 'lain' | 'riwayat'>('spp');
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const loadLastTransactions = async () => {
+    try {
+      const res = await apiFetch<LastTransactionSummary[]>('/api/pembayaran/last?limit=8');
+      setLastTx(res);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    searchInputRef.current?.focus();
+    void loadLastTransactions();
+  }, []);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || (selectedSiswa && q === `${selectedSiswa.nis} - ${selectedSiswa.nama}`)) {
+      setSuggestions([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch<Siswa[]>(`/api/siswa?q=${encodeURIComponent(q)}`);
+        setSuggestions(res.slice(0, 8));
+      } catch {
+        setSuggestions([]);
+      }
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [searchQuery, selectedSiswa]);
+
+  const loadStudent = async (nis: string, ta = tahunAjaran) => {
+    setMessage(null);
+    try {
+      const res = await apiFetch<{
+        siswa: Siswa;
+        tahun_ajaran: string;
+        spp_paid_months: string[];
+        payments: Pembayaran[];
+      }>(`/api/siswa/${encodeURIComponent(nis)}?tahun=${encodeURIComponent(ta)}`);
+      setSelectedSiswa(res.siswa);
+      setPaidMonths(res.spp_paid_months);
+      setHistory(res.payments);
+      setSearchQuery(`${res.siswa.nis} - ${res.siswa.nama}`);
+      setSuggestions([]);
+      setCart([]);
+    } catch (err) {
+      setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Siswa tidak ditemukan.' });
+    }
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && searchQuery.trim()) {
+      e.preventDefault();
+      if (suggestions.length > 0) {
+        void loadStudent(suggestions[0].nis);
+      } else {
+        void loadStudent(searchQuery.trim());
+      }
+    }
+  };
+
+  const handleChangeTahun = (newTa: string) => {
+    setTahunAjaran(newTa);
+    if (selectedSiswa) {
+      void loadStudent(selectedSiswa.nis, newTa);
+    }
+  };
+
+  const toggleSppMonth = (bulanId: string, bulanNama: string) => {
+    if (!selectedSiswa || paidMonths.includes(bulanId)) return;
+    const key = `SPP-${bulanId}`;
+    setCart((prev) => {
+      if (prev.some((c) => c.key === key)) {
+        return prev.filter((c) => c.key !== key);
+      }
+      const taLabel = master.tahun_ajaran.find((t) => t.id === tahunAjaran)?.label || tahunAjaran;
+      return [
+        ...prev,
+        {
+          key,
+          jenis: 'SPP',
+          label: `SPP ${bulanNama}`,
+          id_bulan: bulanId,
+          nominal: selectedSiswa.spp_nominal,
+          keterangan: `SPP ${bulanNama} (${taLabel})`,
+        },
+      ];
+    });
+  };
+
+  const handleSelectOtherJenis = (kode: string) => {
+    setOtherJenis(kode);
+    const meta = nonSppTypes.find((j) => j.id === kode);
+    if (meta && meta.nominal_default > 0) {
+      setOtherNominal(String(meta.nominal_default));
+    }
+  };
+
+  const addOtherItem = () => {
+    const nom = Math.round(Number(otherNominal));
+    if (!Number.isFinite(nom) || nom <= 0) {
+      setMessage({ type: 'err', text: 'Masukkan nominal pembayaran yang valid.' });
+      return;
+    }
+    const meta = nonSppTypes.find((j) => j.id === otherJenis);
+    setCart((prev) => [
+      ...prev,
+      {
+        key: `${otherJenis}-${Date.now()}`,
+        jenis: otherJenis,
+        label: meta?.nama || otherJenis,
+        id_bulan: null,
+        nominal: nom,
+        keterangan: otherKet.trim() || meta?.nama || otherJenis,
+      },
+    ]);
+    setOtherKet('');
+    setMessage(null);
+  };
+
+  const removeCartItem = (key: string) => {
+    setCart((prev) => prev.filter((c) => c.key !== key));
+  };
+
+  const cartTotal = cart.reduce((sum, i) => sum + i.nominal, 0);
+
+  const handleSubmit = async () => {
+    if (!selectedSiswa || cart.length === 0) return;
+    setSubmitting(true);
+    setMessage(null);
+    try {
+      const res = await apiFetch<{ kode_transaksi: string; receipt: ReceiptData }>('/api/pembayaran', {
+        method: 'POST',
+        body: JSON.stringify({
+          nis: selectedSiswa.nis,
+          id_tahun: tahunAjaran,
+          tanggal,
+          items: cart.map((c) => ({
+            jenis: c.jenis,
+            id_bulan: c.id_bulan,
+            nominal: c.nominal,
+            keterangan: c.keterangan,
+          })),
+        }),
+      });
+      await Promise.all([loadStudent(selectedSiswa.nis, tahunAjaran), loadLastTransactions()]);
+      onSyncPendingChanged();
+      setMessage({
+        type: 'ok',
+        text: `Pembayaran ${res.kode_transaksi} berhasil disimpan di lokal & masuk antrean sinkronisasi.`,
+      });
+      onPaymentComplete(res.receipt);
+    } catch (err) {
+      setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan pembayaran.' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const historyPager = usePagination(history, 10);
+
+  const handleReprint = async (kode: string) => {
+    try {
+      const rec = await apiFetch<ReceiptData>(`/api/pembayaran/receipt/${encodeURIComponent(kode)}`);
+      onPaymentComplete(rec);
+    } catch (err) {
+      setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat kwitansi.' });
+    }
+  };
+
+  const handleReprintDay = async (nis: string, tgl: string) => {
+    try {
+      const rec = await apiFetch<ReceiptData>(
+        `/api/pembayaran/receipt-day/${encodeURIComponent(nis)}/${encodeURIComponent(tgl.slice(0, 10))}`
+      );
+      onPaymentComplete(rec);
+    } catch (err) {
+      setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat kwitansi harian.' });
+    }
+  };
+
+  const handleReprintItem = async (id: string) => {
+    try {
+      const rec = await apiFetch<ReceiptData>(`/api/pembayaran/receipt-item/${encodeURIComponent(id)}`);
+      onPaymentComplete(rec);
+    } catch (err) {
+      setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat detail transaksi.' });
+    }
+  };
+
+  const jenjangName = (id: string) => master.jenjang.find((j) => j.id === id)?.nama || id;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">Kasir Pembayaran</h1>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Scan barcode NIS atau ketik nama siswa untuk memproses SPP dan pembayaran lain dalam satu kwitansi 80mm.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="date"
+            value={tanggal}
+            onChange={(e) => setTanggal(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none transition-all duration-200 ease-in-out focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 tabular-nums"
+          />
+          <select
+            value={tahunAjaran}
+            onChange={(e) => handleChangeTahun(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none transition-all duration-200 ease-in-out focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+          >
+            {master.tahun_ajaran.map((t) => (
+              <option key={t.id} value={t.id}>
+                TA {t.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Quick Search / Scanner Bar */}
+      <div className="relative">
+        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm transition-all duration-200 ease-in-out focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/15">
+          <Search className="h-4 w-4 shrink-0 text-indigo-600" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Scan NIS atau ketik nama / kelas siswa lalu tekan Enter..."
+            className="w-full bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
+          />
+          {selectedSiswa && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSiswa(null);
+                setSearchQuery('');
+                setCart([]);
+                searchInputRef.current?.focus();
+              }}
+              className="text-xs font-semibold text-indigo-600 transition-colors hover:text-indigo-800 whitespace-nowrap shrink-0"
+            >
+              Ganti Siswa
+            </button>
+          )}
+        </div>
+
+        {suggestions.length > 0 && (
+          <div className="ks-modal-enter absolute left-0 right-0 top-full z-20 mt-1.5 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            {suggestions.map((s) => (
+              <button
+                key={s.nis}
+                type="button"
+                onClick={() => void loadStudent(s.nis)}
+                className="flex w-full items-center justify-between border-b border-slate-100 px-4 py-2.5 text-left text-sm transition-colors duration-150 ease-in-out last:border-b-0 hover:bg-indigo-50/60"
+              >
+                <div>
+                  <div className="font-semibold text-slate-900">{s.nama}</div>
+                  <div className="text-xs text-slate-500 tabular-nums">
+                    {s.nis} · {s.kelas} · {jenjangName(s.id_jenjang)}
+                  </div>
+                </div>
+                <div className="font-mono text-xs font-semibold text-teal-700 tabular-nums">
+                  SPP {formatAngka(s.spp_nominal)}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {message && (
+        <div
+          className={`ks-page-enter rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            message.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {message.text}
+        </div>
+      )}
+
+      {!selectedSiswa ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white/80 px-6 py-12 text-center">
+          <p className="text-sm font-semibold text-slate-700">Cari atau scan NIS siswa untuk memulai transaksi</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Mendukung barcode scanner USB. Kode pembayaran SPP otomatis dinormalisasi ke satu pos SPP.
+          </p>
+        </div>
+      ) : (
+        <div className="ks-page-enter grid gap-6 lg:grid-cols-12">
+          {/* Left selection panel */}
+          <div className="space-y-4 lg:col-span-8">
+            <div className="ks-card flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+              <div>
+                <div className="text-base font-bold text-slate-900">{selectedSiswa.nama}</div>
+                <div className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                  NIS {selectedSiswa.nis} · Kelas {selectedSiswa.kelas} · {jenjangName(selectedSiswa.id_jenjang)} · Angkatan {selectedSiswa.angkatan}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-xs text-slate-500">Tarif SPP / Bulan</div>
+                <div className="font-mono text-base font-bold text-indigo-700 tabular-nums">
+                  {formatRupiah(selectedSiswa.spp_nominal)}
+                </div>
+              </div>
+            </div>
+
+            {/* Segmented tabs */}
+            <div className="inline-flex rounded-xl bg-slate-200/70 p-1">
+              {(['spp', 'lain', 'riwayat'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTab(t)}
+                  className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+                    tab === t
+                      ? 'bg-white text-indigo-800 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t === 'spp'
+                    ? `SPP 12 Bulan (${paidMonths.length}/12)`
+                    : t === 'lain'
+                      ? 'Pembayaran Lain'
+                      : `Riwayat (${history.length})`}
+                </button>
+              ))}
+            </div>
+
+            {tab === 'spp' && (
+              <div className="ks-card ks-page-enter p-5">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-slate-900">Pilih Bulan SPP (Juli – Juni)</h2>
+                  <span className="text-xs text-slate-500">Klik bulan yang belum lunas</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
+                  {master.bulan_akademik.map((b) => {
+                    const isPaid = paidMonths.includes(b.id);
+                    const inCart = cart.some((c) => c.key === `SPP-${b.id}`);
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={isPaid}
+                        onClick={() => toggleSppMonth(b.id, b.nama)}
+                        className={`flex flex-col items-start rounded-xl border px-3.5 py-3 text-left transition-all duration-200 ease-in-out ${
+                          isPaid
+                            ? 'cursor-not-allowed border-emerald-200 bg-emerald-50/80 text-emerald-800'
+                            : inCart
+                              ? 'border-indigo-600 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-600'
+                              : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-400 hover:bg-indigo-50/30'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-xs font-semibold">{b.nama}</span>
+                          {isPaid && <Check className="h-3.5 w-3.5 text-emerald-700" />}
+                        </div>
+                        <span className="mt-1 font-mono text-[11px] tabular-nums opacity-80">
+                          {isPaid ? 'Lunas' : inCart ? 'Dipilih' : formatAngka(selectedSiswa.spp_nominal)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {tab === 'lain' && (
+              <div className="ks-card ks-page-enter p-5">
+                <h2 className="text-sm font-semibold text-slate-900">Tambah Pos Pembayaran Non-SPP</h2>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700">Jenis Pembayaran</label>
+                    <select
+                      value={otherJenis}
+                      onChange={(e) => handleSelectOtherJenis(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                    >
+                      {nonSppTypes.map((j) => (
+                        <option key={j.id} value={j.id}>
+                          {j.id} — {j.nama}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700">Nominal (Rp)</label>
+                    <input
+                      type="number"
+                      min={1000}
+                      step={1000}
+                      value={otherNominal}
+                      onChange={(e) => setOtherNominal(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-indigo-500 tabular-nums"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      Keterangan (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={otherKet}
+                      onChange={(e) => setOtherKet(e.target.value)}
+                      placeholder="Contoh: Cicilan DSP tahap 1 / Lunas PAS Semester 1"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={addOtherItem}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-indigo-600 px-4 py-2 text-xs font-semibold text-indigo-700 transition-colors duration-200 ease-in-out hover:bg-indigo-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Masukkan ke Daftar Bayar
+                </button>
+              </div>
+            )}
+
+            {tab === 'riwayat' && (
+              <div className="ks-card ks-page-enter overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
+                      <tr>
+                        <th className="px-4 py-2.5">Tanggal</th>
+                        <th className="px-4 py-2.5">No. Struk</th>
+                        <th className="px-4 py-2.5">Pos</th>
+                        <th className="px-4 py-2.5 text-right">Nominal</th>
+                        <th className="px-4 py-2.5 text-right">Cetak</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {history.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                            Belum ada riwayat pembayaran.
+                          </td>
+                        </tr>
+                      ) : (
+                        historyPager.paginatedItems.map((h) => (
+                          <tr key={h.id} className="transition-colors hover:bg-indigo-50/30">
+                            <td className="whitespace-nowrap px-4 py-2.5 tabular-nums text-slate-600">
+                              {formatTanggal(h.tanggal)}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-2.5 font-mono text-slate-700 tabular-nums">
+                              {h.kode_transaksi}
+                            </td>
+                            <td className="px-4 py-2.5 text-slate-800">
+                              {h.jenis === 'SPP' && h.bulan_nama ? `SPP ${h.bulan_nama}` : h.jenis_nama}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                              {formatRupiah(h.nominal)}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  title="Cetak gabungan seluruh transaksi siswa pada hari tersebut"
+                                  onClick={() => void handleReprintDay(h.nis, h.tanggal)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                                >
+                                  <Printer className="h-3 w-3" />
+                                  Hari
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Cetak detail satu transaksi ini"
+                                  onClick={() => void handleReprintItem(h.id)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                                >
+                                  <Printer className="h-3 w-3" />
+                                  Detail
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <TablePagination
+                  page={historyPager.page}
+                  pageSize={historyPager.pageSize}
+                  totalItems={historyPager.totalItems}
+                  totalPages={historyPager.totalPages}
+                  onPageChange={historyPager.setPage}
+                  onPageSizeChange={historyPager.setPageSize}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Right Cart panel */}
+          <div className="lg:col-span-4">
+            <div className="ks-card sticky top-20 p-5">
+              <h2 className="text-sm font-semibold text-slate-900">Ringkasan Kwitansi</h2>
+              <p className="text-xs text-slate-500">Thermal 80mm · {cart.length} item</p>
+
+              <div className="my-4 divide-y divide-slate-100 border-y border-slate-100">
+                {cart.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-400">
+                    Belum ada item dipilih
+                  </div>
+                ) : (
+                  cart.map((c) => (
+                    <div key={c.key} className="flex items-start justify-between gap-2 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900">{c.label}</div>
+                        <div className="truncate text-[11px] text-slate-500">{c.keterangan}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono text-xs font-medium text-slate-800 tabular-nums">
+                          {formatAngka(c.nominal)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeCartItem(c.key)}
+                          className="rounded p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                          aria-label="Hapus item"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-600">Total Bayar</span>
+                <span className="font-mono text-xl font-bold text-slate-900 tabular-nums">
+                  {formatRupiah(cartTotal)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={cart.length === 0 || submitting}
+                onClick={() => void handleSubmit()}
+                className="ks-btn-primary mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Printer className="h-4 w-4" />
+                {submitting ? 'Menyimpan...' : 'Simpan & Cetak Struk 80mm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Last Transactions Section */}
+      <div className="ks-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-indigo-600" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Transaksi Terakhir (Last Transaction)</h2>
+              <p className="text-xs text-slate-500">Kwitansi terbaru yang diproses — klik 80mm untuk cetak ulang</p>
+            </div>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50/80 font-medium text-slate-600">
+              <tr>
+                <th className="px-5 py-2.5">Tanggal</th>
+                <th className="px-4 py-2.5">No. Struk</th>
+                <th className="px-4 py-2.5">Siswa</th>
+                <th className="px-4 py-2.5">Rincian</th>
+                <th className="px-4 py-2.5 text-right">Total</th>
+                <th className="px-5 py-2.5 text-right">Cetak</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {lastTx.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
+                    Belum ada transaksi tercatat.
+                  </td>
+                </tr>
+              ) : (
+                lastTx.map((tx) => (
+                  <tr
+                    key={tx.kode_transaksi}
+                    className="transition-colors duration-150 ease-in-out hover:bg-indigo-50/30"
+                  >
+                    <td className="whitespace-nowrap px-5 py-2.5 text-slate-600 tabular-nums">
+                      {formatTanggal(tx.tanggal)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono font-medium text-slate-800 tabular-nums">
+                      {tx.kode_transaksi}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void loadStudent(tx.nis)}
+                        className="text-left font-semibold text-slate-900 hover:text-indigo-700 hover:underline"
+                      >
+                        {tx.siswa_nama}
+                      </button>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {tx.nis} · {tx.kelas}
+                      </div>
+                    </td>
+                    <td className="max-w-[260px] truncate px-4 py-2.5 text-slate-600">
+                      {tx.ringkasan}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                      {formatRupiah(tx.total)}
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => void handleReprint(tx.kode_transaksi)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold text-indigo-700 transition-colors duration-150 hover:bg-indigo-50"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        80mm
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

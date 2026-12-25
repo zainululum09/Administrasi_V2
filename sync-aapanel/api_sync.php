@@ -1,0 +1,344 @@
+<?php
+/**
+ * Endpoint Sinkronisasi 2 Arah (Backup & Restore) KasSekolah untuk aaPanel / Localhost PHP
+ * Mendukung:
+ *   - GET  ?action=ping
+ *   - POST ?action=push          (Backup perubahan dari PC lokal ke cloud MySQL)
+ *   - GET  ?action=pull&since=.. (Ambil perubahan terbaru sejak waktu tertentu)
+ *   - GET  ?action=restore       (Pulihkan seluruh database ke PC baru)
+ */
+
+declare(strict_types=1);
+header('Content-Type: application/json; charset=utf-8');
+
+$configFile = __DIR__ . '/config.php';
+if (!file_exists($configFile)) {
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => 'File config.php belum dibuat. Salin dari config.example.php']);
+    exit;
+}
+$config = require $configFile;
+
+// Validasi Bearer Token dengan perbandingan aman timing-safe
+function getBearerToken(): string {
+    $hdr = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if (preg_match('/^Bearer\s+(.+)$/i', trim($hdr), $m)) {
+        return trim($m[1]);
+    }
+    return '';
+}
+
+$expectedToken = (string)($config['api_token'] ?? '');
+$providedToken = getBearerToken();
+
+if ($expectedToken === '' || $expectedToken === 'GANTI_DENGAN_TOKEN_ACAK_MINIMAL_32_KARAKTER' || !hash_equals($expectedToken, $providedToken)) {
+    http_response_code(401);
+    echo json_encode(['ok' => false, 'error' => 'Token autentikasi tidak valid atau belum diatur.']);
+    exit;
+}
+
+// Koneksi PDO
+try {
+    $dsn = sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $config['db_host'], $config['db_name']);
+    $pdo = new PDO($dsn, $config['db_user'], $config['db_pass'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+} catch (Throwable $e) {
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => 'Koneksi database MySQL gagal.']);
+    exit;
+}
+
+function isoToMysql(?string $iso): ?string {
+    if (!$iso) return null;
+    $ts = strtotime($iso);
+    if ($ts === false) return null;
+    return gmdate('Y-m-d H:i:s', $ts);
+}
+
+function mysqlToIso(?string $dt): ?string {
+    if (!$dt) return null;
+    $ts = strtotime($dt . ' UTC');
+    return $ts !== false ? gmdate('c', $ts) : null;
+}
+
+$action = $_GET['action'] ?? 'ping';
+
+if ($action === 'ping') {
+    echo json_encode(['ok' => true, 'server_time' => gmdate('c')]);
+    exit;
+}
+
+if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $raw = file_get_contents('php://input');
+    $body = json_decode($raw ?: '', true);
+    if (!is_array($body) || !isset($body['items']) || !is_array($body['items'])) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Payload JSON tidak valid.']);
+        exit;
+    }
+
+    $deviceId = substr((string)($body['device_id'] ?? 'UNKNOWN'), 0, 40);
+    $processed = 0;
+
+    $pdo->beginTransaction();
+    try {
+        foreach ($body['items'] as $item) {
+            $type = (string)($item['entity_type'] ?? '');
+            $p = $item['payload'] ?? [];
+            if (!is_array($p)) continue;
+
+            if ($type === 'school_profile') {
+                $logoUrl = (string)($p['logo_url'] ?? '');
+                $isSafeLogo =
+                    $logoUrl === '' ||
+                    strlen($logoUrl) <= 750000 && (
+                        str_starts_with($logoUrl, '/src/assets/') ||
+                        str_starts_with($logoUrl, 'data:image/png;base64,') ||
+                        str_starts_with($logoUrl, 'data:image/jpeg;base64,') ||
+                        str_starts_with($logoUrl, 'data:image/webp;base64,')
+                    );
+                if (!$isSafeLogo) {
+                    $logoUrl = '';
+                }
+                $stmt = $pdo->prepare(
+                    'INSERT INTO school_profile (id, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, updated_at)
+                     VALUES (1, :nama, :alamat, :telp, :kop, :footer, :logo, :updated)
+                     ON DUPLICATE KEY UPDATE
+                       nama_sekolah=VALUES(nama_sekolah), alamat_singkat=VALUES(alamat_singkat),
+                       telepon=VALUES(telepon), header_kop=VALUES(header_kop),
+                       footer_kwitansi=VALUES(footer_kwitansi), logo_url=VALUES(logo_url), updated_at=VALUES(updated_at)'
+                );
+                $stmt->execute([
+                    ':nama' => (string)($p['nama_sekolah'] ?? ''),
+                    ':alamat' => (string)($p['alamat_singkat'] ?? ''),
+                    ':telp' => (string)($p['telepon'] ?? ''),
+                    ':kop' => (string)($p['header_kop'] ?? ''),
+                    ':footer' => (string)($p['footer_kwitansi'] ?? ''),
+                    ':logo' => $logoUrl,
+                    ':updated' => isoToMysql($p['updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
+                ]);
+                $processed++;
+            } elseif ($type === 'jenjang') {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO jenjang (id, nama, is_active) VALUES (:id, :nama, :active)
+                     ON DUPLICATE KEY UPDATE nama=VALUES(nama), is_active=VALUES(is_active)'
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':nama' => (string)($p['nama'] ?? ''),
+                    ':active' => array_key_exists('is_active', $p) ? (!empty($p['is_active']) ? 1 : 0) : 1,
+                ]);
+                $processed++;
+            } elseif ($type === 'tahun_ajaran') {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO tahun_ajaran (id, label, is_active) VALUES (:id, :label, :active)
+                     ON DUPLICATE KEY UPDATE label=VALUES(label), is_active=VALUES(is_active)'
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':label' => (string)($p['label'] ?? ''),
+                    ':active' => !empty($p['is_active']) ? 1 : 0,
+                ]);
+                $processed++;
+            } elseif ($type === 'jenis_bayar') {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO jenis_bayar (id, nama, nominal_default, ket, is_spp)
+                     VALUES (:id, :nama, :nom, :ket, :is_spp)
+                     ON DUPLICATE KEY UPDATE nama=VALUES(nama), nominal_default=VALUES(nominal_default), ket=VALUES(ket), is_spp=VALUES(is_spp)'
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':nama' => (string)($p['nama'] ?? ''),
+                    ':nom' => (int)($p['nominal_default'] ?? 0),
+                    ':ket' => (string)($p['ket'] ?? ''),
+                    ':is_spp' => !empty($p['is_spp']) ? 1 : 0,
+                ]);
+                $processed++;
+            } elseif ($type === 'jenis_masuk' || $type === 'jenis_keluar') {
+                $table = $type === 'jenis_masuk' ? 'jenis_masuk' : 'jenis_keluar';
+                $stmt = $pdo->prepare(
+                    "INSERT INTO {$table} (id, nama, nominal_default, ket) VALUES (:id, :nama, :nom, :ket)
+                     ON DUPLICATE KEY UPDATE nama=VALUES(nama), nominal_default=VALUES(nominal_default), ket=VALUES(ket)"
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':nama' => (string)($p['nama'] ?? ''),
+                    ':nom' => (int)($p['nominal_default'] ?? 0),
+                    ':ket' => (string)($p['ket'] ?? ''),
+                ]);
+                $processed++;
+            } elseif ($type === 'siswa') {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO siswa (nis, nama, id_jenjang, kelas, spp_nominal, angkatan, ttl, kelamin, created_at, updated_at, deleted_at)
+                     VALUES (:nis, :nama, :jenjang, :kelas, :spp, :angkatan, :ttl, :jk, :created, :updated, :deleted)
+                     ON DUPLICATE KEY UPDATE
+                       nama=VALUES(nama), id_jenjang=VALUES(id_jenjang), kelas=VALUES(kelas),
+                       spp_nominal=VALUES(spp_nominal), angkatan=VALUES(angkatan), ttl=VALUES(ttl),
+                       kelamin=VALUES(kelamin), updated_at=VALUES(updated_at), deleted_at=VALUES(deleted_at)'
+                );
+                $stmt->execute([
+                    ':nis' => (string)($p['nis'] ?? ''),
+                    ':nama' => (string)($p['nama'] ?? ''),
+                    ':jenjang' => (string)($p['id_jenjang'] ?? ''),
+                    ':kelas' => (string)($p['kelas'] ?? ''),
+                    ':spp' => (int)($p['spp_nominal'] ?? 0),
+                    ':angkatan' => (int)($p['angkatan'] ?? 0),
+                    ':ttl' => (string)($p['ttl'] ?? ''),
+                    ':jk' => (string)($p['kelamin'] ?? ''),
+                    ':created' => !empty($p['created_at']) ? substr((string)$p['created_at'], 0, 10) : null,
+                    ':updated' => isoToMysql($p['updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
+                    ':deleted' => isoToMysql($p['deleted_at'] ?? null),
+                ]);
+                $processed++;
+            } elseif ($type === 'kelas_siswa') {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO kelas_siswa (id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at)
+                     VALUES (:id, :nis, :tahun, :kelas, :tgl, :updated, :deleted)
+                     ON DUPLICATE KEY UPDATE
+                       nis=VALUES(nis), id_tahun=VALUES(id_tahun), nama_kelas=VALUES(nama_kelas),
+                       updated_at=VALUES(updated_at), deleted_at=VALUES(deleted_at)'
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':nis' => (string)($p['nis'] ?? ''),
+                    ':tahun' => (string)($p['id_tahun'] ?? ''),
+                    ':kelas' => (string)($p['nama_kelas'] ?? ''),
+                    ':tgl' => !empty($p['tgl_upload']) ? substr((string)$p['tgl_upload'], 0, 10) : null,
+                    ':updated' => isoToMysql($p['updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
+                    ':deleted' => isoToMysql($p['deleted_at'] ?? null),
+                ]);
+                $processed++;
+            } elseif ($type === 'pembayaran') {
+                $jenis = strtoupper((string)($p['jenis'] ?? ''));
+                if ($jenis === 'SP') $jenis = 'SPP';
+                $stmt = $pdo->prepare(
+                    'INSERT INTO pembayaran (id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+                     VALUES (:id, :kode, :id_bayar, :nis, :jenjang, :kelas, :tahun, :jenis, :bulan, :nominal, :tanggal, :ket, :uid, :updated, :deleted)
+                     ON DUPLICATE KEY UPDATE
+                       nominal=VALUES(nominal), keterangan=VALUES(keterangan), updated_at=VALUES(updated_at), deleted_at=VALUES(deleted_at)'
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':kode' => (string)($p['kode_transaksi'] ?? ''),
+                    ':id_bayar' => (string)($p['id_bayar'] ?? ''),
+                    ':nis' => (string)($p['nis'] ?? ''),
+                    ':jenjang' => (string)($p['id_jenjang'] ?? ''),
+                    ':kelas' => (string)($p['ket_kelas'] ?? ''),
+                    ':tahun' => (string)($p['id_tahun'] ?? ''),
+                    ':jenis' => $jenis,
+                    ':bulan' => !empty($p['id_bulan']) ? (string)$p['id_bulan'] : null,
+                    ':nominal' => (int)($p['nominal'] ?? 0),
+                    ':tanggal' => substr((string)($p['tanggal'] ?? gmdate('Y-m-d')), 0, 10),
+                    ':ket' => (string)($p['keterangan'] ?? ''),
+                    ':uid' => (string)($p['user_id'] ?? ''),
+                    ':updated' => isoToMysql($p['updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
+                    ':deleted' => isoToMysql($p['deleted_at'] ?? null),
+                ]);
+                $processed++;
+            } elseif ($type === 'pemasukan' || $type === 'pengeluaran') {
+                $table = $type === 'pemasukan' ? 'pemasukan' : 'pengeluaran';
+                $stmt = $pdo->prepare(
+                    "INSERT INTO {$table} (id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+                     VALUES (:id, :id_jenis, :nominal, :tanggal, :ket, :uid, :updated, :deleted)
+                     ON DUPLICATE KEY UPDATE
+                       id_jenis=VALUES(id_jenis), nominal=VALUES(nominal), tanggal=VALUES(tanggal),
+                       keterangan=VALUES(keterangan), updated_at=VALUES(updated_at), deleted_at=VALUES(deleted_at)"
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':id_jenis' => (string)($p['id_jenis'] ?? ''),
+                    ':nominal' => (int)($p['nominal'] ?? 0),
+                    ':tanggal' => substr((string)($p['tanggal'] ?? gmdate('Y-m-d')), 0, 10),
+                    ':ket' => (string)($p['keterangan'] ?? ''),
+                    ':uid' => (string)($p['user_id'] ?? ''),
+                    ':updated' => isoToMysql($p['updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
+                    ':deleted' => isoToMysql($p['deleted_at'] ?? null),
+                ]);
+                $processed++;
+            }
+        }
+
+        $logStmt = $pdo->prepare('INSERT INTO sync_log (device_id, items_count, received_at) VALUES (:d, :c, :t)');
+        $logStmt->execute([':d' => $deviceId, ':c' => $processed, ':t' => gmdate('Y-m-d H:i:s')]);
+        $pdo->commit();
+
+        echo json_encode(['ok' => true, 'processed' => $processed, 'server_time' => gmdate('c')]);
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => 'Gagal menyimpan batch sinkronisasi.']);
+    }
+    exit;
+}
+
+if (($action === 'pull' || $action === 'restore') && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    $since = $action === 'pull' ? isoToMysql($_GET['since'] ?? null) : null;
+
+    $fetchTable = function (string $table, bool $filterUpdated = true) use ($pdo, $since): array {
+        if ($filterUpdated && $since) {
+            $stmt = $pdo->prepare("SELECT * FROM {$table} WHERE updated_at >= :since");
+            $stmt->execute([':since' => $since]);
+            return $stmt->fetchAll();
+        }
+        return $pdo->query("SELECT * FROM {$table}")->fetchAll();
+    };
+
+    $profRows = $fetchTable('school_profile', false);
+    $profile = $profRows[0] ?? null;
+    if ($profile) {
+        $profile['id'] = (int)$profile['id'];
+        $profile['updated_at'] = mysqlToIso($profile['updated_at']);
+    }
+
+    $mapTimestamps = function (array $rows): array {
+        return array_map(function ($r) {
+            if (isset($r['updated_at'])) $r['updated_at'] = mysqlToIso($r['updated_at']);
+            if (array_key_exists('deleted_at', $r)) $r['deleted_at'] = mysqlToIso($r['deleted_at']);
+            if (isset($r['nominal'])) $r['nominal'] = (int)$r['nominal'];
+            if (isset($r['spp_nominal'])) $r['spp_nominal'] = (int)$r['spp_nominal'];
+            if (isset($r['angkatan'])) $r['angkatan'] = (int)$r['angkatan'];
+            return $r;
+        }, $rows);
+    };
+
+    $tahunRows = array_map(function ($r) {
+        $r['is_active'] = !empty($r['is_active']);
+        return $r;
+    }, $fetchTable('tahun_ajaran', false));
+
+    $jenisBayarRows = array_map(function ($r) {
+        $r['nominal_default'] = (int)$r['nominal_default'];
+        $r['is_spp'] = !empty($r['is_spp']);
+        return $r;
+    }, $fetchTable('jenis_bayar', false));
+
+    $jenjangRows = array_map(function ($r) {
+        $r['is_active'] = !array_key_exists('is_active', $r) || !empty($r['is_active']);
+        return $r;
+    }, $fetchTable('jenjang', false));
+
+    echo json_encode([
+        'ok' => true,
+        'server_time' => gmdate('c'),
+        'data' => [
+            'school_profile' => $profile,
+            'jenjang' => $jenjangRows,
+            'tahun_ajaran' => $tahunRows,
+            'jenis_bayar' => $jenisBayarRows,
+            'jenis_masuk' => $fetchTable('jenis_masuk', false),
+            'jenis_keluar' => $fetchTable('jenis_keluar', false),
+            'siswa' => $mapTimestamps($fetchTable('siswa')),
+            'kelas_siswa' => $mapTimestamps($fetchTable('kelas_siswa')),
+            'pembayaran' => $mapTimestamps($fetchTable('pembayaran')),
+            'pemasukan' => $mapTimestamps($fetchTable('pemasukan')),
+            'pengeluaran' => $mapTimestamps($fetchTable('pengeluaran')),
+        ],
+    ]);
+    exit;
+}
+
+http_response_code(400);
+echo json_encode(['ok' => false, 'error' => 'Aksi tidak dikenali.']);

@@ -1,0 +1,330 @@
+import type { IntervalMode, SyncStatus } from '../src/types';
+import { applyRemoteRecords, getDb, saveDb } from './db';
+import { validateSyncEndpointUrl } from './security';
+
+const INTERVAL_MS: Record<IntervalMode, number | null> = {
+  manual: null,
+  '1m': 60 * 1000,
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '6h': 6 * 60 * 60 * 1000,
+  '1d': 24 * 60 * 60 * 1000,
+  '3d': 3 * 24 * 60 * 60 * 1000,
+  '7d': 7 * 24 * 60 * 60 * 1000,
+};
+
+let timerHandle: NodeJS.Timeout | null = null;
+let runningSync = false;
+
+export function getSyncStatusPublic(): SyncStatus {
+  const db = getDb();
+  const cfg = db.sync_config;
+  const pending_count = db.sync_queue.filter((q) => q.status === 'pending').length;
+  const failed_count = db.sync_queue.filter((q) => q.status === 'failed').length;
+  const synced_count = db.sync_queue.filter((q) => q.status === 'synced').length;
+
+  return {
+    endpoint_url: cfg.endpoint_url,
+    has_token: Boolean(cfg.api_token || process.env.SYNC_API_TOKEN?.trim()),
+    interval_mode: cfg.interval_mode,
+    auto_sync_enabled: cfg.auto_sync_enabled,
+    offline_simulation: cfg.offline_simulation,
+    last_sync_at: cfg.last_sync_at,
+    last_pull_at: cfg.last_pull_at,
+    last_status: cfg.last_status,
+    last_message: cfg.last_message,
+    device_id: cfg.device_id,
+    pending_count,
+    failed_count,
+    synced_count,
+    recent_queue: db.sync_queue.slice(0, 30).map((q) => ({
+      id: q.id,
+      entity_type: q.entity_type,
+      entity_id: q.entity_id,
+      operation: q.operation,
+      status: q.status,
+      attempts: q.attempts,
+      last_error: q.last_error,
+      created_at: q.created_at,
+      synced_at: q.synced_at,
+    })),
+  };
+}
+
+function getEffectiveToken(): string {
+  const db = getDb();
+  return (db.sync_config.api_token || process.env.SYNC_API_TOKEN?.trim() || '').trim();
+}
+
+export async function runPushSync(): Promise<{
+  ok: boolean;
+  pushed: number;
+  failed: number;
+  message: string;
+}> {
+  if (runningSync) {
+    return { ok: false, pushed: 0, failed: 0, message: 'Proses sinkronisasi sedang berjalan.' };
+  }
+  const db = getDb();
+  const cfg = db.sync_config;
+
+  if (cfg.offline_simulation) {
+    cfg.last_status = 'offline';
+    cfg.last_message = 'Mode Offline aktif — transaksi disimpan aman di antrean lokal.';
+    saveDb();
+    return { ok: false, pushed: 0, failed: 0, message: cfg.last_message };
+  }
+
+  const pending = db.sync_queue.filter((q) => q.status === 'pending' || q.status === 'failed');
+  if (!cfg.endpoint_url) {
+    cfg.last_status = 'idle';
+    cfg.last_message = 'URL endpoint PHP aaPanel belum dikonfigurasi.';
+    saveDb();
+    return { ok: false, pushed: 0, failed: 0, message: cfg.last_message };
+  }
+
+  const validated = validateSyncEndpointUrl(cfg.endpoint_url);
+  if (!validated.ok) {
+    cfg.last_status = 'error';
+    cfg.last_message = validated.reason;
+    saveDb();
+    return { ok: false, pushed: 0, failed: pending.length, message: validated.reason };
+  }
+
+  const token = getEffectiveToken();
+  if (!token) {
+    cfg.last_status = 'error';
+    cfg.last_message = 'Token sinkronisasi belum diisi.';
+    saveDb();
+    return { ok: false, pushed: 0, failed: pending.length, message: cfg.last_message };
+  }
+
+  if (pending.length === 0) {
+    cfg.last_status = 'ok';
+    cfg.last_sync_at = new Date().toISOString();
+    cfg.last_message = 'Semua data lokal sudah tersinkronisasi.';
+    saveDb();
+    return { ok: true, pushed: 0, failed: 0, message: cfg.last_message };
+  }
+
+  runningSync = true;
+  try {
+    const pushUrl = new URL(validated.url.toString());
+    pushUrl.searchParams.set('action', 'push');
+
+    const batch = pending.slice(0, 100);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+
+    const res = await fetch(pushUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        device_id: cfg.device_id,
+        sent_at: new Date().toISOString(),
+        items: batch.map((q) => ({
+          id: q.id,
+          entity_type: q.entity_type,
+          entity_id: q.entity_id,
+          operation: q.operation,
+          payload: q.payload,
+          created_at: q.created_at,
+        })),
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      const errText = (await res.text().catch(() => '')).slice(0, 200);
+      for (const q of batch) {
+        q.status = 'failed';
+        q.attempts += 1;
+        q.last_error = `HTTP ${res.status}: ${errText || 'Server menolak permintaan'}`;
+      }
+      cfg.last_status = 'error';
+      cfg.last_message = `Sinkronisasi gagal (HTTP ${res.status}). Antrean tetap disimpan lokal.`;
+      saveDb();
+      return { ok: false, pushed: 0, failed: batch.length, message: cfg.last_message };
+    }
+
+    const now = new Date().toISOString();
+    for (const q of batch) {
+      q.status = 'synced';
+      q.attempts += 1;
+      q.last_error = null;
+      q.synced_at = now;
+    }
+    cfg.last_status = 'ok';
+    cfg.last_sync_at = now;
+    cfg.last_message = `Berhasil mengirim ${batch.length} perubahan ke server aaPanel.`;
+    saveDb();
+    return { ok: true, pushed: batch.length, failed: 0, message: cfg.last_message };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Koneksi gagal';
+    for (const q of pending.slice(0, 100)) {
+      q.status = 'failed';
+      q.attempts += 1;
+      q.last_error = msg.slice(0, 200);
+    }
+    cfg.last_status = 'offline';
+    cfg.last_message = `Server tidak terjangkau (${msg}). Transaksi tetap aman di lokal.`;
+    saveDb();
+    return { ok: false, pushed: 0, failed: pending.length, message: cfg.last_message };
+  } finally {
+    runningSync = false;
+  }
+}
+
+export async function runPullOrRestore(mode: 'pull' | 'restore'): Promise<{
+  ok: boolean;
+  merged: number;
+  message: string;
+}> {
+  const db = getDb();
+  const cfg = db.sync_config;
+
+  if (cfg.offline_simulation) {
+    return { ok: false, merged: 0, message: 'Nonaktifkan Mode Offline terlebih dahulu untuk menarik data.' };
+  }
+  const validated = validateSyncEndpointUrl(cfg.endpoint_url);
+  if (!validated.ok) {
+    return { ok: false, merged: 0, message: validated.reason };
+  }
+  const token = getEffectiveToken();
+  if (!token) {
+    return { ok: false, merged: 0, message: 'Token sinkronisasi belum diisi.' };
+  }
+
+  try {
+    const pullUrl = new URL(validated.url.toString());
+    pullUrl.searchParams.set('action', mode);
+    if (mode === 'pull' && cfg.last_pull_at) {
+      pullUrl.searchParams.set('since', cfg.last_pull_at);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    const res = await fetch(pullUrl.toString(), {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      return { ok: false, merged: 0, message: `Server mengembalikan HTTP ${res.status}.` };
+    }
+
+    const json = (await res.json()) as {
+      ok?: boolean;
+      server_time?: string;
+      data?: Parameters<typeof applyRemoteRecords>[0];
+    };
+    if (!json.data) {
+      return { ok: false, merged: 0, message: 'Format respons server PHP tidak valid (field data kosong).' };
+    }
+    const merged = applyRemoteRecords(json.data);
+    cfg.last_pull_at = json.server_time || new Date().toISOString();
+    cfg.last_status = 'ok';
+    cfg.last_message =
+      mode === 'restore'
+        ? `Restore selesai: ${merged} data dipulihkan dari cloud aaPanel.`
+        : `Tarik pembaruan selesai: ${merged} data digabungkan.`;
+    saveDb();
+    return { ok: true, merged, message: cfg.last_message };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Koneksi gagal';
+    return { ok: false, merged: 0, message: `Gagal menghubungi server PHP: ${msg}` };
+  }
+}
+
+export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: number; message: string }> {
+  const db = getDb();
+  const cfg = db.sync_config;
+  if (cfg.offline_simulation) {
+    return { ok: false, pushed: 0, message: 'Mode Offline aktif. Matikan simulasi offline untuk backup penuh.' };
+  }
+  const validated = validateSyncEndpointUrl(cfg.endpoint_url);
+  if (!validated.ok) return { ok: false, pushed: 0, message: validated.reason };
+  const token = getEffectiveToken();
+  if (!token) return { ok: false, pushed: 0, message: 'Token sinkronisasi belum diisi.' };
+
+  const items: Array<{ id: string; entity_type: string; entity_id: string; operation: 'upsert'; payload: unknown }> = [];
+  items.push({ id: `snap-prof`, entity_type: 'school_profile', entity_id: '1', operation: 'upsert', payload: db.school_profile });
+  for (const r of db.jenjang) items.push({ id: `snap-j-${r.id}`, entity_type: 'jenjang', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.tahun_ajaran) items.push({ id: `snap-t-${r.id}`, entity_type: 'tahun_ajaran', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.jenis_bayar) items.push({ id: `snap-jb-${r.id}`, entity_type: 'jenis_bayar', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.jenis_masuk) items.push({ id: `snap-jm-${r.id}`, entity_type: 'jenis_masuk', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.jenis_keluar) items.push({ id: `snap-jk-${r.id}`, entity_type: 'jenis_keluar', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.siswa) items.push({ id: `snap-s-${r.nis}`, entity_type: 'siswa', entity_id: r.nis, operation: 'upsert', payload: r });
+  for (const r of db.kelas_siswa) items.push({ id: `snap-ks-${r.id}`, entity_type: 'kelas_siswa', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.pembayaran) items.push({ id: `snap-p-${r.id}`, entity_type: 'pembayaran', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.pemasukan) items.push({ id: `snap-in-${r.id}`, entity_type: 'pemasukan', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.pengeluaran) items.push({ id: `snap-out-${r.id}`, entity_type: 'pengeluaran', entity_id: r.id, operation: 'upsert', payload: r });
+
+  try {
+    const pushUrl = new URL(validated.url.toString());
+    pushUrl.searchParams.set('action', 'push');
+
+    const chunkSize = 150;
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const chunk = items.slice(i, i + chunkSize);
+      const res = await fetch(pushUrl.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          device_id: cfg.device_id,
+          sent_at: new Date().toISOString(),
+          items: chunk,
+        }),
+      });
+      if (!res.ok) {
+        return { ok: false, pushed: i, message: `Backup penuh terhenti pada HTTP ${res.status}.` };
+      }
+    }
+
+    const now = new Date().toISOString();
+    for (const q of db.sync_queue) {
+      if (q.status === 'pending' || q.status === 'failed') {
+        q.status = 'synced';
+        q.synced_at = now;
+        q.last_error = null;
+      }
+    }
+    cfg.last_sync_at = now;
+    cfg.last_status = 'ok';
+    cfg.last_message = `Backup penuh selesai: ${items.length} record diamankan ke aaPanel.`;
+    saveDb();
+    return { ok: true, pushed: items.length, message: cfg.last_message };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Koneksi gagal';
+    return { ok: false, pushed: 0, message: `Backup penuh gagal: ${msg}` };
+  }
+}
+
+export function restartSyncScheduler(): void {
+  if (timerHandle) {
+    clearInterval(timerHandle);
+    timerHandle = null;
+  }
+  const db = getDb();
+  const cfg = db.sync_config;
+  if (!cfg.auto_sync_enabled) return;
+  const ms = INTERVAL_MS[cfg.interval_mode];
+  if (!ms) return;
+  // Cap Node setInterval max signed 32-bit integer (~24.8 days), our max is 7 days (604800000ms)
+  timerHandle = setInterval(() => {
+    void runPushSync();
+  }, ms);
+}

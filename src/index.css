@@ -1,0 +1,203 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #f4f6fb;
+    color: #0f172a;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Modern ease-in-out motion primitives */
+@keyframes ksFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ksScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes ksBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ks-page-enter {
+  animation: ksFadeSlideIn 280ms ease-in-out both;
+}
+
+.ks-modal-enter {
+  animation: ksScaleIn 240ms ease-in-out both;
+}
+
+.ks-backdrop-enter {
+  animation: ksBackdropIn 200ms ease-in-out both;
+}
+
+.ks-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 260ms ease-in-out, opacity 220ms ease-in-out;
+}
+
+.ks-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ks-collapse > div {
+  overflow: hidden;
+}
+
+.ks-btn-primary {
+  background: linear-gradient(135deg, #1d4ed8 0%, #0d9488 100%);
+  color: #ffffff;
+  transition: transform 180ms ease-in-out, filter 180ms ease-in-out, box-shadow 180ms ease-in-out;
+}
+
+.ks-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 6px 18px -6px rgba(29, 78, 216, 0.45);
+  transform: translateY(-1px);
+}
+
+.ks-btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.ks-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  transition: box-shadow 220ms ease-in-out, border-color 220ms ease-in-out, transform 220ms ease-in-out;
+}
+
+.ks-card-hover:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 10px 28px -18px rgba(15, 23, 42, 0.25);
+  transform: translateY(-1px);
+}
+
+/* Smooth scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Print Styles: Thermal 80mm (matching repository rule_paper.css) & Official A4 */
+.print-only-container {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-container {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  body.print-mode-thermal @page {
+    size: 80mm auto;
+    margin: 2mm;
+  }
+
+  body.print-mode-thermal .print-thermal-80 {
+    width: 280px !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 4px 2px !important;
+    font-family: Arial, "Plus Jakarta Sans", sans-serif !important;
+    font-size: 12px !important;
+    line-height: 1.35 !important;
+    color: #000000 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  body.print-mode-thermal .thermal-logo {
+    filter: grayscale(100%) contrast(140%);
+  }
+
+  body.print-mode-a4 @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body.print-mode-a4 .print-a4-sheet {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: #000000 !important;
+    border: none !important;
+    box-shadow: none !important;
+    font-size: 11px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ks-page-enter,
+  .ks-modal-enter,
+  .ks-backdrop-enter {
+    animation: none;
+  }
+  .ks-collapse {
+    transition: none;
+  }
+}

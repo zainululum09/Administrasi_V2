@@ -1,0 +1,715 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import {
+  DEFAULT_LOGO_URL,
+  apiFetch,
+  formatRupiah,
+  formatWaktu,
+  resolveLogoUrl,
+} from '../lib/api';
+import { LegacyMigrationPanel } from './LegacyMigrationPanel';
+import { TablePagination, usePagination } from './TablePagination';
+import {
+  ROLE_LABELS,
+  type AuditLog,
+  type MasterData,
+  type UserAccount,
+  type UserRole,
+} from '../types';
+
+interface SettingsViewProps {
+  currentUser: UserAccount;
+  master: MasterData;
+  onMasterUpdated: () => void;
+}
+
+export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsViewProps) {
+  const isSuperAdmin = currentUser.role === 'superadmin';
+  const canManageUsers = currentUser.role === 'superadmin' || currentUser.role === 'admin';
+  const canViewAudit = ['superadmin', 'admin', 'kepsek'].includes(currentUser.role);
+
+  const defaultTab = isSuperAdmin ? 'profil' : canManageUsers ? 'users' : canViewAudit ? 'audit' : 'password';
+  const [tab, setTab] = useState<'profil' | 'master' | 'users' | 'audit' | 'migrasi' | 'password'>(defaultTab);
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Profil + Logo Yayasan
+  const [profile, setProfile] = useState(master.profile);
+  useEffect(() => setProfile(master.profile), [master.profile]);
+
+  // Master add
+  const [masterType, setMasterType] = useState<'jenis_bayar' | 'jenis_masuk' | 'jenis_keluar' | 'jenjang' | 'tahun_ajaran'>('jenis_bayar');
+  const [mId, setMId] = useState('');
+  const [mNama, setMNama] = useState('');
+  const [mNom, setMNom] = useState('0');
+  const [mKet, setMKet] = useState('');
+
+  // Users
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [uForm, setUForm] = useState({
+    username: '',
+    nama_lengkap: '',
+    password: '',
+    role: 'bendahara' as UserRole,
+    nis_link: '',
+  });
+
+  // Audit
+  const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [pruneDays, setPruneDays] = useState('90');
+  const usersPager = usePagination(users, 10);
+  const logsPager = usePagination(logs, 10);
+
+  // Password
+  const [oldPass, setOldPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+
+  useEffect(() => {
+    if (tab === 'users' && canManageUsers) {
+      void apiFetch<UserAccount[]>('/api/users').then(setUsers).catch(() => {});
+    }
+    if (tab === 'audit' && canViewAudit) {
+      void apiFetch<AuditLog[]>('/api/audit').then(setLogs).catch(() => {});
+    }
+  }, [tab, canManageUsers, canViewAudit]);
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setMsg({ type: 'err', text: 'Logo harus berformat PNG, JPG, atau WebP.' });
+      return;
+    }
+    if (file.size > 500 * 1024) {
+      setMsg({ type: 'err', text: 'Ukuran file logo maksimal 500 KB.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setProfile((prev) => ({ ...prev, logo_url: reader.result as string }));
+        setMsg({ type: 'ok', text: 'Logo dipilih. Klik "Simpan Profil & Logo" untuk menerapkan ke seluruh aplikasi & kwitansi.' });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const saveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      await apiFetch('/api/master/profile', {
+        method: 'PUT',
+        body: JSON.stringify({
+          nama_sekolah: profile.nama_sekolah,
+          alamat_singkat: profile.alamat_singkat,
+          telepon: profile.telepon,
+          header_kop: profile.header_kop,
+          footer_kwitansi: profile.footer_kwitansi,
+          logo_url: profile.logo_url || DEFAULT_LOGO_URL,
+        }),
+      });
+      setMsg({ type: 'ok', text: 'Profil, logo yayasan, favicon, & kop kwitansi berhasil diperbarui.' });
+      onMasterUpdated();
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan profil.' });
+    }
+  };
+
+  const addMasterItem = async (e: FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      const body =
+        masterType === 'jenjang'
+          ? { id: mId, nama: mNama }
+          : masterType === 'tahun_ajaran'
+            ? { id: mId, label: mNama, is_active: true }
+            : { id: mId, nama: mNama, nominal_default: Number(mNom) || 0, ket: mKet };
+      await apiFetch(`/api/master/${masterType}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      setMId('');
+      setMNama('');
+      setMNom('0');
+      setMKet('');
+      setMsg({ type: 'ok', text: 'Data master berhasil disimpan.' });
+      onMasterUpdated();
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan data master.' });
+    }
+  };
+
+  const deleteMasterItem = async (id: string) => {
+    if (!window.confirm(`Hapus kode master ${id}?`)) return;
+    try {
+      await apiFetch(`/api/master/${masterType}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      onMasterUpdated();
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus.' });
+    }
+  };
+
+  const toggleJenjang = async (id: string, currentActive: boolean) => {
+    setMsg(null);
+    try {
+      const updated = await apiFetch<{ id: string; nama: string; is_active: boolean }>(
+        `/api/master/jenjang/${encodeURIComponent(id)}/toggle`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ is_active: !currentActive }),
+        }
+      );
+      setMsg({
+        type: 'ok',
+        text: `Jenjang ${updated.id} (${updated.nama}) kini ${updated.is_active ? 'Aktif' : 'Nonaktif'}.`,
+      });
+      onMasterUpdated();
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengubah status jenjang.' });
+    }
+  };
+
+  const addUser = async (e: FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...uForm,
+          nis_link: uForm.role === 'siswa' ? uForm.nis_link || null : null,
+        }),
+      });
+      setUForm({ username: '', nama_lengkap: '', password: '', role: 'bendahara', nis_link: '' });
+      setMsg({ type: 'ok', text: 'Pengguna baru ditambahkan.' });
+      setUsers(await apiFetch<UserAccount[]>('/api/users'));
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menambahkan user.' });
+    }
+  };
+
+  const deleteUser = async (u: UserAccount) => {
+    if (!window.confirm(`Hapus akun ${u.username}?`)) return;
+    try {
+      await apiFetch(`/api/users/${encodeURIComponent(u.id)}`, { method: 'DELETE' });
+      setUsers(await apiFetch<UserAccount[]>('/api/users'));
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus user.' });
+    }
+  };
+
+  const changePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ old_password: oldPass, new_password: newPass }),
+      });
+      setOldPass('');
+      setNewPass('');
+      setMsg({ type: 'ok', text: 'Password berhasil diperbarui dengan enkripsi aman.' });
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengubah password.' });
+    }
+  };
+
+  const pruneOldLogs = async () => {
+    if (!window.confirm(`Hapus log audit yang lebih lama dari ${pruneDays} hari? Data transaksi keuangan tidak akan terpengaruh.`)) {
+      return;
+    }
+    setMsg(null);
+    try {
+      const res = await apiFetch<{ removed: number; remaining: number }>(
+        `/api/audit/prune?days=${encodeURIComponent(pruneDays)}`,
+        { method: 'DELETE' }
+      );
+      setLogs(await apiFetch<AuditLog[]>('/api/audit'));
+      setMsg({
+        type: 'ok',
+        text: `Berhasil membersihkan ${res.removed} log lama. Tersisa ${res.remaining} log audit terbaru.`,
+      });
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membersihkan log.' });
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">Pengaturan & Audit</h1>
+        <p className="mt-0.5 text-sm text-slate-500">
+          Kelola profil & logo yayasan, data master keuangan, akun 6 role, dan riwayat aktivitas.
+        </p>
+      </div>
+
+      <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1">
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('profil')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+              tab === 'profil' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            Profil & Logo
+          </button>
+        )}
+        {canManageUsers && (
+          <>
+            <button
+              type="button"
+              onClick={() => setTab('master')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+                tab === 'master' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Data Master
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('users')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+                tab === 'users' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Pengguna
+            </button>
+          </>
+        )}
+        {canViewAudit && (
+          <button
+            type="button"
+            onClick={() => setTab('audit')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+              tab === 'audit' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            Audit Log
+          </button>
+        )}
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab('migrasi')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+              tab === 'migrasi' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            Migrasi Data Lama
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setTab('password')}
+          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out ${
+            tab === 'password' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+          }`}
+        >
+          Ubah Password
+        </button>
+      </div>
+
+      {msg && (
+        <div
+          className={`ks-page-enter rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            msg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      {tab === 'profil' && isSuperAdmin && (
+        <form onSubmit={saveProfile} className="ks-card ks-page-enter max-w-2xl space-y-5 p-6">
+          {/* Logo Yayasan Upload */}
+          <div className="flex flex-wrap items-center gap-5 border-b border-slate-100 pb-5">
+            <img
+              src={resolveLogoUrl(profile.logo_url)}
+              alt="Logo Yayasan"
+              referrerPolicy="no-referrer"
+              className="h-20 w-20 rounded-2xl border border-slate-200 bg-white object-contain p-1.5 shadow-sm"
+            />
+            <div className="space-y-2">
+              <div className="text-sm font-semibold text-slate-900">Logo Yayasan / Sekolah</div>
+              <p className="text-xs text-slate-500">
+                Digunakan otomatis di header sidebar, favicon browser, halaman login, laporan A4, dan kwitansi thermal 80mm.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-600 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100">
+                  <Upload className="h-3.5 w-3.5" />
+                  Ganti Logo (PNG/JPG/WebP)
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} className="hidden" />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setProfile((prev) => ({ ...prev, logo_url: DEFAULT_LOGO_URL }))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset Default
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Header Kop Yayasan</label>
+            <input
+              value={profile.header_kop}
+              onChange={(e) => setProfile({ ...profile, header_kop: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Nama Sekolah / Satuan Pendidikan</label>
+            <input
+              required
+              value={profile.nama_sekolah}
+              onChange={(e) => setProfile({ ...profile, nama_sekolah: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Alamat Singkat</label>
+              <input
+                value={profile.alamat_singkat}
+                onChange={(e) => setProfile({ ...profile, alamat_singkat: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Telepon</label>
+              <input
+                value={profile.telepon}
+                onChange={(e) => setProfile({ ...profile, telepon: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Catatan Kaki Kwitansi 80mm</label>
+            <input
+              value={profile.footer_kwitansi}
+              onChange={(e) => setProfile({ ...profile, footer_kwitansi: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            className="ks-btn-primary rounded-xl px-5 py-2.5 text-xs font-semibold"
+          >
+            Simpan Profil & Logo
+          </button>
+        </form>
+      )}
+
+      {tab === 'master' && canManageUsers && (
+        <div className="ks-page-enter space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ['jenis_bayar', 'Jenis Bayar'],
+                ['jenis_masuk', 'Jenis Masuk'],
+                ['jenis_keluar', 'Jenis Keluar'],
+                ['jenjang', 'Jenjang'],
+                ['tahun_ajaran', 'Tahun Ajaran'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setMasterType(k)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
+                  masterType === k
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={addMasterItem} className="ks-card grid gap-3 p-4 md:grid-cols-12 md:items-end">
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Kode</label>
+              <input required value={mId} onChange={(e) => setMId(e.target.value.toUpperCase())} placeholder="EX" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+            </div>
+            <div className="md:col-span-4">
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">{masterType === 'tahun_ajaran' ? 'Label Tahun Ajaran' : 'Nama'}</label>
+              <input required value={mNama} onChange={(e) => setMNama(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            {masterType !== 'jenjang' && masterType !== 'tahun_ajaran' && (
+              <>
+                <div className="md:col-span-2">
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">Default (Rp)</label>
+                  <input type="number" min={0} value={mNom} onChange={(e) => setMNom(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs tabular-nums" />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">Keterangan</label>
+                  <input value={mKet} onChange={(e) => setMKet(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                </div>
+              </>
+            )}
+            <div className="md:col-span-2">
+              <button type="submit" className="ks-btn-primary inline-flex w-full items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold">
+                <Plus className="h-3.5 w-3.5" />
+                Simpan
+              </button>
+            </div>
+          </form>
+
+          <div className="ks-card overflow-hidden">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
+                <tr>
+                  <th className="px-4 py-2.5">Kode</th>
+                  <th className="px-4 py-2.5">Nama</th>
+                  <th className="px-4 py-2.5">Info</th>
+                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {master[masterType].map((item) => {
+                  const isJenjang = masterType === 'jenjang';
+                  const jenjangActive = isJenjang && (!('is_active' in item) || item.is_active !== false);
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`transition-colors hover:bg-indigo-50/30 ${
+                        isJenjang && !jenjangActive ? 'bg-slate-50/60 text-slate-400' : ''
+                      }`}
+                    >
+                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">{item.id}</td>
+                      <td className={`px-4 py-2.5 font-medium ${isJenjang && !jenjangActive ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                        {'nama' in item ? item.nama : item.label}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-500">
+                        {isJenjang ? (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={jenjangActive}
+                            onClick={() => void toggleJenjang(item.id, jenjangActive)}
+                            className="inline-flex items-center gap-2 rounded-lg py-0.5 text-xs font-medium transition-colors"
+                          >
+                            <span
+                              className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ease-in-out ${
+                                jenjangActive ? 'bg-teal-600' : 'bg-slate-300'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200 ease-in-out ${
+                                  jenjangActive ? 'translate-x-4.5' : 'translate-x-0.5'
+                                } mt-0.5`}
+                              />
+                            </span>
+                            <span className={jenjangActive ? 'text-teal-700 font-semibold' : 'text-slate-500'}>
+                              {jenjangActive ? 'Aktif' : 'Nonaktif'}
+                            </span>
+                          </button>
+                        ) : 'nominal_default' in item ? (
+                          `${formatRupiah(item.nominal_default)}${item.ket ? ` · ${item.ket}` : ''}`
+                        ) : 'is_active' in item && item.is_active ? (
+                          'Aktif'
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {!(masterType === 'jenis_bayar' && item.id === 'SPP') && (
+                          <button type="button" onClick={() => void deleteMasterItem(item.id)} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'users' && canManageUsers && (
+        <div className="ks-page-enter space-y-4">
+          <form onSubmit={addUser} className="ks-card grid gap-3 p-4 md:grid-cols-12 md:items-end">
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Username</label>
+              <input required value={uForm.username} onChange={(e) => setUForm({ ...uForm, username: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <div className="md:col-span-3">
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Nama Lengkap</label>
+              <input required value={uForm.nama_lengkap} onChange={(e) => setUForm({ ...uForm, nama_lengkap: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Role</label>
+              <select value={uForm.role} onChange={(e) => setUForm({ ...uForm, role: e.target.value as UserRole })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                {(Object.keys(ROLE_LABELS) as UserRole[])
+                  .filter((r) => isSuperAdmin || r !== 'superadmin')
+                  .map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">{uForm.role === 'siswa' ? 'NIS Siswa' : 'Password'}</label>
+              {uForm.role === 'siswa' ? (
+                <input required value={uForm.nis_link} onChange={(e) => setUForm({ ...uForm, nis_link: e.target.value })} placeholder="262707101" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+              ) : (
+                <input type="password" required minLength={6} value={uForm.password} onChange={(e) => setUForm({ ...uForm, password: e.target.value })} placeholder="Min 6 kar." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              )}
+            </div>
+            {uForm.role === 'siswa' && (
+              <div className="md:col-span-2">
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">Password</label>
+                <input type="password" required minLength={6} value={uForm.password} onChange={(e) => setUForm({ ...uForm, password: e.target.value })} placeholder="Min 6 kar." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              </div>
+            )}
+            <div className="md:col-span-1">
+              <button type="submit" className="ks-btn-primary inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-xs font-semibold">
+                Tambah
+              </button>
+            </div>
+          </form>
+
+          <div className="ks-card overflow-hidden">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
+                <tr>
+                  <th className="px-4 py-2.5">Username</th>
+                  <th className="px-4 py-2.5">Nama Lengkap</th>
+                  <th className="px-4 py-2.5">Role</th>
+                  <th className="px-4 py-2.5">Tautan NIS</th>
+                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {usersPager.paginatedItems.map((u) => (
+                  <tr key={u.id} className="hover:bg-indigo-50/30">
+                    <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">{u.username}</td>
+                    <td className="px-4 py-2.5 text-slate-900">{u.nama_lengkap}</td>
+                    <td className="px-4 py-2.5 text-slate-600">{ROLE_LABELS[u.role]}</td>
+                    <td className="px-4 py-2.5 font-mono text-slate-500">{u.nis_link || '-'}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      {u.id !== currentUser.id && (
+                        <button type="button" onClick={() => void deleteUser(u)} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <TablePagination
+              page={usersPager.page}
+              pageSize={usersPager.pageSize}
+              totalItems={usersPager.totalItems}
+              totalPages={usersPager.totalPages}
+              onPageChange={usersPager.setPage}
+              onPageSizeChange={usersPager.setPageSize}
+            />
+          </div>
+        </div>
+      )}
+
+      {tab === 'audit' && canViewAudit && (
+        <div className="ks-page-enter space-y-3">
+          {isSuperAdmin && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+              <div className="text-slate-600">
+                Log audit bersifat <strong className="text-slate-900">sementara (retensi)</strong> agar ukuran database tetap ringan. Data transaksi keuangan tetap tersimpan permanen.
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <select
+                  value={pruneDays}
+                  onChange={(e) => setPruneDays(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="90">&gt; 90 hari</option>
+                  <option value="180">&gt; 180 hari</option>
+                  <option value="365">&gt; 1 tahun</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void pruneOldLogs()}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap"
+                >
+                  Bersihkan Log Lama
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="ks-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2.5">Waktu</th>
+                    <th className="px-4 py-2.5">Pengguna</th>
+                    <th className="px-4 py-2.5">Aksi</th>
+                    <th className="px-4 py-2.5">Detail</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {logs.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-8 text-center text-slate-500">Belum ada aktivitas tercatat.</td>
+                    </tr>
+                  ) : (
+                    logsPager.paginatedItems.map((l) => (
+                      <tr key={l.id} className="hover:bg-indigo-50/30">
+                        <td className="whitespace-nowrap px-4 py-2 tabular-nums text-slate-500">{formatWaktu(l.created_at)}</td>
+                        <td className="whitespace-nowrap px-4 py-2">
+                          <span className="font-medium text-slate-900">{l.nama_user}</span>
+                          <span className="text-slate-400"> · {ROLE_LABELS[l.role]}</span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2 font-mono font-semibold text-indigo-700">{l.aksi}</td>
+                        <td className="px-4 py-2 text-slate-700">{l.detail}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <TablePagination
+              page={logsPager.page}
+              pageSize={logsPager.pageSize}
+              totalItems={logsPager.totalItems}
+              totalPages={logsPager.totalPages}
+              onPageChange={logsPager.setPage}
+              onPageSizeChange={logsPager.setPageSize}
+            />
+          </div>
+        </div>
+      )}
+
+      {tab === 'migrasi' && isSuperAdmin && (
+        <LegacyMigrationPanel onImported={onMasterUpdated} />
+      )}
+
+      {tab === 'password' && (
+        <form onSubmit={changePassword} className="ks-card ks-page-enter max-w-md space-y-4 p-6">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Password Lama</label>
+            <input type="password" required value={oldPass} onChange={(e) => setOldPass(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Password Baru (min. 6 karakter)</label>
+            <input type="password" required minLength={6} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <button type="submit" className="ks-btn-primary rounded-xl px-4 py-2 text-xs font-semibold">
+            Simpan Password Baru
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}

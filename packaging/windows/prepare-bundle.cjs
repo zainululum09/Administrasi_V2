@@ -1,0 +1,58 @@
+const { execSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const rootDir = path.resolve(__dirname, '../..');
+const bundleDir = path.resolve(__dirname, 'app-bundle');
+
+function copyDir(src, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDir(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+fs.rmSync(bundleDir, { recursive: true, force: true });
+fs.mkdirSync(bundleDir, { recursive: true });
+
+const serverSrc = path.join(rootDir, 'server.mjs');
+if (!fs.existsSync(serverSrc)) {
+  throw new Error('File "server.mjs" tidak ditemukan. Jalankan "npm run build" di root proyek terlebih dahulu.');
+}
+fs.copyFileSync(serverSrc, path.join(bundleDir, 'server.mjs'));
+
+const distSrc = path.join(rootDir, 'dist');
+if (!fs.existsSync(distSrc)) {
+  throw new Error('Folder "dist" tidak ditemukan. Jalankan "npm run build" di root proyek terlebih dahulu.');
+}
+copyDir(distSrc, path.join(bundleDir, 'dist'));
+
+const syncSrc = path.join(rootDir, 'sync-aapanel');
+if (fs.existsSync(syncSrc)) {
+  copyDir(syncSrc, path.join(bundleDir, 'sync-aapanel'));
+}
+
+// Create clean production-only package.json for server.mjs runtime dependencies
+const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const runtimePkg = {
+  name: 'kassekolah-server-bundle',
+  version: rootPkg.version || '1.0.0',
+  type: 'module',
+  private: true,
+  dependencies: {
+    express: rootPkg.dependencies.express,
+    dotenv: rootPkg.dependencies.dotenv,
+    zod: rootPkg.dependencies.zod,
+  },
+};
+fs.writeFileSync(path.join(bundleDir, 'package.json'), JSON.stringify(runtimePkg, null, 2));
+
+console.log('Menginstal dependensi runtime produksi di app-bundle...');
+execSync('npm install --omit=dev --no-audit --no-fund', { cwd: bundleDir, stdio: 'inherit' });
+console.log('Bundle siap di:', bundleDir);

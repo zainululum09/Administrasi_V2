@@ -1,0 +1,614 @@
+import { useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Database,
+  FileCode2,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
+import { apiFetch } from '../lib/api';
+
+type LegacyTargetTable =
+  | 'skip'
+  | 'jenjang'
+  | 'tahun_ajaran'
+  | 'jenis_bayar'
+  | 'jenis_masuk'
+  | 'jenis_keluar'
+  | 'siswa'
+  | 'kelas_siswa'
+  | 'pembayaran'
+  | 'pemasukan'
+  | 'pengeluaran'
+  | 'school_profile';
+
+interface DiscoveredTable {
+  name: string;
+  row_count: number | null;
+  suggested_target: LegacyTargetTable;
+  selected_default: boolean;
+  adjustment_note: string;
+}
+
+interface TableRowState {
+  name: string;
+  row_count: number | null;
+  checked: boolean;
+  target: LegacyTargetTable;
+  adjustment_note: string;
+}
+
+interface LegacyImportTableSummary {
+  source_table: string;
+  target: Exclude<LegacyTargetTable, 'skip'>;
+  read_count: number;
+  inserted: number;
+  updated: number;
+  skipped: number;
+  adjustments: string[];
+}
+
+interface LegacyImportResult {
+  ok: boolean;
+  source: 'phpmyadmin' | 'dump';
+  total_read: number;
+  total_inserted: number;
+  total_updated: number;
+  total_skipped: number;
+  tables: LegacyImportTableSummary[];
+  warnings: string[];
+}
+
+const TARGET_OPTIONS: Array<{ value: LegacyTargetTable; label: string; note: string }> = [
+  { value: 'skip', label: 'Abaikan (jangan tarik)', note: 'Tidak diimpor' },
+  { value: 'jenjang', label: 'Jenjang Pendidikan', note: 'Menambahkan status is_active = aktif otomatis' },
+  { value: 'tahun_ajaran', label: 'Tahun Ajaran', note: 'Menyesuaikan kode, label, dan status aktif' },
+  { value: 'jenis_bayar', label: 'Jenis Bayar', note: 'Menggabungkan kode lama SP menjadi SPP tunggal' },
+  { value: 'jenis_masuk', label: 'Kategori Pemasukan', note: 'Menyelaraskan kode & nominal default' },
+  { value: 'jenis_keluar', label: 'Kategori Pengeluaran', note: 'Menyelaraskan kode & nominal default' },
+  { value: 'siswa', label: 'Data Siswa', note: 'Merampingkan kolom orang tua/alamat/foto kosong' },
+  { value: 'kelas_siswa', label: 'Mapping Kelas Siswa', note: 'Memetakan riwayat kelas per tahun ajaran' },
+  { value: 'pembayaran', label: 'Pembayaran Siswa (SPP & Lain)', note: 'SP→SPP, format bulan 001A–012L, kode struk' },
+  { value: 'pemasukan', label: 'Pemasukan Lain', note: 'Menambahkan UUID, updated_at, dan penanda hapus aman' },
+  { value: 'pengeluaran', label: 'Pengeluaran', note: 'Menambahkan UUID, updated_at, dan penanda hapus aman' },
+  { value: 'school_profile', label: 'Profil Sekolah / Kop', note: 'Memperbarui nama, alamat, telepon, kop kwitansi' },
+];
+
+const TARGET_LABEL_MAP = new Map<string, string>(TARGET_OPTIONS.map((t) => [t.value, t.label]));
+const TARGET_NOTE_MAP = new Map<string, string>(TARGET_OPTIONS.map((t) => [t.value, t.note]));
+
+interface LegacyMigrationPanelProps {
+  onImported: () => void;
+}
+
+export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) {
+  const [mode, setMode] = useState<'phpmyadmin' | 'dump'>('phpmyadmin');
+
+  // Transient phpMyAdmin credentials (held only in React state, never persisted!)
+  const [pmaUrl, setPmaUrl] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [dbName, setDbName] = useState('');
+
+  // Dump file fallback
+  const [dumpFileName, setDumpFileName] = useState('');
+  const [dumpContent, setDumpContent] = useState('');
+
+  const [tableRows, setTableRows] = useState<TableRowState[]>([]);
+  const [pmaHint, setPmaHint] = useState('');
+  const [enqueueCloud, setEnqueueCloud] = useState(false);
+
+  const [inspecting, setInspecting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<LegacyImportResult | null>(null);
+
+  const applyDiscoveredTables = (tables: DiscoveredTable[]) => {
+    setTableRows(
+      tables.map((t) => ({
+        name: t.name,
+        row_count: t.row_count,
+        checked: t.selected_default,
+        target: t.suggested_target,
+        adjustment_note: t.adjustment_note || TARGET_NOTE_MAP.get(t.suggested_target) || '',
+      }))
+    );
+  };
+
+  const resetAll = () => {
+    setPmaUrl('');
+    setUsername('');
+    setPassword('');
+    setDbName('');
+    setDumpFileName('');
+    setDumpContent('');
+    setTableRows([]);
+    setPmaHint('');
+    setError(null);
+    setResult(null);
+  };
+
+  const handleInspectPma = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setResult(null);
+    setTableRows([]);
+    setInspecting(true);
+    try {
+      const res = await apiFetch<{
+        db_name: string;
+        pma_version_hint: string;
+        tables: DiscoveredTable[];
+      }>('/api/legacy/inspect', {
+        method: 'POST',
+        body: JSON.stringify({
+          pma_url: pmaUrl.trim(),
+          username: username.trim(),
+          password,
+          db_name: dbName.trim(),
+        }),
+      });
+      setPmaHint(`${res.pma_version_hint} · DB "${res.db_name}"`);
+      applyDiscoveredTables(res.tables);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal terhubung ke phpMyAdmin.');
+    } finally {
+      setInspecting(false);
+    }
+  };
+
+  const handleDumpFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    setResult(null);
+    setTableRows([]);
+
+    if (file.size > 24 * 1024 * 1024) {
+      setError('Ukuran file dump maksimal 24 MB.');
+      return;
+    }
+
+    setInspecting(true);
+    try {
+      const text = await file.text();
+      const res = await apiFetch<{ format: 'sql' | 'json'; tables: DiscoveredTable[] }>(
+        '/api/legacy/parse-dump',
+        {
+          method: 'POST',
+          body: JSON.stringify({ content: text }),
+        }
+      );
+      setDumpFileName(file.name);
+      setDumpContent(text);
+      setPmaHint(`File ${res.format.toUpperCase()} · ${file.name}`);
+      applyDiscoveredTables(res.tables);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal membaca file dump.');
+    } finally {
+      setInspecting(false);
+    }
+  };
+
+  const toggleAll = (checked: boolean) => {
+    setTableRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        checked: checked ? row.target !== 'skip' : false,
+      }))
+    );
+  };
+
+  const selectedMappings = tableRows.filter((r) => r.checked && r.target !== 'skip');
+
+  const handleExecuteImport = async () => {
+    if (selectedMappings.length === 0) {
+      setError('Centang minimal satu tabel dengan tujuan penyesuaian yang valid.');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Tarik & sesuaikan ${selectedMappings.length} tabel dari aplikasi lama ke database KasSekolah saat ini?`
+      )
+    ) {
+      return;
+    }
+
+    setError(null);
+    setResult(null);
+    setImporting(true);
+    try {
+      const mappings = selectedMappings.map((r) => ({ name: r.name, target: r.target }));
+      let res: LegacyImportResult;
+      if (mode === 'phpmyadmin') {
+        res = await apiFetch<LegacyImportResult>('/api/legacy/pull', {
+          method: 'POST',
+          body: JSON.stringify({
+            pma_url: pmaUrl.trim(),
+            username: username.trim(),
+            password,
+            db_name: dbName.trim(),
+            mappings,
+            enqueue_cloud: enqueueCloud,
+          }),
+        });
+        // Clear sensitive password immediately after one-time pull
+        setPassword('');
+      } else {
+        res = await apiFetch<LegacyImportResult>('/api/legacy/import-dump', {
+          method: 'POST',
+          body: JSON.stringify({
+            content: dumpContent,
+            mappings,
+            enqueue_cloud: enqueueCloud,
+          }),
+        });
+      }
+      setResult(res);
+      onImported();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Proses penarikan data gagal.');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <div className="ks-page-enter space-y-5">
+      {/* Privacy & One-Time Notice */}
+      <div className="flex items-start gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-900">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" />
+        <div className="space-y-1">
+          <div className="font-semibold">Khusus Super Admin · Koneksi Sekali Pakai (Tidak Disimpan)</div>
+          <p className="text-indigo-800/90">
+            URL phpMyAdmin, username, password, dan nama database hanya diproses di memori selama sesi penarikan ini.
+            Tidak ada kredensial target yang ditulis ke database maupun log audit.
+          </p>
+        </div>
+      </div>
+
+      {/* Mode Switcher */}
+      <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1">
+        <button
+          type="button"
+          onClick={() => {
+            setMode('phpmyadmin');
+            setTableRows([]);
+            setError(null);
+            setResult(null);
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ${
+            mode === 'phpmyadmin' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Database className="h-3.5 w-3.5" />
+          Tarik Langsung phpMyAdmin
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMode('dump');
+            setTableRows([]);
+            setError(null);
+            setResult(null);
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ${
+            mode === 'dump' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <FileCode2 className="h-3.5 w-3.5" />
+          Unggah File Dump (.sql / .json)
+        </button>
+      </div>
+
+      {/* Source Form */}
+      {mode === 'phpmyadmin' ? (
+        <form onSubmit={handleInspectPma} className="ks-card space-y-4 p-5">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-700">URL phpMyAdmin</label>
+              <input
+                type="url"
+                required
+                autoComplete="off"
+                value={pmaUrl}
+                onChange={(e) => setPmaUrl(e.target.value)}
+                placeholder="Contoh: https://server-lama.sch.id/phpmyadmin atau http://127.0.0.1/phpmyadmin"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Username MySQL / phpMyAdmin</label>
+              <input
+                type="text"
+                required
+                autoComplete="off"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Contoh: root"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Password <span className="font-normal text-slate-400">(boleh dikosongkan)</span>
+              </label>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Kosongkan jika tanpa password"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-700">Nama Database (DB Name)</label>
+              <input
+                type="text"
+                required
+                autoComplete="off"
+                value={dbName}
+                onChange={(e) => setDbName(e.target.value)}
+                placeholder="Contoh: administrasi_sekolah"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-500">
+            Catatan: Untuk koneksi langsung ke <code>localhost</code> / IP lokal XAMPP, jalankan KasSekolah secara lokal dengan{' '}
+            <code>ALLOW_LOCAL_SYNC_TARGET=true</code> di file <code>.env</code>. Jika server phpMyAdmin berada di balik firewall,
+            gunakan tab <strong>Unggah File Dump (.sql / .json)</strong>.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="submit"
+              disabled={inspecting || importing}
+              className="ks-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60"
+            >
+              {inspecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              {inspecting ? 'Menghubungkan...' : 'Cek & Ambil Daftar Tabel'}
+            </button>
+            <button
+              type="button"
+              onClick={resetAll}
+              className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              Bersihkan Form
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="ks-card space-y-3 p-5">
+          <div className="text-xs text-slate-600">
+            Di phpMyAdmin lama, buka database → tab <strong>Export</strong> → pilih format <strong>SQL</strong> atau{' '}
+            <strong>JSON</strong> (pastikan opsi <strong>Data</strong> aktif) → unduh lalu pilih file di bawah.
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-indigo-600 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100">
+              {inspecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+              {inspecting ? 'Membaca file...' : 'Pilih File .sql atau .json'}
+              <input
+                type="file"
+                accept=".sql,.json,text/plain,application/json"
+                onChange={handleDumpFileChange}
+                className="hidden"
+              />
+            </label>
+            {dumpFileName && (
+              <span className="font-mono text-xs text-slate-600">{dumpFileName}</span>
+            )}
+            {(dumpFileName || tableRows.length > 0) && (
+              <button
+                type="button"
+                onClick={resetAll}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Bersihkan
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="ks-page-enter flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Checklist Tabel & Mapping Penyesuaian */}
+      {tableRows.length > 0 && (
+        <div className="ks-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3">
+            <div>
+              <div className="text-sm font-semibold text-slate-900">
+                Checklist Tabel &amp; Penyesuaian Struktur
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {pmaHint} · {tableRows.length} tabel terdeteksi ·{' '}
+                <strong className="text-indigo-700">{selectedMappings.length} dipilih</strong>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => toggleAll(true)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Centang yang Dikenali
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleAll(false)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Kosongkan
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
+                <tr>
+                  <th className="w-10 px-4 py-2.5 text-center">Pilih</th>
+                  <th className="px-4 py-2.5">Tabel Lama</th>
+                  <th className="px-4 py-2.5 text-right">Baris</th>
+                  <th className="px-4 py-2.5">Tujuan di KasSekolah</th>
+                  <th className="px-4 py-2.5">Penyesuaian Otomatis</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {tableRows.map((row, idx) => (
+                  <tr
+                    key={row.name}
+                    className={`transition-colors hover:bg-indigo-50/30 ${
+                      row.checked && row.target !== 'skip' ? 'bg-indigo-50/20' : ''
+                    }`}
+                  >
+                    <td className="px-4 py-2.5 text-center">
+                      <input
+                        type="checkbox"
+                        checked={row.checked}
+                        disabled={row.target === 'skip'}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setTableRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, checked } : r))
+                          );
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-40"
+                      />
+                    </td>
+                    <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">{row.name}</td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                      {row.row_count === null ? '-' : row.row_count.toLocaleString('id-ID')}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <select
+                        value={row.target}
+                        onChange={(e) => {
+                          const nextTarget = e.target.value as LegacyTargetTable;
+                          setTableRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    target: nextTarget,
+                                    checked: nextTarget !== 'skip',
+                                    adjustment_note: TARGET_NOTE_MAP.get(nextTarget) || '',
+                                  }
+                                : r
+                            )
+                          );
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
+                      >
+                        {TARGET_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-4 py-2.5 text-[11px] text-slate-500">
+                      {row.adjustment_note || '-'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={enqueueCloud}
+                onChange={(e) => setEnqueueCloud(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              Masukkan hasil migrasi ke antrean sinkronisasi cloud aaPanel
+            </label>
+
+            <button
+              type="button"
+              disabled={importing || selectedMappings.length === 0}
+              onClick={() => void handleExecuteImport()}
+              className="ks-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2 text-xs font-semibold disabled:opacity-50"
+            >
+              {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" />}
+              {importing
+                ? 'Menarik & Menyesuaikan...'
+                : `Tarik & Sesuaikan (${selectedMappings.length} Tabel)`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Result Summary */}
+      {result && (
+        <div className="ks-card ks-page-enter space-y-4 p-5">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            <div>
+              <div className="text-sm font-bold text-slate-900">
+                Penarikan &amp; Penyesuaian Data Selesai
+              </div>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Total dibaca <strong className="tabular-nums">{result.total_read}</strong> baris ·{' '}
+                <strong className="text-emerald-700 tabular-nums">{result.total_inserted} baru</strong> ·{' '}
+                <strong className="text-indigo-700 tabular-nums">{result.total_updated} diperbarui</strong> ·{' '}
+                <strong className="text-slate-600 tabular-nums">{result.total_skipped} dilewati</strong>.
+                {mode === 'phpmyadmin' && ' Password phpMyAdmin telah dikosongkan dari memori.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
+                <tr>
+                  <th className="px-3.5 py-2">Tabel Sumber</th>
+                  <th className="px-3.5 py-2">Target Baru</th>
+                  <th className="px-3.5 py-2 text-right">Baru</th>
+                  <th className="px-3.5 py-2 text-right">Perbarui</th>
+                  <th className="px-3.5 py-2 text-right">Lewat</th>
+                  <th className="px-3.5 py-2">Catatan Penyesuaian</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {result.tables.map((t) => (
+                  <tr key={t.source_table}>
+                    <td className="px-3.5 py-2 font-mono font-semibold text-slate-800">{t.source_table}</td>
+                    <td className="px-3.5 py-2 text-slate-700">{TARGET_LABEL_MAP.get(t.target) || t.target}</td>
+                    <td className="px-3.5 py-2 text-right font-mono tabular-nums text-emerald-700">{t.inserted}</td>
+                    <td className="px-3.5 py-2 text-right font-mono tabular-nums text-indigo-700">{t.updated}</td>
+                    <td className="px-3.5 py-2 text-right font-mono tabular-nums text-slate-500">{t.skipped}</td>
+                    <td className="px-3.5 py-2 text-[11px] text-slate-600">
+                      {t.adjustments.length > 0 ? t.adjustments.join('; ') : 'Struktur cocok langsung'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {result.warnings.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+              {result.warnings.join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
