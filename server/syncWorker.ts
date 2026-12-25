@@ -123,6 +123,7 @@ export async function runPushSync(): Promise<{
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        'X-Sync-Token': token,
       },
       body: JSON.stringify({
         device_id: cfg.device_id,
@@ -214,13 +215,19 @@ export async function runPullOrRestore(mode: 'pull' | 'restore'): Promise<{
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
+        'X-Sync-Token': token,
       },
       signal: controller.signal,
     });
     clearTimeout(timeout);
 
     if (!res.ok) {
-      return { ok: false, merged: 0, message: `Server mengembalikan HTTP ${res.status}.` };
+      const errText = (await res.text().catch(() => '')).slice(0, 200);
+      return {
+        ok: false,
+        merged: 0,
+        message: `Server mengembalikan HTTP ${res.status}${errText ? `: ${errText}` : '.'}`,
+      };
     }
 
     const json = (await res.json()) as {
@@ -282,6 +289,7 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          'X-Sync-Token': token,
         },
         body: JSON.stringify({
           device_id: cfg.device_id,
@@ -290,7 +298,12 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
         }),
       });
       if (!res.ok) {
-        return { ok: false, pushed: i, message: `Backup penuh terhenti pada HTTP ${res.status}.` };
+        const errText = (await res.text().catch(() => '')).slice(0, 200);
+        return {
+          ok: false,
+          pushed: i,
+          message: `Backup penuh terhenti pada HTTP ${res.status}${errText ? `: ${errText}` : '.'}`,
+        };
       }
     }
 

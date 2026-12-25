@@ -22,6 +22,12 @@ Folder `sync-aapanel/` ini digunakan sebagai tujuan **backup otomatis** dan **re
 1. Buat Website PHP baru di aaPanel (aktifkan **SSL / HTTPS** Let's Encrypt).
 2. Buat database MySQL baru di menu **Databases** aaPanel, lalu impor `schema_mysql.sql`.
 3. Upload `api_sync.php` dan `config.php` ke folder web (disarankan di subdomain khusus, mis. `https://sync.sekolahanda.sch.id/api_sync.php`).
-4. Pastikan header `Authorization` diteruskan oleh Nginx/Apache (umumnya default aktif; untuk Apache `.htaccess` sudah bisa menambahkan `SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1`).
+4. Pastikan header `Authorization` diteruskan oleh Nginx/Apache (umumnya default aktif; untuk Apache sudah disertakan file `.htaccess`, dan `api_sync.php` juga menerima header cadangan `X-Sync-Token`).
 5. Di PC Windows KasSekolah, masukkan URL HTTPS tersebut dan token yang sama di menu **Sinkronisasi**.
 6. Saat ganti PC baru: instal KasSekolah → buka menu **Sinkronisasi** → isi URL & token → klik **Restore dari Cloud**.
+
+## 3. Troubleshooting HTTP 401
+- Pastikan `api_token` di `config.php` **sudah diganti** (bukan `GANTI_DENGAN_TOKEN_ACAK_MINIMAL_32_KARAKTER`) dan tidak kosong.
+- Pastikan nilai `api_token` di `config.php` **sama persis** dengan **Token API** di menu **Sinkronisasi** KasSekolah (atau `SYNC_API_TOKEN` di `.env`).
+- Jika memakai Apache/XAMPP, salin ulang `api_sync.php` terbaru dan file `.htaccess` ke folder `htdocs/sync-aapanel/`.
+

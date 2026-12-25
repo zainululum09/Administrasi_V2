@@ -19,21 +19,77 @@ if (!file_exists($configFile)) {
 }
 $config = require $configFile;
 
-// Validasi Bearer Token dengan perbandingan aman timing-safe
-function getBearerToken(): string {
-    $hdr = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if (preg_match('/^Bearer\s+(.+)$/i', trim($hdr), $m)) {
-        return trim($m[1]);
+// Validasi Token dengan dukungan Apache/XAMPP/Nginx/aaPanel + fallback X-Sync-Token
+function getProvidedToken(): string {
+    $authCandidates = [
+        $_SERVER['HTTP_AUTHORIZATION'] ?? '',
+        $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '',
+    ];
+    $syncHeaderCandidates = [
+        $_SERVER['HTTP_X_SYNC_TOKEN'] ?? '',
+        $_SERVER['REDIRECT_HTTP_X_SYNC_TOKEN'] ?? '',
+    ];
+
+    $headersFn = function_exists('getallheaders')
+        ? 'getallheaders'
+        : (function_exists('apache_request_headers') ? 'apache_request_headers' : null);
+
+    if ($headersFn !== null) {
+        $allHeaders = $headersFn();
+        if (is_array($allHeaders)) {
+            foreach ($allHeaders as $key => $val) {
+                if (!is_string($val)) continue;
+                $lower = strtolower((string)$key);
+                if ($lower === 'authorization') {
+                    $authCandidates[] = $val;
+                } elseif ($lower === 'x-sync-token') {
+                    $syncHeaderCandidates[] = $val;
+                }
+            }
+        }
+    }
+
+    foreach ($authCandidates as $hdr) {
+        if (preg_match('/^Bearer\s+(.+)$/i', trim((string)$hdr), $m)) {
+            return trim($m[1]);
+        }
+    }
+    foreach ($syncHeaderCandidates as $tok) {
+        $trimmed = trim((string)$tok);
+        if ($trimmed !== '') {
+            return $trimmed;
+        }
     }
     return '';
 }
 
-$expectedToken = (string)($config['api_token'] ?? '');
-$providedToken = getBearerToken();
+$expectedToken = trim((string)($config['api_token'] ?? ''));
+$providedToken = getProvidedToken();
 
-if ($expectedToken === '' || $expectedToken === 'GANTI_DENGAN_TOKEN_ACAK_MINIMAL_32_KARAKTER' || !hash_equals($expectedToken, $providedToken)) {
+if ($expectedToken === '' || $expectedToken === 'GANTI_DENGAN_TOKEN_ACAK_MINIMAL_32_KARAKTER') {
     http_response_code(401);
-    echo json_encode(['ok' => false, 'error' => 'Token autentikasi tidak valid atau belum diatur.']);
+    echo json_encode([
+        'ok' => false,
+        'error' => 'api_token di config.php belum diganti dari nilai bawaan atau masih kosong.',
+    ]);
+    exit;
+}
+
+if ($providedToken === '') {
+    http_response_code(401);
+    echo json_encode([
+        'ok' => false,
+        'error' => 'Header token tidak diterima server PHP (kemungkinan dipotong Apache/Nginx). Perbarui api_sync.php & aktifkan penerusan header Authorization.',
+    ]);
+    exit;
+}
+
+if (!hash_equals($expectedToken, $providedToken)) {
+    http_response_code(401);
+    echo json_encode([
+        'ok' => false,
+        'error' => 'Token autentikasi tidak cocok dengan api_token di config.php.',
+    ]);
     exit;
 }
 
