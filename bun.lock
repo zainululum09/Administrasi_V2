@@ -16,6 +16,7 @@
         "react-is": "^19.3.1",
         "read-excel-file": "^9.3.32",
         "recharts": "^3.11.3",
+        "sweetalert2": "^11.26.31",
         "vite": "^8.3.0",
         "write-excel-file": "^4.1.23",
         "zod": "^4.6.7",
@@ -645,6 +646,8 @@
     "streamx": ["streamx@2.28.1", "", { "dependencies": { "events-universal": "^1.0.0", "fast-fifo": "^1.3.2", "text-decoder": "^1.1.0" } }, "sha512-zEzXb0s5Cds7tqMH6rhZ05lcJydCWiQPEwiNngVqzsxCc962vLY4Uw+mW7od8kDH258k2Uz/JrOkdIAAhSh9VA=="],
 
     "string_decoder": ["string_decoder@1.4.0", "", { "dependencies": { "safe-buffer": "~5.2.0" } }, "sha512-r8azg21Y67ckRmeG0hHol5CeDXMs4ZFkFT6eXMO39hX7khvJcopBcYTCeWZ0rQXkMoPh8lVdbjmsOMGL8krxRQ=="],
+
+    "sweetalert2": ["sweetalert2@11.26.31", "", {}, "sha512-e35nrDe+bSFb/9FXz3CDCY4l2oxrjRY0CaWgi6ccKHKpOU3upTLzKnixbseWE7J+nTKv3D6dthnl6/bsjU1rQQ=="],
 
     "tailwindcss": ["tailwindcss@4.3.5", "", {}, "sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ=="],
 

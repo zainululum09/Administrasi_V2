@@ -8,6 +8,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import { apiDownload, apiFetch, formatWaktu } from '../lib/api';
 import { INTERVAL_LABELS, type IntervalMode, type SyncStatus } from '../types';
 
@@ -63,15 +64,25 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
       setApiToken('');
       onStatusChange(res);
       setMsg({ type: 'ok', text: 'Pengaturan sinkronisasi berhasil disimpan.' });
+      notifySuccess('Pengaturan sinkronisasi disimpan');
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.' });
+      const text = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menyimpan pengaturan', text);
     } finally {
       setBusy(false);
     }
   };
 
   const runAction = async (path: string, body?: object, confirmText?: string) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+    if (confirmText) {
+      const ok = await confirmDialog({
+        title: 'Konfirmasi Sinkronisasi',
+        text: confirmText,
+        confirmText: 'Ya, Jalankan',
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -82,8 +93,12 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
       setStatus(res.status);
       onStatusChange(res.status);
       setMsg({ type: res.ok ? 'ok' : 'err', text: res.message });
+      if (res.ok) notifySuccess('Sinkronisasi berhasil', res.message);
+      else notifyError('Sinkronisasi gagal', res.message);
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Operasi gagal.' });
+      const text = err instanceof Error ? err.message : 'Operasi gagal.';
+      setMsg({ type: 'err', text });
+      notifyError('Operasi gagal', text);
     } finally {
       setBusy(false);
     }

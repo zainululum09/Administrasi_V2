@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { readSheet } from 'read-excel-file/browser';
+import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import { apiDownload, apiFetch, formatRupiah } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
 import type { MasterData, Siswa } from '../types';
@@ -163,30 +165,43 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           body: JSON.stringify(payload),
         });
         setMsg({ type: 'ok', text: `Data siswa ${payload.nama} diperbarui.` });
+        notifySuccess('Data siswa diperbarui', payload.nama);
       } else {
         await apiFetch('/api/siswa', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
         setMsg({ type: 'ok', text: `Siswa baru ${payload.nama} ditambahkan.` });
+        notifySuccess('Siswa baru ditambahkan', payload.nama);
       }
       setModalOpen(false);
       onSyncPendingChanged();
       await load();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan siswa.' });
+      const text = err instanceof Error ? err.message : 'Gagal menyimpan siswa.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menyimpan siswa', text);
     }
   };
 
   const handleDelete = async (s: Siswa) => {
-    if (!window.confirm(`Hapus siswa ${s.nama} (${s.nis})?`)) return;
+    const ok = await confirmDialog({
+      title: 'Hapus Data Siswa?',
+      text: `Siswa ${s.nama} (${s.nis}) akan dihapus (soft-delete untuk sinkronisasi).`,
+      confirmText: 'Ya, Hapus',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiFetch(`/api/siswa/${encodeURIComponent(s.nis)}`, { method: 'DELETE' });
       setMsg({ type: 'ok', text: `Siswa ${s.nama} dihapus (soft-delete untuk sinkronisasi).` });
+      notifySuccess('Siswa dihapus', `${s.nama} (${s.nis})`);
       onSyncPendingChanged();
       await load();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus.' });
+      const text = err instanceof Error ? err.message : 'Gagal menghapus.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menghapus siswa', text);
     }
   };
 
@@ -214,10 +229,13 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         body: JSON.stringify({ rows }),
       });
       setMsg({ type: 'ok', text: `Impor Excel siswa selesai: ${res.inserted} baru, ${res.updated} diperbarui.` });
+      notifySuccess('Impor Excel siswa selesai', `${res.inserted} baru, ${res.updated} diperbarui.`);
       onSyncPendingChanged();
       await load();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengimpor file Excel.' });
+      const text = err instanceof Error ? err.message : 'Gagal mengimpor file Excel.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal mengimpor file Excel', text);
     }
   };
 
@@ -561,18 +579,24 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
       </div>
 
       {/* Modal Add / Edit */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-              <h3 className="text-sm font-semibold text-slate-900">
-                {editingNis ? 'Edit Data Siswa' : 'Tambah Siswa Baru'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-              >
+      {modalOpen &&
+        createPortal(
+          <div
+            className="ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setModalOpen(false);
+            }}
+          >
+            <div className="ks-modal-enter my-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {editingNis ? 'Edit Data Siswa' : 'Tambah Siswa Baru'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -685,13 +709,20 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal Unduh Template Data Siswa & Mapping Kelas */}
-      {templateOpen && (
-        <div className="ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-          <div className="ks-modal-enter w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      {templateOpen &&
+        createPortal(
+          <div
+            className="ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setTemplateOpen(false);
+            }}
+          >
+            <div className="ks-modal-enter my-auto w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Unduh Template Excel (.xlsx)</h3>
@@ -774,7 +805,8 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

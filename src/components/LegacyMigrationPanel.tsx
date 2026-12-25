@@ -4,12 +4,15 @@ import {
   CheckCircle2,
   Database,
   FileCode2,
+  Filter,
   Loader2,
   RefreshCw,
   ShieldCheck,
   Upload,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
+import type { Jenjang } from '../types';
 
 type LegacyTargetTable =
   | 'skip'
@@ -82,9 +85,10 @@ const TARGET_NOTE_MAP = new Map<string, string>(TARGET_OPTIONS.map((t) => [t.val
 
 interface LegacyMigrationPanelProps {
   onImported: () => void;
+  jenjangList?: Jenjang[];
 }
 
-export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) {
+export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMigrationPanelProps) {
   const [mode, setMode] = useState<'phpmyadmin' | 'dump'>('phpmyadmin');
 
   // Transient phpMyAdmin credentials (held only in React state, never persisted!)
@@ -100,6 +104,17 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
   const [tableRows, setTableRows] = useState<TableRowState[]>([]);
   const [pmaHint, setPmaHint] = useState('');
   const [enqueueCloud, setEnqueueCloud] = useState(false);
+
+  // Filter penarikan data siswa (jenjang & angkatan)
+  const [filterJenjang, setFilterJenjang] = useState<string[]>([]);
+  const [filterAngkatanList, setFilterAngkatanList] = useState<number[]>([]);
+  const [filterAngkatanMin, setFilterAngkatanMin] = useState('');
+  const [filterAngkatanMax, setFilterAngkatanMax] = useState('');
+  const [filterRelated, setFilterRelated] = useState(true);
+  const [dumpSiswaOptions, setDumpSiswaOptions] = useState<{ jenjang: string[]; angkatan: number[] }>({
+    jenjang: [],
+    angkatan: [],
+  });
 
   const [inspecting, setInspecting] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -118,6 +133,15 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
     );
   };
 
+  const resetSiswaFilters = () => {
+    setFilterJenjang([]);
+    setFilterAngkatanList([]);
+    setFilterAngkatanMin('');
+    setFilterAngkatanMax('');
+    setFilterRelated(true);
+    setDumpSiswaOptions({ jenjang: [], angkatan: [] });
+  };
+
   const resetAll = () => {
     setPmaUrl('');
     setUsername('');
@@ -127,6 +151,7 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
     setDumpContent('');
     setTableRows([]);
     setPmaHint('');
+    resetSiswaFilters();
     setError(null);
     setResult(null);
   };
@@ -152,9 +177,13 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
         }),
       });
       setPmaHint(`${res.pma_version_hint} · DB "${res.db_name}"`);
+      setDumpSiswaOptions({ jenjang: [], angkatan: [] });
       applyDiscoveredTables(res.tables);
+      notifySuccess(`Ditemukan ${res.tables.length} tabel dari database "${res.db_name}".`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal terhubung ke phpMyAdmin.');
+      const msg = err instanceof Error ? err.message : 'Gagal terhubung ke phpMyAdmin.';
+      setError(msg);
+      notifyError(msg);
     } finally {
       setInspecting(false);
     }
@@ -167,28 +196,38 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
     setError(null);
     setResult(null);
     setTableRows([]);
+    resetSiswaFilters();
 
     if (file.size > 24 * 1024 * 1024) {
-      setError('Ukuran file dump maksimal 24 MB.');
+      const msg = 'Ukuran file dump maksimal 24 MB.';
+      setError(msg);
+      notifyError(msg);
       return;
     }
 
     setInspecting(true);
     try {
       const text = await file.text();
-      const res = await apiFetch<{ format: 'sql' | 'json'; tables: DiscoveredTable[] }>(
-        '/api/legacy/parse-dump',
-        {
-          method: 'POST',
-          body: JSON.stringify({ content: text }),
-        }
-      );
+      const res = await apiFetch<{
+        format: 'sql' | 'json';
+        tables: DiscoveredTable[];
+        siswa_filter_options?: { jenjang: string[]; angkatan: number[] };
+      }>('/api/legacy/parse-dump', {
+        method: 'POST',
+        body: JSON.stringify({ content: text }),
+      });
       setDumpFileName(file.name);
       setDumpContent(text);
       setPmaHint(`File ${res.format.toUpperCase()} · ${file.name}`);
+      if (res.siswa_filter_options) {
+        setDumpSiswaOptions(res.siswa_filter_options);
+      }
       applyDiscoveredTables(res.tables);
+      notifySuccess(`File "${file.name}" terbaca (${res.tables.length} tabel).`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal membaca file dump.');
+      const msg = err instanceof Error ? err.message : 'Gagal membaca file dump.';
+      setError(msg);
+      notifyError(msg);
     } finally {
       setInspecting(false);
     }
@@ -204,19 +243,99 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
   };
 
   const selectedMappings = tableRows.filter((r) => r.checked && r.target !== 'skip');
+  const hasSiswaSelected = selectedMappings.some((r) => r.target === 'siswa');
+
+  // Union of configured Jenjang + any raw values found inside uploaded dump
+  const jenjangOptions: Array<{ key: string; label: string }> = (() => {
+    const map = new Map<string, string>();
+    for (const j of jenjangList) {
+      map.set(j.id.toLowerCase(), `${j.id} — ${j.nama}`);
+    }
+    for (const raw of dumpSiswaOptions.jenjang) {
+      const lower = raw.toLowerCase();
+      if (map.has(lower)) continue;
+      const matchByName = jenjangList.find((j) => j.nama.toLowerCase() === lower);
+      if (matchByName) continue;
+      map.set(lower, raw);
+    }
+    return [...map.entries()].map(([key, label]) => ({ key, label }));
+  })();
+
+  const toggleFilterJenjang = (key: string) => {
+    setFilterJenjang((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  };
+
+  const toggleFilterAngkatan = (year: number) => {
+    setFilterAngkatanList((prev) =>
+      prev.includes(year) ? prev.filter((item) => item !== year) : [...prev, year]
+    );
+  };
+
+  const buildSiswaFilterPayload = () => {
+    if (!hasSiswaSelected) return undefined;
+    const minVal = filterAngkatanMin.trim() ? Number(filterAngkatanMin.trim()) : null;
+    const maxVal = filterAngkatanMax.trim() ? Number(filterAngkatanMax.trim()) : null;
+    const hasMin = minVal !== null && Number.isFinite(minVal) && minVal >= 1990 && minVal <= 2100;
+    const hasMax = maxVal !== null && Number.isFinite(maxVal) && maxVal >= 1990 && maxVal <= 2100;
+    const hasAny =
+      filterJenjang.length > 0 || filterAngkatanList.length > 0 || hasMin || hasMax;
+    if (!hasAny) return undefined;
+
+    return {
+      jenjang: filterJenjang.length > 0 ? filterJenjang : undefined,
+      angkatan: filterAngkatanList.length > 0 ? filterAngkatanList : undefined,
+      angkatan_min: hasMin ? minVal : null,
+      angkatan_max: hasMax ? maxVal : null,
+      filter_related: filterRelated,
+    };
+  };
+
+  const activeFilterCount =
+    filterJenjang.length +
+    filterAngkatanList.length +
+    (filterAngkatanMin.trim() ? 1 : 0) +
+    (filterAngkatanMax.trim() ? 1 : 0);
 
   const handleExecuteImport = async () => {
     if (selectedMappings.length === 0) {
-      setError('Centang minimal satu tabel dengan tujuan penyesuaian yang valid.');
+      const msg = 'Centang minimal satu tabel dengan tujuan penyesuaian yang valid.';
+      setError(msg);
+      notifyError(msg);
       return;
     }
-    if (
-      !window.confirm(
-        `Tarik & sesuaikan ${selectedMappings.length} tabel dari aplikasi lama ke database KasSekolah saat ini?`
-      )
-    ) {
-      return;
+
+    const siswaFilterPayload = buildSiswaFilterPayload();
+    if (filterAngkatanMin.trim()) {
+      const n = Number(filterAngkatanMin.trim());
+      if (!Number.isInteger(n) || n < 1990 || n > 2100) {
+        const msg = 'Tahun "Angkatan Dari" harus antara 1990 hingga 2100.';
+        setError(msg);
+        notifyError(msg);
+        return;
+      }
     }
+    if (filterAngkatanMax.trim()) {
+      const n = Number(filterAngkatanMax.trim());
+      if (!Number.isInteger(n) || n < 1990 || n > 2100) {
+        const msg = 'Tahun "Angkatan Sampai" harus antara 1990 hingga 2100.';
+        setError(msg);
+        notifyError(msg);
+        return;
+      }
+    }
+
+    const filterHint = siswaFilterPayload
+      ? ' Filter jenjang & angkatan siswa akan diterapkan.'
+      : '';
+    const ok = await confirmDialog({
+      title: 'Tarik & Sesuaikan Data Lama?',
+      text: `${selectedMappings.length} tabel terpilih akan diselaraskan ke database KasSekolah saat ini.${filterHint}`,
+      confirmText: 'Ya, Tarik Data',
+      cancelText: 'Batal',
+    });
+    if (!ok) return;
 
     setError(null);
     setResult(null);
@@ -234,6 +353,7 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
             db_name: dbName.trim(),
             mappings,
             enqueue_cloud: enqueueCloud,
+            siswa_filter: siswaFilterPayload,
           }),
         });
         // Clear sensitive password immediately after one-time pull
@@ -245,13 +365,17 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
             content: dumpContent,
             mappings,
             enqueue_cloud: enqueueCloud,
+            siswa_filter: siswaFilterPayload,
           }),
         });
       }
       setResult(res);
+      notifySuccess(`Migrasi selesai: ${res.total_inserted} baru, ${res.total_updated} diperbarui.`);
       onImported();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Proses penarikan data gagal.');
+      const msg = err instanceof Error ? err.message : 'Proses penarikan data gagal.';
+      setError(msg);
+      notifyError(msg);
     } finally {
       setImporting(false);
     }
@@ -278,6 +402,7 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
           onClick={() => {
             setMode('phpmyadmin');
             setTableRows([]);
+            resetSiswaFilters();
             setError(null);
             setResult(null);
           }}
@@ -293,6 +418,7 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
           onClick={() => {
             setMode('dump');
             setTableRows([]);
+            resetSiswaFilters();
             setError(null);
             setResult(null);
           }}
@@ -527,6 +653,139 @@ export function LegacyMigrationPanel({ onImported }: LegacyMigrationPanelProps) 
               </tbody>
             </table>
           </div>
+
+          {hasSiswaSelected && (
+            <div className="space-y-4 border-t border-indigo-100 bg-indigo-50/40 px-4 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Filter className="h-4 w-4 text-indigo-700" />
+                  <div>
+                    <div className="text-xs font-semibold text-indigo-950">
+                      Filter Penarikan Data Siswa (Opsional)
+                    </div>
+                    <div className="text-[11px] text-indigo-800/80">
+                      Kosongkan pilihan jika ingin menarik seluruh jenjang dan angkatan siswa.
+                    </div>
+                  </div>
+                </div>
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterJenjang([]);
+                      setFilterAngkatanList([]);
+                      setFilterAngkatanMin('');
+                      setFilterAngkatanMax('');
+                    }}
+                    className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50"
+                  >
+                    Reset Filter ({activeFilterCount})
+                  </button>
+                )}
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                {/* Filter Jenjang */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    Jenjang Pendidikan
+                  </div>
+                  {jenjangOptions.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {jenjangOptions.map((opt) => {
+                        const checked = filterJenjang.includes(opt.key);
+                        return (
+                          <label
+                            key={opt.key}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                              checked
+                                ? 'border-indigo-500 bg-indigo-100/80 font-semibold text-indigo-900'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleFilterJenjang(opt.key)}
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <span>{opt.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      Belum ada daftar jenjang. Semua jenjang akan ditarik.
+                    </p>
+                  )}
+                </div>
+
+                {/* Filter Angkatan */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    Angkatan / Tahun Masuk
+                  </div>
+                  {dumpSiswaOptions.angkatan.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {dumpSiswaOptions.angkatan.map((yr) => {
+                        const checked = filterAngkatanList.includes(yr);
+                        return (
+                          <label
+                            key={yr}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-xs tabular-nums transition-colors ${
+                              checked
+                                ? 'border-teal-500 bg-teal-50 font-semibold text-teal-900'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleFilterAngkatan(yr)}
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                            />
+                            <span>{yr}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      min={1990}
+                      max={2100}
+                      value={filterAngkatanMin}
+                      onChange={(e) => setFilterAngkatanMin(e.target.value)}
+                      placeholder="Dari tahun (mis. 2023)"
+                      className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                    />
+                    <span className="text-xs text-slate-400">s/d</span>
+                    <input
+                      type="number"
+                      min={1990}
+                      max={2100}
+                      value={filterAngkatanMax}
+                      onChange={(e) => setFilterAngkatanMax(e.target.value)}
+                      placeholder="Sampai (mis. 2026)"
+                      className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={filterRelated}
+                  onChange={(e) => setFilterRelated(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                Saring juga Mapping Kelas &amp; Pembayaran agar hanya untuk siswa yang lolos filter
+              </label>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3">
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">

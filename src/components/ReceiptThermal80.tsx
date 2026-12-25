@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import {
   formatHariTanggal,
@@ -186,9 +187,14 @@ export function ReceiptPreviewModal({ receipt, profile, onClose, onPreparePrint 
     triggerPrint('thermal');
   };
 
-  return (
-    <div className="no-print ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-      <div className="ks-modal-enter flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+  return createPortal(
+    <div
+      className="no-print ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="ks-modal-enter my-auto flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Pratinjau Kwitansi 80mm</h3>
@@ -228,6 +234,7 @@ export function ReceiptPreviewModal({ receipt, profile, onClose, onPreparePrint 
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

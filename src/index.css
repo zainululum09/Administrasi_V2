@@ -25,7 +25,7 @@
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -50,7 +50,7 @@
 }
 
 .ks-page-enter {
-  animation: ksFadeSlideIn 280ms ease-in-out both;
+  animation: ksFadeSlideIn 240ms ease-in-out;
 }
 
 .ks-modal-enter {
@@ -59,6 +59,38 @@
 
 .ks-backdrop-enter {
   animation: ksBackdropIn 200ms ease-in-out both;
+}
+
+/* Harmonized SweetAlert2 styling */
+.swal2-container {
+  font-family: var(--font-sans) !important;
+  z-index: 9999 !important;
+}
+
+.swal2-popup.ks-swal-popup {
+  border-radius: 16px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 24px 50px -20px rgba(15, 23, 42, 0.35) !important;
+  padding: 1.5rem !important;
+}
+
+.swal2-popup.ks-swal-toast {
+  border-radius: 12px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 12px 30px -12px rgba(15, 23, 42, 0.25) !important;
+  font-size: 0.8125rem !important;
+}
+
+.swal2-title {
+  color: #0f172a !important;
+  font-size: 1rem !important;
+  font-weight: 700 !important;
+}
+
+.swal2-html-container {
+  color: #475569 !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.5 !important;
 }
 
 .ks-collapse {

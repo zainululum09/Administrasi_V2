@@ -37,12 +37,14 @@ import {
 import {
   LEGACY_TARGET_META,
   exportTablesFromPhpMyAdmin,
+  extractSiswaFilterOptions,
   getAdjustmentNote,
   inspectPhpMyAdminTables,
   normalizeAndImportTables,
   parseAnyDump,
   suggestTargetForTable,
   type LegacyTargetTable,
+  type SiswaImportFilter,
 } from './server/legacyImporter';
 
 declare global {
@@ -2154,9 +2156,20 @@ app.post('/api/legacy/inspect', requireAuth, requireRoles('superadmin'), async (
   }
 });
 
+const siswaFilterSchema = z
+  .object({
+    jenjang: z.array(z.string().trim().max(40)).max(50).optional(),
+    angkatan: z.array(z.number().int().min(1990).max(2100)).max(60).optional(),
+    angkatan_min: z.number().int().min(1990).max(2100).nullable().optional(),
+    angkatan_max: z.number().int().min(1990).max(2100).nullable().optional(),
+    filter_related: z.boolean().optional(),
+  })
+  .optional();
+
 const legacyPullSchema = legacyCredsSchema.extend({
   mappings: z.array(legacyMappingItemSchema).min(1),
   enqueue_cloud: z.boolean().optional().default(false),
+  siswa_filter: siswaFilterSchema,
 });
 
 app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req, res) => {
@@ -2186,7 +2199,8 @@ app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req
       activeMappings.map((m) => ({ name: m.name, target: m.target as LegacyTargetTable })),
       'phpmyadmin',
       req.auth!,
-      parsed.data.enqueue_cloud
+      parsed.data.enqueue_cloud,
+      parsed.data.siswa_filter as SiswaImportFilter | undefined
     );
     res.json(result);
   } catch (err) {
@@ -2229,7 +2243,8 @@ app.post(
         });
         return;
       }
-      res.json({ format, tables: discovered });
+      const siswaFilterOptions = extractSiswaFilterOptions(tables);
+      res.json({ format, tables: discovered, siswa_filter_options: siswaFilterOptions });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Gagal membaca file dump.',
@@ -2242,6 +2257,7 @@ const legacyDumpImportSchema = z.object({
   content: z.string().min(10),
   mappings: z.array(legacyMappingItemSchema).min(1),
   enqueue_cloud: z.boolean().optional().default(false),
+  siswa_filter: siswaFilterSchema,
 });
 
 app.post(
@@ -2267,7 +2283,8 @@ app.post(
         activeMappings.map((m) => ({ name: m.name, target: m.target as LegacyTargetTable })),
         'dump',
         req.auth!,
-        parsed.data.enqueue_cloud
+        parsed.data.enqueue_cloud,
+        parsed.data.siswa_filter as SiswaImportFilter | undefined
       );
       res.json(result);
     } catch (err) {

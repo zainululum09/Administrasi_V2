@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Clock, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { notifyError, notifySuccess } from '../lib/alerts';
 import { apiFetch, formatAngka, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
 import type { LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa } from '../types';
@@ -193,13 +194,14 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
       });
       await Promise.all([loadStudent(selectedSiswa.nis, tahunAjaran), loadLastTransactions()]);
       onSyncPendingChanged();
-      setMessage({
-        type: 'ok',
-        text: `Pembayaran ${res.kode_transaksi} berhasil disimpan di lokal & masuk antrean sinkronisasi.`,
-      });
+      const okMsg = `Pembayaran ${res.kode_transaksi} berhasil disimpan di lokal & masuk antrean sinkronisasi.`;
+      setMessage({ type: 'ok', text: okMsg });
+      notifySuccess('Pembayaran tersimpan', res.kode_transaksi);
       onPaymentComplete(res.receipt);
     } catch (err) {
-      setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan pembayaran.' });
+      const text = err instanceof Error ? err.message : 'Gagal menyimpan pembayaran.';
+      setMessage({ type: 'err', text });
+      notifyError('Gagal menyimpan pembayaran', text);
     } finally {
       setSubmitting(false);
     }

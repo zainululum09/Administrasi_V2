@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import {
   DEFAULT_LOGO_URL,
   apiFetch,
@@ -138,18 +139,30 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
       setMKet('');
       setMsg({ type: 'ok', text: 'Data master berhasil disimpan.' });
       onMasterUpdated();
+      notifySuccess('Data master disimpan');
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan data master.' });
+      const text = err instanceof Error ? err.message : 'Gagal menyimpan data master.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menyimpan data master', text);
     }
   };
 
   const deleteMasterItem = async (id: string) => {
-    if (!window.confirm(`Hapus kode master ${id}?`)) return;
+    const ok = await confirmDialog({
+      title: 'Hapus Data Master?',
+      text: `Kode master ${id} akan dihapus.`,
+      confirmText: 'Ya, Hapus',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiFetch(`/api/master/${masterType}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      notifySuccess('Data master dihapus', id);
       onMasterUpdated();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus.' });
+      const text = err instanceof Error ? err.message : 'Gagal menghapus.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menghapus', text);
     }
   };
 
@@ -163,13 +176,14 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
           body: JSON.stringify({ is_active: !currentActive }),
         }
       );
-      setMsg({
-        type: 'ok',
-        text: `Jenjang ${updated.id} (${updated.nama}) kini ${updated.is_active ? 'Aktif' : 'Nonaktif'}.`,
-      });
+      const txt = `Jenjang ${updated.id} (${updated.nama}) kini ${updated.is_active ? 'Aktif' : 'Nonaktif'}.`;
+      setMsg({ type: 'ok', text: txt });
+      notifySuccess('Status jenjang diperbarui', txt);
       onMasterUpdated();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengubah status jenjang.' });
+      const text = err instanceof Error ? err.message : 'Gagal mengubah status jenjang.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal mengubah status jenjang', text);
     }
   };
 
@@ -180,13 +194,14 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
         `/api/master/tahun_ajaran/${encodeURIComponent(id)}/activate`,
         { method: 'PATCH' }
       );
-      setMsg({
-        type: 'ok',
-        text: `Tahun ajaran ${updated.label} (${updated.id}) kini aktif sebagai default transaksi.`,
-      });
+      const txt = `Tahun ajaran ${updated.label} (${updated.id}) kini aktif sebagai default transaksi.`;
+      setMsg({ type: 'ok', text: txt });
+      notifySuccess('Tahun ajaran aktif diubah', `${updated.label} (${updated.id})`);
       onMasterUpdated();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengaktifkan tahun ajaran.' });
+      const text = err instanceof Error ? err.message : 'Gagal mengaktifkan tahun ajaran.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal mengaktifkan tahun ajaran', text);
     }
   };
 
@@ -203,19 +218,31 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
       });
       setUForm({ username: '', nama_lengkap: '', password: '', role: 'bendahara', nis_link: '' });
       setMsg({ type: 'ok', text: 'Pengguna baru ditambahkan.' });
+      notifySuccess('Pengguna baru ditambahkan');
       setUsers(await apiFetch<UserAccount[]>('/api/users'));
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menambahkan user.' });
+      const text = err instanceof Error ? err.message : 'Gagal menambahkan user.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menambahkan pengguna', text);
     }
   };
 
   const deleteUser = async (u: UserAccount) => {
-    if (!window.confirm(`Hapus akun ${u.username}?`)) return;
+    const ok = await confirmDialog({
+      title: 'Hapus Akun Pengguna?',
+      text: `Akun "${u.username}" (${u.nama_lengkap}) akan dihapus.`,
+      confirmText: 'Ya, Hapus',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiFetch(`/api/users/${encodeURIComponent(u.id)}`, { method: 'DELETE' });
+      notifySuccess('Akun dihapus', u.username);
       setUsers(await apiFetch<UserAccount[]>('/api/users'));
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus user.' });
+      const text = err instanceof Error ? err.message : 'Gagal menghapus user.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menghapus pengguna', text);
     }
   };
 
@@ -230,15 +257,22 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
       setOldPass('');
       setNewPass('');
       setMsg({ type: 'ok', text: 'Password berhasil diperbarui dengan enkripsi aman.' });
+      notifySuccess('Password berhasil diperbarui');
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengubah password.' });
+      const text = err instanceof Error ? err.message : 'Gagal mengubah password.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal mengubah password', text);
     }
   };
 
   const pruneOldLogs = async () => {
-    if (!window.confirm(`Hapus log audit yang lebih lama dari ${pruneDays} hari? Data transaksi keuangan tidak akan terpengaruh.`)) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: 'Bersihkan Audit Log Lama?',
+      text: `Log audit yang lebih lama dari ${pruneDays} hari akan dihapus. Data transaksi keuangan tidak akan terpengaruh.`,
+      confirmText: 'Ya, Bersihkan',
+      danger: true,
+    });
+    if (!ok) return;
     setMsg(null);
     try {
       const res = await apiFetch<{ removed: number; remaining: number }>(
@@ -246,12 +280,13 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
         { method: 'DELETE' }
       );
       setLogs(await apiFetch<AuditLog[]>('/api/audit'));
-      setMsg({
-        type: 'ok',
-        text: `Berhasil membersihkan ${res.removed} log lama. Tersisa ${res.remaining} log audit terbaru.`,
-      });
+      const txt = `Berhasil membersihkan ${res.removed} log lama. Tersisa ${res.remaining} log audit terbaru.`;
+      setMsg({ type: 'ok', text: txt });
+      notifySuccess('Audit log dibersihkan', txt);
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membersihkan log.' });
+      const text = err instanceof Error ? err.message : 'Gagal membersihkan log.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal membersihkan log', text);
     }
   };
 
@@ -749,7 +784,7 @@ export function SettingsView({ currentUser, master, onMasterUpdated }: SettingsV
       )}
 
       {tab === 'migrasi' && isSuperAdmin && (
-        <LegacyMigrationPanel onImported={onMasterUpdated} />
+        <LegacyMigrationPanel jenjangList={master.jenjang} onImported={onMasterUpdated} />
       )}
 
       {tab === 'kosongkan' && isSuperAdmin && (

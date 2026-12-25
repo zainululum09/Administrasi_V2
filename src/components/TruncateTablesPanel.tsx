@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { notifyError, notifySuccess } from '../lib/alerts';
 import { apiFetch } from '../lib/api';
 
 interface DbTableInfo {
@@ -102,13 +103,16 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
         }),
       });
       setResult(res);
+      notifySuccess('Tabel berhasil dikosongkan', `${res.total_removed.toLocaleString('id-ID')} baris dihapus.`);
       setSelected([]);
       setConfirmText('');
       setPassword('');
       await loadTables();
       onTruncated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengosongkan tabel.');
+      const text = err instanceof Error ? err.message : 'Gagal mengosongkan tabel.';
+      setError(text);
+      notifyError('Gagal mengosongkan tabel', text);
     } finally {
       setSubmitting(false);
     }

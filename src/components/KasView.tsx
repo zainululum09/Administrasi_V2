@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import { apiFetch, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
 import type { KasEntry, MasterData } from '../types';
@@ -68,25 +69,35 @@ export function KasView({ master, kind, canEdit, onSyncPendingChanged }: KasView
       });
       setNominal('');
       setKeterangan('');
-      setMsg({
-        type: 'ok',
-        text: `${kind === 'pemasukan' ? 'Pemasukan' : 'Pengeluaran'} berhasil dicatat di lokal.`,
-      });
+      const okMsg = `${kind === 'pemasukan' ? 'Pemasukan' : 'Pengeluaran'} berhasil dicatat di lokal.`;
+      setMsg({ type: 'ok', text: okMsg });
+      notifySuccess(okMsg, `${keterangan.trim()} · ${formatRupiah(val)}`);
       onSyncPendingChanged();
       await load();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan data.' });
+      const text = err instanceof Error ? err.message : 'Gagal menyimpan data.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menyimpan catatan', text);
     }
   };
 
   const handleDelete = async (row: KasEntry) => {
-    if (!window.confirm(`Hapus catatan "${row.keterangan}" (${formatRupiah(row.nominal)})?`)) return;
+    const ok = await confirmDialog({
+      title: `Hapus ${kind === 'pemasukan' ? 'Pemasukan' : 'Pengeluaran'}?`,
+      text: `Catatan "${row.keterangan}" sebesar ${formatRupiah(row.nominal)} akan dihapus.`,
+      confirmText: 'Ya, Hapus',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiFetch(`/api/kas/${kind}/${encodeURIComponent(row.id)}`, { method: 'DELETE' });
+      notifySuccess('Catatan berhasil dihapus', row.keterangan);
       onSyncPendingChanged();
       await load();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus.' });
+      const text = err instanceof Error ? err.message : 'Gagal menghapus.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal menghapus catatan', text);
     }
   };
 
