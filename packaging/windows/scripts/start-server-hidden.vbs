@@ -38,10 +38,26 @@ If Not fso.FolderExists(dataDir) Then
 End If
 
 ' Konfigurasi environment proses lokal (mode produksi tanpa label bantu)
+Dim queueCfgPath, queueDir, cfgFile
 Set env = shell.Environment("PROCESS")
 env("NODE_ENV") = "production"
 env("PORT") = "3847"
 env("DATA_DIR") = dataDir
+
+queueCfgPath = appRoot & "\queue-dir.cfg"
+If fso.FileExists(queueCfgPath) Then
+  On Error Resume Next
+  Set cfgFile = fso.OpenTextFile(queueCfgPath, 1)
+  If Err.Number = 0 Then
+    queueDir = Trim(cfgFile.ReadLine)
+    cfgFile.Close
+    If Len(queueDir) > 0 Then
+      env("SQLITE_QUEUE_DIR") = queueDir
+    End If
+  End If
+  Err.Clear
+  On Error GoTo 0
+End If
 
 shell.CurrentDirectory = bundleDir
 cmd = "cmd /c node server.mjs >> """ & logFile & """ 2>&1"

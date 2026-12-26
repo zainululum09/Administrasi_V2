@@ -19,6 +19,13 @@ import type {
   UserRole,
 } from '../src/types';
 import { hashPassword } from './security';
+import {
+  enqueueQueueItem,
+  getQueueDbDir,
+  type StoredSyncQueueItem,
+} from './syncQueueDb';
+
+export type { StoredSyncQueueItem };
 
 export interface StoredUser extends UserAccount {
   password_hash: string;
@@ -35,10 +42,7 @@ export interface InternalSyncConfig {
   last_status: 'idle' | 'ok' | 'error' | 'offline';
   last_message: string;
   device_id: string;
-}
-
-export interface StoredSyncQueueItem extends SyncQueueItem {
-  payload: Record<string, unknown>;
+  queue_db_dir?: string;
 }
 
 export interface DatabaseSchema {
@@ -58,7 +62,6 @@ export interface DatabaseSchema {
   pemasukan: KasEntry[];
   pengeluaran: KasEntry[];
   audit_logs: AuditLog[];
-  sync_queue: StoredSyncQueueItem[];
   sync_config: InternalSyncConfig;
   receipt_seq: Record<string, number>;
 }
@@ -70,6 +73,16 @@ const DEFAULT_DATA_DIR = process.env.DATA_DIR?.trim()
 const DB_FILE = path.join(DEFAULT_DATA_DIR, 'kassekolah.db.json');
 
 export function getDataDir(): string {
+  return DEFAULT_DATA_DIR;
+}
+
+export function getDefaultQueueDir(): string {
+  if (dbInstance?.sync_config.queue_db_dir?.trim()) {
+    return path.resolve(dbInstance.sync_config.queue_db_dir.trim());
+  }
+  if (process.env.SQLITE_QUEUE_DIR?.trim()) {
+    return path.resolve(process.env.SQLITE_QUEUE_DIR.trim());
+  }
   return DEFAULT_DATA_DIR;
 }
 
@@ -177,7 +190,6 @@ function createInitialSchema(): DatabaseSchema {
     pemasukan: [],
     pengeluaran: [],
     audit_logs: [],
-    sync_queue: [],
     sync_config: {
       endpoint_url: '',
       api_token: process.env.SYNC_API_TOKEN?.trim() || '',
@@ -195,12 +207,22 @@ function createInitialSchema(): DatabaseSchema {
 }
 
 let dbInstance: DatabaseSchema | null = null;
+let legacyJsonQueueBuffer: StoredSyncQueueItem[] = [];
+
+export function consumeLegacyJsonQueue(): StoredSyncQueueItem[] {
+  const items = legacyJsonQueueBuffer;
+  legacyJsonQueueBuffer = [];
+  return items;
+}
 
 function persist(): void {
   if (!dbInstance) return;
   fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
   const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(dbInstance, null, 2), 'utf8');
+  // Never persist sync_queue into JSON — it lives exclusively in SQLite
+  const jsonSafe: Record<string, unknown> = { ...(dbInstance as unknown as Record<string, unknown>) };
+  delete jsonSafe.sync_queue;
+  fs.writeFileSync(tmpFile, JSON.stringify(jsonSafe, null, 2), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
 }
 
@@ -210,7 +232,12 @@ export function getDb(): DatabaseSchema {
   if (fs.existsSync(DB_FILE)) {
     try {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as DatabaseSchema;
+      const parsed = JSON.parse(raw) as DatabaseSchema & { sync_queue?: StoredSyncQueueItem[] };
+      // Capture legacy JSON sync_queue once so boot migrates it into SQLite
+      if (Array.isArray(parsed.sync_queue) && parsed.sync_queue.length > 0) {
+        legacyJsonQueueBuffer = parsed.sync_queue;
+      }
+      delete parsed.sync_queue;
       // Ensure env SYNC_API_TOKEN overrides blank saved token
       if (!parsed.sync_config.api_token && process.env.SYNC_API_TOKEN?.trim()) {
         parsed.sync_config.api_token = process.env.SYNC_API_TOKEN.trim();
@@ -261,7 +288,6 @@ export function enqueueSync(
   operation: 'upsert' | 'delete',
   payload: Record<string, unknown>
 ): void {
-  const db = getDb();
   const item: StoredSyncQueueItem = {
     id: crypto.randomUUID(),
     entity_type: entityType,
@@ -274,13 +300,12 @@ export function enqueueSync(
     created_at: nowIso(),
     synced_at: null,
   };
-  db.sync_queue.unshift(item);
-  // Keep queue history bounded to last 500 items while never dropping pending/failed
-  if (db.sync_queue.length > 500) {
-    const active = db.sync_queue.filter((q) => q.status !== 'synced');
-    const synced = db.sync_queue.filter((q) => q.status === 'synced').slice(0, 200);
-    db.sync_queue = [...active, ...synced];
-  }
+  // Write directly to SQLite queue database (never to JSON)
+  enqueueQueueItem(item);
+}
+
+export function getActiveQueueDbDir(): string {
+  return getQueueDbDir();
 }
 
 export function writeAudit(

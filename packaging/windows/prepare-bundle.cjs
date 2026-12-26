@@ -58,6 +58,7 @@ const runtimePkg = {
     dotenv: rootPkg.dependencies.dotenv,
     zod: rootPkg.dependencies.zod,
     'write-excel-file': rootPkg.dependencies['write-excel-file'],
+    'sql.js': rootPkg.dependencies['sql.js'],
   },
 };
 fs.writeFileSync(path.join(bundleDir, 'package.json'), JSON.stringify(runtimePkg, null, 2));

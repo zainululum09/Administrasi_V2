@@ -7,6 +7,7 @@ Saat installer `KasSekolah-Setup-2.0.0.exe` dipasang di komputer Windows:
 - **Shortcut Desktop & Start Menu** otomatis menyalakan server jika belum aktif, lalu **membuka KasSekolah di browser default** (`http://127.0.0.1:3847`).
 - **Mode produksi aktif otomatis** (`NODE_ENV=production`) sehingga label bantu / simulasi disembunyikan.
 - **Data lokal aman** disimpan di `%APPDATA%\KasSekolah\data\kassekolah.db.json` (tidak ikut terhapus saat update atau uninstall).
+- **Antrean sinkronisasi memakai SQLite** (`sync_queue.sqlite`) di direktori yang Anda pilih saat wizard instalasi atau setup awal.
 - **Log server** tersimpan di `%APPDATA%\KasSekolah\server.log` untuk memudahkan diagnosa jika diperlukan.
 
 ## Kebutuhan
@@ -24,7 +25,7 @@ packaging\windows\release\KasSekolah-Setup-2.0.0.exe
 ```
 
 Isi paket `app-bundle` yang sudah disertakan otomatis:
-- Frontend hasil build (`dist/`) & backend (`server.mjs`) + dependensi produksi (`express`, `dotenv`, `zod`, `write-excel-file`).
+- Frontend hasil build (`dist/`) & backend (`server.mjs`) + dependensi produksi (`express`, `dotenv`, `zod`, `write-excel-file`, `sql.js`).
 - Folder `sync-aapanel/` terbaru (`api_sync.php` dengan dukungan `Authorization` & `X-Sync-Token`, `.htaccess`, `config.example.php`, `schema_mysql.sql`, `README_AAPANEL.md`).
 - File `.env.example` dan `DOKUMENTASI_MIGRASI.md`.
 

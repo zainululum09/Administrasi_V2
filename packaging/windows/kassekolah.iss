@@ -56,6 +56,9 @@ Filename: "{app}\scripts\open-kassekolah.bat"; Description: "Buka {#AppName} di 
 Filename: "{app}\scripts\stop-server.bat"; Flags: runhidden; RunOnceId: "StopKasSekolah"
 
 [Code]
+var
+  QueueDirPage: TInputDirWizardPage;
+
 function IsNodeInstalled(): Boolean;
 var
   ResultCode: Integer;
@@ -75,10 +78,38 @@ begin
   end;
 end;
 
+procedure InitializeWizard();
+begin
+  QueueDirPage := CreateInputDirPage(
+    wpSelectTasks,
+    'Direktori Database Antrean SQLite',
+    'Pilih folder tempat file antrean sinkronisasi (sync_queue.sqlite) disimpan.',
+    'Folder ini digunakan khusus untuk antrean sinkronisasi SQLite agar terpisah dari file JSON dan tetap aman saat pembaruan aplikasi.',
+    False,
+    'KasSekolah'
+  );
+  QueueDirPage.Add('Folder SQLite Antrean:');
+  QueueDirPage.Values[0] := ExpandConstant('{userappdata}\KasSekolah\data');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  QueueDir: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    QueueDir := Trim(QueueDirPage.Values[0]);
+    if QueueDir = '' then
+      QueueDir := ExpandConstant('{userappdata}\KasSekolah\data');
+    ForceDirectories(QueueDir);
+    SaveStringToFile(ExpandConstant('{app}\queue-dir.cfg'), QueueDir, False);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
-    // Database lokal di %APPDATA%\KasSekolah\data sengaja dipertahankan agar tidak hilang saat update/install ulang.
+    // Database lokal & file sync_queue.sqlite sengaja dipertahankan agar tidak hilang saat update/install ulang.
   end;
 end;

@@ -8,15 +8,24 @@ interface LoginViewProps {
   appName?: string;
   schoolName: string;
   logoUrl?: string;
+  defaultQueueDir?: string;
   onAuthenticated: (user: UserAccount) => void;
 }
 
-export function LoginView({ setupRequired, appName = 'KasSekolah', schoolName, logoUrl, onAuthenticated }: LoginViewProps) {
+export function LoginView({
+  setupRequired,
+  appName = 'KasSekolah',
+  schoolName,
+  logoUrl,
+  defaultQueueDir = '',
+  onAuthenticated,
+}: LoginViewProps) {
   const brandLogo = logoUrl ? resolveLogoUrl(logoUrl) : DEFAULT_LOGO_URL;
   const [username, setUsername] = useState(setupRequired ? 'superadmin' : '');
   const [password, setPassword] = useState('');
   const [namaLengkap, setNamaLengkap] = useState('Administrator Utama');
   const [namaSekolah, setNamaSekolah] = useState(schoolName || 'Sekolah Terpadu Nusantara');
+  const [sqliteDir, setSqliteDir] = useState(defaultQueueDir);
   const [loadDemo, setLoadDemo] = useState(!IS_PROD);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -34,6 +43,7 @@ export function LoginView({ setupRequired, appName = 'KasSekolah', schoolName, l
             username,
             nama_lengkap: namaLengkap,
             password,
+            sqlite_dir: sqliteDir.trim() || undefined,
             load_demo_data: loadDemo,
           }),
         });
@@ -168,6 +178,18 @@ export function LoginView({ setupRequired, appName = 'KasSekolah', schoolName, l
                       onChange={(e) => setNamaLengkap(e.target.value)}
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 ease-in-out focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
                       placeholder="Nama lengkap petugas"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      Direktori Database Antrean SQLite
+                    </label>
+                    <input
+                      type="text"
+                      value={sqliteDir}
+                      onChange={(e) => setSqliteDir(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs text-slate-900 outline-none transition-all duration-200 ease-in-out focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
+                      placeholder={defaultQueueDir || 'C:\\KasSekolah\\data'}
                     />
                   </div>
                 </>

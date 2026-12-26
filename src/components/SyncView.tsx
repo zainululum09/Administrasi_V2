@@ -450,8 +450,11 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
       {/* Queue History Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-semibold text-slate-900">Antrean Sinkronisasi Terbaru</h2>
+            <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+              SQLite
+            </span>
             {isSyncingLive ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -461,6 +464,11 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
                 Live
+              </span>
+            )}
+            {status?.queue_db_path && (
+              <span className="hidden max-w-[320px] truncate font-mono text-[10px] text-slate-400 sm:inline" title={status.queue_db_path}>
+                {status.queue_db_path}
               </span>
             )}
           </div>

@@ -93,6 +93,7 @@ export default function App() {
   const [appName, setAppName] = useState('KasSekolah');
   const [schoolName, setSchoolName] = useState('KasSekolah');
   const [statusLogoUrl, setStatusLogoUrl] = useState('');
+  const [defaultQueueDir, setDefaultQueueDir] = useState('');
   const [user, setUser] = useState<UserAccount | null>(null);
   const [master, setMaster] = useState<MasterData | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
@@ -153,12 +154,14 @@ export default function App() {
           app_name?: string;
           school_name: string;
           logo_url?: string;
+          default_queue_dir?: string;
         }>('/api/auth/status');
         if (!active) return;
         setSetupRequired(status.setup_required);
         setAppName(status.app_name || 'KasSekolah');
         setSchoolName(status.school_name);
         if (status.logo_url) setStatusLogoUrl(status.logo_url);
+        if (status.default_queue_dir) setDefaultQueueDir(status.default_queue_dir);
 
         if (!status.setup_required) {
           try {
@@ -283,6 +286,7 @@ export default function App() {
         appName={appName}
         schoolName={schoolName}
         logoUrl={statusLogoUrl}
+        defaultQueueDir={defaultQueueDir}
         onAuthenticated={(u) => {
           setSetupRequired(false);
           setUser(u);

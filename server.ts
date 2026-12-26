@@ -7,15 +7,24 @@ import { z } from 'zod';
 import writeXlsxFile, { type Row } from 'write-excel-file/node';
 import type { IntervalMode, Pembayaran, ReceiptData, UserRole } from './src/types';
 import {
+  consumeLegacyJsonQueue,
   createUserRecord,
   enqueueSync,
   getDb,
+  getDefaultQueueDir,
   getPublicUser,
   nextReceiptCode,
   saveDb,
   seedSyntheticDemoData,
   writeAudit,
 } from './server/db';
+import {
+  clearAllQueue,
+  getQueueCounts,
+  initSyncQueueDb,
+  migrateLegacyJsonQueue,
+  reconfigureQueueDbDir,
+} from './server/syncQueueDb';
 import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_MS,
@@ -216,6 +225,7 @@ app.get('/api/auth/status', (_req, res) => {
     app_name: db.school_profile.app_name || 'KasSekolah',
     school_name: db.school_profile.nama_sekolah,
     logo_url: db.school_profile.logo_url || '',
+    default_queue_dir: getDefaultQueueDir(),
     has_demo_data: db.siswa.length > 0,
   });
 });
@@ -225,10 +235,11 @@ const setupSchema = z.object({
   username: z.string().min(3).max(30).regex(/^[a-zA-Z0-9._-]+$/),
   nama_lengkap: z.string().min(2).max(60),
   password: z.string().min(6).max(100),
+  sqlite_dir: z.string().max(400).optional(),
   load_demo_data: z.boolean().optional(),
 });
 
-app.post('/api/auth/setup', (req, res) => {
+app.post('/api/auth/setup', async (req, res) => {
   const db = getDb();
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   if (db.setup_claimed || envPass || db.users.some((u) => u.role === 'superadmin')) {
@@ -240,7 +251,19 @@ app.post('/api/auth/setup', (req, res) => {
     res.status(400).json({ error: 'Data setup tidak valid. Password minimal 6 karakter.' });
     return;
   }
-  const { nama_sekolah, username, nama_lengkap, password, load_demo_data } = parsed.data;
+  const { nama_sekolah, username, nama_lengkap, password, sqlite_dir, load_demo_data } = parsed.data;
+
+  if (sqlite_dir && sqlite_dir.trim()) {
+    const moved = await reconfigureQueueDbDir(sqlite_dir.trim());
+    if (!moved.ok) {
+      res.status(400).json({ error: moved.error || 'Direktori SQLite tidak valid.' });
+      return;
+    }
+    db.sync_config.queue_db_dir = moved.dir;
+  } else {
+    db.sync_config.queue_db_dir = getDefaultQueueDir();
+  }
+
   const adminUser = createUserRecord({
     username,
     nama_lengkap,
@@ -258,7 +281,12 @@ app.post('/api/auth/setup', (req, res) => {
     namaLengkap: adminUser.nama_lengkap,
     role: adminUser.role,
   };
-  writeAudit(actor, 'SETUP_AWAL', 'sistem', `Inisialisasi sekolah "${nama_sekolah.trim()}" oleh ${username}.`);
+  writeAudit(
+    actor,
+    'SETUP_AWAL',
+    'sistem',
+    `Inisialisasi sekolah "${nama_sekolah.trim()}" oleh ${username} (SQLite queue: ${db.sync_config.queue_db_dir}).`
+  );
 
   if (load_demo_data) {
     seedSyntheticDemoData(actor);
@@ -749,7 +777,10 @@ app.get('/api/dashboard', requireAuth, (req, res) => {
     trend,
     by_jenjang: byJenjang,
     recent_payments: recentPayments,
-    sync_pending: db.sync_queue.filter((q) => q.status === 'pending' || q.status === 'failed').length,
+    sync_pending: (() => {
+      const counts = getQueueCounts();
+      return counts.pending_count + counts.failed_count;
+    })(),
   });
 });
 
@@ -2358,7 +2389,7 @@ const TRUNCATABLE_TABLES = [
   { key: 'receipt_seq', group: 'transaksi', label: 'Nomor Urut Kwitansi', desc: 'Reset penghitung nomor struk KW-YYYYMMDD-XXXX ke awal.' },
   { key: 'siswa', group: 'operasional', label: 'Data Siswa', desc: 'Seluruh data induk siswa lokal.' },
   { key: 'kelas_siswa', group: 'operasional', label: 'Mapping Kelas Siswa', desc: 'Riwayat penempatan kelas siswa per tahun ajaran.' },
-  { key: 'sync_queue', group: 'sistem', label: 'Antrean Sinkronisasi', desc: 'Daftar antrean kirim ke server cloud aaPanel.' },
+  { key: 'sync_queue', group: 'sistem', label: 'Antrean Sinkronisasi (SQLite)', desc: 'Daftar antrean kirim ke server cloud aaPanel (tersimpan di SQLite).' },
   { key: 'audit_logs', group: 'sistem', label: 'Audit Log', desc: 'Riwayat aktivitas pengguna di aplikasi.' },
   { key: 'jenis_bayar', group: 'master', label: 'Jenis Bayar (Non-SPP)', desc: 'Mengosongkan pos lain; kode utama SPP tetap dipertahankan.' },
   { key: 'jenis_masuk', group: 'master', label: 'Kategori Pemasukan', desc: 'Daftar kode kategori pemasukan lain.' },
@@ -2380,7 +2411,7 @@ function getTableCount(key: TruncatableKey): number {
     case 'receipt_seq': return Object.keys(db.receipt_seq).length;
     case 'siswa': return db.siswa.length;
     case 'kelas_siswa': return db.kelas_siswa.length;
-    case 'sync_queue': return db.sync_queue.length;
+    case 'sync_queue': return getQueueCounts().total_count;
     case 'audit_logs': return db.audit_logs.length;
     case 'jenis_bayar': return db.jenis_bayar.filter((j) => j.id !== 'SPP' && !j.is_spp).length;
     case 'jenis_masuk': return db.jenis_masuk.length;
@@ -2466,7 +2497,7 @@ app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), 
         db.kelas_siswa = [];
         break;
       case 'sync_queue':
-        db.sync_queue = [];
+        clearAllQueue();
         break;
       case 'audit_logs':
         db.audit_logs = [];
@@ -2512,6 +2543,17 @@ app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), 
 
 // ---------- Vite / Static Serving ----------
 async function startServer() {
+  // Initialize SQLite sync queue database and migrate any legacy JSON queue rows once
+  getDb();
+  const initialQueueDir = getDefaultQueueDir();
+  await initSyncQueueDb(initialQueueDir);
+  const legacyItems = consumeLegacyJsonQueue();
+  if (legacyItems.length > 0) {
+    const migrated = migrateLegacyJsonQueue(legacyItems);
+    saveDb(); // Re-save kassekolah.db.json without sync_queue
+    console.log(`Migrated ${migrated} sync queue items from JSON into SQLite (${initialQueueDir})`);
+  }
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

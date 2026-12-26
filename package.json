@@ -14,6 +14,7 @@
   "dependencies": {
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@types/sql.js": "^1.16.1",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
@@ -23,6 +24,7 @@
     "react-is": "^19.3.1",
     "read-excel-file": "^9.3.32",
     "recharts": "^3.11.3",
+    "sql.js": "^1.17.0",
     "sweetalert2": "^11.26.31",
     "vite": "^8.3.0",
     "write-excel-file": "^4.1.23",

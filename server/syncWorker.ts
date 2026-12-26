@@ -1,6 +1,16 @@
 import type { IntervalMode, SyncStatus } from '../src/types';
 import { applyRemoteRecords, getDb, saveDb } from './db';
 import { validateSyncEndpointUrl } from './security';
+import {
+  getQueueCounts,
+  getQueueDbDir,
+  getQueueDbPath,
+  listPendingOrFailedQueue,
+  listRecentQueue,
+  markAllActiveQueueSynced,
+  markQueueBatchFailed,
+  markQueueBatchSynced,
+} from './syncQueueDb';
 
 const INTERVAL_MS: Record<IntervalMode, number | null> = {
   manual: null,
@@ -33,9 +43,7 @@ function resetProgress(): void {
 export function getSyncStatusPublic(): SyncStatus {
   const db = getDb();
   const cfg = db.sync_config;
-  const pending_count = db.sync_queue.filter((q) => q.status === 'pending').length;
-  const failed_count = db.sync_queue.filter((q) => q.status === 'failed').length;
-  const synced_count = db.sync_queue.filter((q) => q.status === 'synced').length;
+  const counts = getQueueCounts();
 
   return {
     endpoint_url: cfg.endpoint_url,
@@ -48,25 +56,18 @@ export function getSyncStatusPublic(): SyncStatus {
     last_status: cfg.last_status,
     last_message: cfg.last_message,
     device_id: cfg.device_id,
-    pending_count,
-    failed_count,
-    synced_count,
+    pending_count: counts.pending_count,
+    failed_count: counts.failed_count,
+    synced_count: counts.synced_count,
     is_syncing: runningSync,
     sync_mode: activeSyncMode,
     progress_done: progressDone,
     progress_total: progressTotal,
     progress_message: progressMessage,
-    recent_queue: db.sync_queue.slice(0, 50).map((q) => ({
-      id: q.id,
-      entity_type: q.entity_type,
-      entity_id: q.entity_id,
-      operation: q.operation,
-      status: q.status,
-      attempts: q.attempts,
-      last_error: q.last_error,
-      created_at: q.created_at,
-      synced_at: q.synced_at,
-    })),
+    queue_engine: 'sqlite',
+    queue_db_dir: getQueueDbDir(),
+    queue_db_path: getQueueDbPath(),
+    recent_queue: listRecentQueue(50),
   };
 }
 
@@ -89,12 +90,12 @@ export async function runPushSync(): Promise<{
 
   if (cfg.offline_simulation) {
     cfg.last_status = 'offline';
-    cfg.last_message = 'Mode Offline aktif — transaksi disimpan aman di antrean lokal.';
+    cfg.last_message = 'Mode Offline aktif — transaksi disimpan aman di antrean SQLite lokal.';
     saveDb();
     return { ok: false, pushed: 0, failed: 0, message: cfg.last_message };
   }
 
-  const pending = db.sync_queue.filter((q) => q.status === 'pending' || q.status === 'failed');
+  const targetItems = listPendingOrFailedQueue(100);
   if (!cfg.endpoint_url) {
     cfg.last_status = 'idle';
     cfg.last_message = 'URL endpoint PHP aaPanel belum dikonfigurasi.';
@@ -107,7 +108,7 @@ export async function runPushSync(): Promise<{
     cfg.last_status = 'error';
     cfg.last_message = validated.reason;
     saveDb();
-    return { ok: false, pushed: 0, failed: pending.length, message: validated.reason };
+    return { ok: false, pushed: 0, failed: targetItems.length, message: validated.reason };
   }
 
   const token = getEffectiveToken();
@@ -115,10 +116,10 @@ export async function runPushSync(): Promise<{
     cfg.last_status = 'error';
     cfg.last_message = 'Token sinkronisasi belum diisi.';
     saveDb();
-    return { ok: false, pushed: 0, failed: pending.length, message: cfg.last_message };
+    return { ok: false, pushed: 0, failed: targetItems.length, message: cfg.last_message };
   }
 
-  if (pending.length === 0) {
+  if (targetItems.length === 0) {
     cfg.last_status = 'ok';
     cfg.last_sync_at = new Date().toISOString();
     cfg.last_message = 'Semua data lokal sudah tersinkronisasi.';
@@ -126,7 +127,6 @@ export async function runPushSync(): Promise<{
     return { ok: true, pushed: 0, failed: 0, message: cfg.last_message };
   }
 
-  const targetItems = pending.slice(0, 100);
   const chunkSize = 10;
   runningSync = true;
   activeSyncMode = 'push';
@@ -171,24 +171,21 @@ export async function runPushSync(): Promise<{
       if (!res.ok) {
         const errText = (await res.text().catch(() => '')).slice(0, 200);
         const remaining = targetItems.slice(i);
-        for (const q of remaining) {
-          q.status = 'failed';
-          q.attempts += 1;
-          q.last_error = `HTTP ${res.status}: ${errText || 'Server menolak permintaan'}`;
-        }
+        markQueueBatchFailed(
+          remaining.map((q) => q.id),
+          `HTTP ${res.status}: ${errText || 'Server menolak permintaan'}`
+        );
         cfg.last_status = 'error';
-        cfg.last_message = `Sinkronisasi gagal (HTTP ${res.status}). Antrean tetap disimpan lokal.`;
+        cfg.last_message = `Sinkronisasi gagal (HTTP ${res.status}). Antrean tetap disimpan di SQLite lokal.`;
         saveDb();
         return { ok: false, pushed: pushedCount, failed: remaining.length, message: cfg.last_message };
       }
 
       const now = new Date().toISOString();
-      for (const q of chunk) {
-        q.status = 'synced';
-        q.attempts += 1;
-        q.last_error = null;
-        q.synced_at = now;
-      }
+      markQueueBatchSynced(
+        chunk.map((q) => q.id),
+        now
+      );
       pushedCount += chunk.length;
       progressDone = pushedCount;
       cfg.last_sync_at = now;
@@ -202,13 +199,12 @@ export async function runPushSync(): Promise<{
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Koneksi gagal';
     const remaining = targetItems.slice(pushedCount);
-    for (const q of remaining) {
-      q.status = 'failed';
-      q.attempts += 1;
-      q.last_error = msg.slice(0, 200);
-    }
+    markQueueBatchFailed(
+      remaining.map((q) => q.id),
+      msg
+    );
     cfg.last_status = 'offline';
-    cfg.last_message = `Server tidak terjangkau (${msg}). Transaksi tetap aman di lokal.`;
+    cfg.last_message = `Server tidak terjangkau (${msg}). Transaksi tetap aman di SQLite lokal.`;
     saveDb();
     return { ok: false, pushed: pushedCount, failed: remaining.length, message: cfg.last_message };
   } finally {
@@ -374,13 +370,7 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
     }
 
     const now = new Date().toISOString();
-    for (const q of db.sync_queue) {
-      if (q.status === 'pending' || q.status === 'failed') {
-        q.status = 'synced';
-        q.synced_at = now;
-        q.last_error = null;
-      }
-    }
+    markAllActiveQueueSynced(now);
     cfg.last_sync_at = now;
     cfg.last_status = 'ok';
     cfg.last_message = `Backup penuh selesai: ${items.length} record diamankan ke aaPanel.`;
@@ -404,7 +394,6 @@ export function restartSyncScheduler(): void {
   if (!cfg.auto_sync_enabled) return;
   const ms = INTERVAL_MS[cfg.interval_mode];
   if (!ms) return;
-  // Cap Node setInterval max signed 32-bit integer (~24.8 days), our max is 7 days (604800000ms)
   timerHandle = setInterval(() => {
     void runPushSync();
   }, ms);

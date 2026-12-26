@@ -188,6 +188,9 @@ export interface SyncStatus {
   progress_done?: number;
   progress_total?: number;
   progress_message?: string;
+  queue_engine?: 'sqlite';
+  queue_db_dir?: string;
+  queue_db_path?: string;
   recent_queue: SyncQueueItem[];
 }
 
