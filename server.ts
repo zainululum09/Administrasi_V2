@@ -13,7 +13,9 @@ import {
   getDb,
   getDefaultQueueDir,
   getPublicUser,
+  initMainDb,
   nextReceiptCode,
+  removeLegacyJsonDbFile,
   saveDb,
   seedSyntheticDemoData,
   writeAudit,
@@ -70,10 +72,6 @@ declare global {
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
-
-// Ensure DB initialized and sync scheduler started
-getDb();
-restartSyncScheduler();
 
 const app = express();
 const defaultJsonParser = express.json({ limit: '10mb' });
@@ -2599,16 +2597,28 @@ app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), 
 
 // ---------- Vite / Static Serving ----------
 async function startServer() {
+  // Initialize SQLite main database (one-time migration from legacy kassekolah.db.json if present)
+  const mainDbInfo = await initMainDb();
+  if (mainDbInfo.migratedFromJson) {
+    console.log(`Migrated main database from kassekolah.db.json into SQLite (${mainDbInfo.dbPath})`);
+  }
+
   // Initialize SQLite sync queue database and migrate any legacy JSON queue rows once
-  getDb();
   const initialQueueDir = getDefaultQueueDir();
   await initSyncQueueDb(initialQueueDir);
   const legacyItems = consumeLegacyJsonQueue();
   if (legacyItems.length > 0) {
     const migrated = migrateLegacyJsonQueue(legacyItems);
-    saveDb(); // Re-save kassekolah.db.json without sync_queue
     console.log(`Migrated ${migrated} sync queue items from JSON into SQLite (${initialQueueDir})`);
   }
+
+  // Remove legacy JSON database file after both SQLite databases are persisted safely
+  if (removeLegacyJsonDbFile()) {
+    console.log('Removed legacy kassekolah.db.json (all data now stored in SQLite)');
+  }
+
+  // Start background sync scheduler now that both SQLite databases are initialized
+  restartSyncScheduler();
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');

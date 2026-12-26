@@ -20,6 +20,13 @@ import type {
 } from '../src/types';
 import { hashPassword } from './security';
 import {
+  getAppDbPath,
+  hasAppDbData,
+  openAppDb,
+  readSchemaFromSqlite,
+  writeSchemaToSqlite,
+} from './appDb';
+import {
   enqueueQueueItem,
   getQueueDbDir,
   type StoredSyncQueueItem,
@@ -70,10 +77,14 @@ const DEFAULT_DATA_DIR = process.env.DATA_DIR?.trim()
   ? path.resolve(process.env.DATA_DIR.trim())
   : path.resolve(process.cwd(), 'data');
 
-const DB_FILE = path.join(DEFAULT_DATA_DIR, 'kassekolah.db.json');
+const LEGACY_JSON_DB_FILE = path.join(DEFAULT_DATA_DIR, 'kassekolah.db.json');
 
 export function getDataDir(): string {
   return DEFAULT_DATA_DIR;
+}
+
+export function getMainDbPath(): string {
+  return getAppDbPath() || path.join(DEFAULT_DATA_DIR, 'kassekolah.sqlite');
 }
 
 export function getDefaultQueueDir(): string {
@@ -208,6 +219,7 @@ function createInitialSchema(): DatabaseSchema {
 
 let dbInstance: DatabaseSchema | null = null;
 let legacyJsonQueueBuffer: StoredSyncQueueItem[] = [];
+let legacyJsonPendingRemoval = false;
 
 export function consumeLegacyJsonQueue(): StoredSyncQueueItem[] {
   const items = legacyJsonQueueBuffer;
@@ -215,58 +227,91 @@ export function consumeLegacyJsonQueue(): StoredSyncQueueItem[] {
   return items;
 }
 
-function persist(): void {
-  if (!dbInstance) return;
-  fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
-  const tmpFile = `${DB_FILE}.tmp`;
-  // Never persist sync_queue into JSON — it lives exclusively in SQLite
-  const jsonSafe: Record<string, unknown> = { ...(dbInstance as unknown as Record<string, unknown>) };
-  delete jsonSafe.sync_queue;
-  fs.writeFileSync(tmpFile, JSON.stringify(jsonSafe, null, 2), 'utf8');
-  fs.renameSync(tmpFile, DB_FILE);
+function normalizeSchema(parsed: DatabaseSchema): DatabaseSchema {
+  // Ensure env SYNC_API_TOKEN overrides blank saved token
+  if (!parsed.sync_config.api_token && process.env.SYNC_API_TOKEN?.trim()) {
+    parsed.sync_config.api_token = process.env.SYNC_API_TOKEN.trim();
+  }
+  // Normalize legacy jenjang entries without is_active
+  if (Array.isArray(parsed.jenjang)) {
+    parsed.jenjang = parsed.jenjang.map((j) => ({
+      ...j,
+      is_active: j.is_active !== false,
+    }));
+  }
+  // Ensure at least one tahun_ajaran is active as default for transactions
+  if (Array.isArray(parsed.tahun_ajaran) && parsed.tahun_ajaran.length > 0) {
+    if (!parsed.tahun_ajaran.some((t) => t.is_active)) {
+      parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
+    }
+  }
+  // Ensure app_name defaults cleanly for existing DB files
+  if (parsed.school_profile && !parsed.school_profile.app_name?.trim()) {
+    parsed.school_profile.app_name = 'KasSekolah';
+  }
+  return parsed;
 }
 
-export function getDb(): DatabaseSchema {
-  if (dbInstance) return dbInstance;
+function persist(): void {
+  if (!dbInstance) return;
+  writeSchemaToSqlite(dbInstance);
+}
+
+export async function initMainDb(): Promise<{
+  migratedFromJson: boolean;
+  dbPath: string;
+}> {
   fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
-  if (fs.existsSync(DB_FILE)) {
+  const { path: dbPath } = await openAppDb(DEFAULT_DATA_DIR);
+  const fallback = createInitialSchema();
+
+  if (hasAppDbData()) {
+    dbInstance = normalizeSchema(readSchemaFromSqlite(fallback));
+    return { migratedFromJson: false, dbPath };
+  }
+
+  // One-time migration from legacy kassekolah.db.json into SQLite
+  if (fs.existsSync(LEGACY_JSON_DB_FILE)) {
     try {
-      const raw = fs.readFileSync(DB_FILE, 'utf8');
+      const raw = fs.readFileSync(LEGACY_JSON_DB_FILE, 'utf8');
       const parsed = JSON.parse(raw) as DatabaseSchema & { sync_queue?: StoredSyncQueueItem[] };
-      // Capture legacy JSON sync_queue once so boot migrates it into SQLite
       if (Array.isArray(parsed.sync_queue) && parsed.sync_queue.length > 0) {
         legacyJsonQueueBuffer = parsed.sync_queue;
       }
       delete parsed.sync_queue;
-      // Ensure env SYNC_API_TOKEN overrides blank saved token
-      if (!parsed.sync_config.api_token && process.env.SYNC_API_TOKEN?.trim()) {
-        parsed.sync_config.api_token = process.env.SYNC_API_TOKEN.trim();
-      }
-      // Normalize legacy jenjang entries without is_active
-      if (Array.isArray(parsed.jenjang)) {
-        parsed.jenjang = parsed.jenjang.map((j) => ({
-          ...j,
-          is_active: j.is_active !== false,
-        }));
-      }
-      // Ensure at least one tahun_ajaran is active as default for transactions
-      if (Array.isArray(parsed.tahun_ajaran) && parsed.tahun_ajaran.length > 0) {
-        if (!parsed.tahun_ajaran.some((t) => t.is_active)) {
-          parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
-        }
-      }
-      // Ensure app_name defaults cleanly for existing DB files
-      if (parsed.school_profile && !parsed.school_profile.app_name?.trim()) {
-        parsed.school_profile.app_name = 'KasSekolah';
-      }
-      dbInstance = parsed;
-      return dbInstance;
+      dbInstance = normalizeSchema(parsed);
+      persist();
+      legacyJsonPendingRemoval = true;
+      return { migratedFromJson: true, dbPath };
     } catch {
-      // Fallback to fresh schema if corrupt
+      // Fallback to fresh schema if legacy JSON is corrupt
     }
   }
-  dbInstance = createInitialSchema();
+
+  dbInstance = fallback;
   persist();
+  return { migratedFromJson: false, dbPath };
+}
+
+export function removeLegacyJsonDbFile(): boolean {
+  if (!legacyJsonPendingRemoval) return false;
+  if (!fs.existsSync(LEGACY_JSON_DB_FILE)) {
+    legacyJsonPendingRemoval = false;
+    return false;
+  }
+  const sqlitePath = getAppDbPath();
+  if (!sqlitePath || !fs.existsSync(sqlitePath) || fs.statSync(sqlitePath).size === 0) {
+    return false;
+  }
+  fs.unlinkSync(LEGACY_JSON_DB_FILE);
+  legacyJsonPendingRemoval = false;
+  return true;
+}
+
+export function getDb(): DatabaseSchema {
+  if (!dbInstance) {
+    throw new Error('Database SQLite utama belum diinisialisasi. Panggil initMainDb() saat startup.');
+  }
   return dbInstance;
 }
 

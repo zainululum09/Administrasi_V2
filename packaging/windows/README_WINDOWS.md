@@ -6,7 +6,7 @@ Saat installer `KasSekolah-Setup-2.0.0.exe` dipasang di komputer Windows:
 - **Server otomatis berjalan di latar belakang setiap Windows start** (tanpa jendela hitam CMD) melalui folder Startup pengguna (`KasSekolah Server.lnk`).
 - **Shortcut Desktop & Start Menu** otomatis menyalakan server jika belum aktif, lalu **membuka KasSekolah di browser default** (`http://127.0.0.1:3847`).
 - **Mode produksi aktif otomatis** (`NODE_ENV=production`) sehingga label bantu / simulasi disembunyikan.
-- **Data lokal aman** disimpan di `%APPDATA%\KasSekolah\data\kassekolah.db.json` (tidak ikut terhapus saat update atau uninstall).
+- **Data lokal aman** disimpan di `%APPDATA%\KasSekolah\data\kassekolah.sqlite` (tidak ikut terhapus saat update atau uninstall).
 - **Antrean sinkronisasi memakai SQLite** (`sync_queue.sqlite`) di direktori yang Anda pilih saat wizard instalasi atau setup awal.
 - **Log server** tersimpan di `%APPDATA%\KasSekolah\server.log` untuk memudahkan diagnosa jika diperlukan.
 
