@@ -279,7 +279,7 @@ export function nextReceiptCode(tanggal: string): string {
   const compactDate = tanggal.replace(/-/g, '');
   const seq = (db.receipt_seq[compactDate] || 0) + 1;
   db.receipt_seq[compactDate] = seq;
-  return `KW-${compactDate}-${String(seq).padStart(4, '0')}`;
+  return `TR${compactDate}${String(seq).padStart(4, '0')}`;
 }
 
 export function enqueueSync(

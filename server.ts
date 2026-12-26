@@ -170,6 +170,47 @@ function enrichPembayaran(rows: Pembayaran[]) {
   }));
 }
 
+function formatReceiptCode(rawKode: string, fallbackTanggal?: string): string {
+  const clean = String(rawKode || '').trim();
+  const fallbackYmd = String(fallbackTanggal || '').slice(0, 10).replace(/-/g, '');
+
+  const alreadyFullTr = /^TR(\d{8})(\d+)$/i.exec(clean);
+  if (alreadyFullTr) {
+    return `TR${alreadyFullTr[1]}${alreadyFullTr[2].padStart(4, '0')}`;
+  }
+  const kwDash = /^KW-(\d{8})-(\d+)$/i.exec(clean);
+  if (kwDash) {
+    return `TR${kwDash[1]}${kwDash[2].padStart(4, '0')}`;
+  }
+  const shortTr = /^TR(\d+)$/i.exec(clean);
+  if (shortTr) {
+    return `TR${fallbackYmd}${shortTr[1].padStart(4, '0')}`;
+  }
+  const trailingDigits = /(\d+)$/.exec(clean);
+  if (trailingDigits) {
+    return `TR${fallbackYmd}${trailingDigits[1].slice(-4).padStart(4, '0')}`;
+  }
+  return `TR${fallbackYmd}0001`;
+}
+
+function deriveSemester(
+  rows: Pembayaran[],
+  bulanUrutanMap: Map<string, number>
+): 'Ganjil' | 'Genap' {
+  const first = rows[0];
+  if (rows.length === 1 && first.id_bulan) {
+    const urutan = bulanUrutanMap.get(first.id_bulan);
+    if (urutan !== undefined) {
+      return urutan <= 6 ? 'Ganjil' : 'Genap';
+    }
+  }
+  const monthPart = Number(String(first.tanggal || '').slice(5, 7));
+  if (Number.isFinite(monthPart) && monthPart >= 1 && monthPart <= 12) {
+    return monthPart >= 7 ? 'Ganjil' : 'Genap';
+  }
+  return 'Ganjil';
+}
+
 function buildReceiptFromRows(rows: Pembayaran[], kodeOverride?: string): ReceiptData | null {
   if (rows.length === 0) return null;
   const db = getDb();
@@ -180,6 +221,7 @@ function buildReceiptFromRows(rows: Pembayaran[], kodeOverride?: string): Receip
   const user = db.users.find((u) => u.id === first.user_id);
   const jenisMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
   const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
+  const bulanUrutanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.urutan]));
 
   const items = rows.map((r) => ({
     label:
@@ -191,13 +233,14 @@ function buildReceiptFromRows(rows: Pembayaran[], kodeOverride?: string): Receip
   }));
 
   return {
-    kode_transaksi: kodeOverride || first.kode_transaksi,
+    kode_transaksi: formatReceiptCode(kodeOverride || first.kode_transaksi, first.tanggal),
     tanggal: first.tanggal,
     kasir: user?.nama_lengkap || 'Petugas',
     nis: first.nis,
     nama_siswa: siswa?.nama || first.nis,
     jenjang: jenjang?.nama || first.id_jenjang,
     kelas: first.ket_kelas || siswa?.kelas || '-',
+    semester: deriveSemester(rows, bulanUrutanMap),
     tahun_ajaran: tahun?.label || first.id_tahun,
     items,
     total: items.reduce((sum, i) => sum + i.nominal, 0),
@@ -1486,7 +1529,7 @@ app.get('/api/pembayaran/receipt-day/:nis/:tanggal', requireAuth, (req, res) => 
   const rows = db.pembayaran
     .filter((p) => !p.deleted_at && p.nis === nis && p.tanggal === tanggal)
     .sort((a, b) => a.updated_at.localeCompare(b.updated_at));
-  const receipt = buildReceiptFromRows(rows, `HARI-${tanggal.replace(/-/g, '')}-${nis}`);
+  const receipt = buildReceiptFromRows(rows);
   if (!receipt) {
     res.status(404).json({ error: 'Tidak ada transaksi siswa pada tanggal tersebut.' });
     return;
@@ -2386,7 +2429,7 @@ const TRUNCATABLE_TABLES = [
   { key: 'pembayaran', group: 'transaksi', label: 'Pembayaran Siswa (SPP & Lain)', desc: 'Seluruh riwayat pembayaran SPP dan pos pembayaran lain.' },
   { key: 'pemasukan', group: 'transaksi', label: 'Pemasukan Lain', desc: 'Catatan pemasukan non-siswa (kas masuk).' },
   { key: 'pengeluaran', group: 'transaksi', label: 'Pengeluaran', desc: 'Catatan belanja operasional & pengeluaran kas.' },
-  { key: 'receipt_seq', group: 'transaksi', label: 'Nomor Urut Kwitansi', desc: 'Reset penghitung nomor struk KW-YYYYMMDD-XXXX ke awal.' },
+  { key: 'receipt_seq', group: 'transaksi', label: 'Nomor Urut Kwitansi', desc: 'Reset penghitung nomor struk TRYYYYMMDDXXXX ke awal.' },
   { key: 'siswa', group: 'operasional', label: 'Data Siswa', desc: 'Seluruh data induk siswa lokal.' },
   { key: 'kelas_siswa', group: 'operasional', label: 'Mapping Kelas Siswa', desc: 'Riwayat penempatan kelas siswa per tahun ajaran.' },
   { key: 'sync_queue', group: 'sistem', label: 'Antrean Sinkronisasi (SQLite)', desc: 'Daftar antrean kirim ke server cloud aaPanel (tersimpan di SQLite).' },

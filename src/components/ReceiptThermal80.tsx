@@ -83,8 +83,12 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
             <td className="align-top py-0.5">Kelas</td>
             <td className="align-top py-0.5 font-bold">:</td>
             <td className="align-top py-0.5">
-              <span>{receipt.jenjang}</span>
-              <span className="float-right font-semibold">( {receipt.kelas} )</span>
+              <div className="flex items-start justify-between gap-2">
+                <span>{receipt.jenjang}</span>
+                <span className="shrink-0 text-right font-semibold whitespace-nowrap">
+                  {receipt.semester ? `${receipt.semester} ` : ''}({receipt.kelas})
+                </span>
+              </div>
             </td>
           </tr>
           <tr>

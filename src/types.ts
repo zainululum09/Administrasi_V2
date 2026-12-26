@@ -212,6 +212,7 @@ export interface ReceiptData {
   nama_siswa: string;
   jenjang: string;
   kelas: string;
+  semester?: string;
   tahun_ajaran: string;
   items: Array<{
     label: string;
