@@ -243,14 +243,16 @@ export default function App() {
     }
   }, [user, settingsTab]);
 
-  // Periodic UI sync-status polling when logged in
+  // Continuous background UI sync-status polling (faster while actively syncing)
+  const isActivelySyncing = Boolean(syncStatus?.is_syncing);
   useEffect(() => {
     if (!user || user.role === 'siswa' || user.role === 'ttusaha') return;
+    const intervalMs = isActivelySyncing ? 1500 : 4000;
     const t = setInterval(() => {
       void refreshSyncStatus();
-    }, 30000);
+    }, intervalMs);
     return () => clearInterval(t);
-  }, [user, refreshSyncStatus]);
+  }, [user, isActivelySyncing, refreshSyncStatus]);
 
   const handleLogout = async () => {
     try {
@@ -361,6 +363,9 @@ export default function App() {
 
   const isEffectivelyOffline = !browserOnline || syncStatus?.offline_simulation || syncStatus?.last_status === 'offline';
   const pendingTotal = (syncStatus?.pending_count || 0) + (syncStatus?.failed_count || 0);
+  const progressDone = syncStatus?.progress_done || 0;
+  const progressTotal = syncStatus?.progress_total || 0;
+  const progressPct = progressTotal > 0 ? Math.min(100, Math.round((progressDone / progressTotal) * 100)) : 0;
 
   const openReceipt = (receipt: ReceiptData) => {
     setPrintTarget({ kind: 'receipt', receipt });
@@ -535,14 +540,42 @@ export default function App() {
             setActivePage('sync');
             if (closeOnSelect) setMobileMenuOpen(false);
           }}
-          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
+          className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
             activePage === 'sync'
               ? 'bg-white text-indigo-950 shadow-sm'
               : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
           }`}
         >
-          <RefreshCw className={`h-4 w-4 shrink-0 ${activePage === 'sync' ? 'text-teal-600' : 'text-blue-200/80'}`} />
-          <span className="truncate">Sinkronisasi</span>
+          <span className="flex items-center gap-3 min-w-0">
+            <RefreshCw
+              className={`h-4 w-4 shrink-0 ${
+                isActivelySyncing ? 'animate-spin' : ''
+              } ${activePage === 'sync' ? 'text-teal-600' : 'text-blue-200/80'}`}
+            />
+            <span className="truncate">Sinkronisasi</span>
+          </span>
+          {isActivelySyncing ? (
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                activePage === 'sync'
+                  ? 'bg-indigo-100 text-indigo-800'
+                  : 'bg-teal-400/25 text-teal-100'
+              }`}
+            >
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              {pendingTotal > 0 ? pendingTotal : '...'}
+            </span>
+          ) : pendingTotal > 0 ? (
+            <span
+              className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                activePage === 'sync'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-amber-400 text-slate-950'
+              }`}
+            >
+              {pendingTotal}
+            </span>
+          ) : null}
         </button>
       )}
 
@@ -689,7 +722,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-lg p-1.5 text-blue-100 transition-colors hover:bg-white/10 hover:text-white"
+                  aria-label="Tutup menu"
+                  className="rounded-lg border border-white/20 bg-white/10 p-1.5 text-white transition-colors hover:bg-white/20"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -718,7 +752,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="rounded-lg p-1.5 text-slate-600 transition-colors hover:bg-slate-100 lg:hidden"
+                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:bg-slate-50 lg:hidden"
                 aria-label="Buka menu"
               >
                 <Menu className="h-5 w-5" />
@@ -726,36 +760,49 @@ export default function App() {
               <div className="truncate text-sm font-semibold text-slate-900">{headerTitle}</div>
             </div>
 
-            <div className="flex items-center gap-4 shrink-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
               {canViewSync && (
                 <button
                   type="button"
                   onClick={() => setActivePage('sync')}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 transition-colors duration-200 ease-in-out hover:text-blue-700 whitespace-nowrap"
+                  title="Buka halaman Sinkronisasi"
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-xs transition-all duration-200 ease-in-out whitespace-nowrap ${
+                    isActivelySyncing
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                      : isEffectivelyOffline
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : pendingTotal > 0
+                          ? 'border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100'
+                          : 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100'
+                  }`}
                 >
-                  {syncStatus?.is_syncing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                  {isActivelySyncing ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
                   ) : isEffectivelyOffline ? (
-                    <WifiOff className="h-3.5 w-3.5 text-amber-600" />
+                    <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                   ) : (
-                    <Wifi className="h-3.5 w-3.5 text-teal-600" />
+                    <Wifi className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                   )}
-                  <span
-                    className={
-                      syncStatus?.is_syncing
-                        ? 'text-indigo-700'
-                        : isEffectivelyOffline
-                          ? 'text-amber-700'
-                          : 'text-slate-700'
-                    }
-                  >
-                    {syncStatus?.is_syncing
-                      ? 'Menyinkronkan...'
+                  <span>
+                    {isActivelySyncing
+                      ? progressTotal > 0
+                        ? `Sync ${progressDone}/${progressTotal}`
+                        : 'Menyinkronkan...'
                       : isEffectivelyOffline
                         ? 'Offline'
                         : 'Online'}
-                    {!syncStatus?.is_syncing && pendingTotal > 0 ? ` · ${pendingTotal} antrean` : ''}
                   </span>
+                  {pendingTotal > 0 && (
+                    <span
+                      className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                        isActivelySyncing
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-amber-500 text-white'
+                      }`}
+                    >
+                      {pendingTotal} antrean
+                    </span>
+                  )}
                 </button>
               )}
               {canPay && activePage !== 'kasir' && (
@@ -835,6 +882,42 @@ export default function App() {
           </main>
         </div>
       </div>
+
+      {/* Global floating live background sync indicator (visible outside Sinkronisasi page) */}
+      {canViewSync && activePage !== 'sync' && isActivelySyncing && (
+        <button
+          type="button"
+          onClick={() => setActivePage('sync')}
+          className="no-print ks-modal-enter fixed bottom-5 right-5 z-30 w-72 rounded-2xl border border-indigo-200 bg-white/95 p-3.5 text-left shadow-xl backdrop-blur-md transition-all hover:border-indigo-300 hover:shadow-2xl"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-semibold text-indigo-900">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+              Sinkronisasi Berjalan
+            </span>
+            <span className="rounded-md bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-800 tabular-nums">
+              {progressTotal > 0 ? `${progressDone}/${progressTotal}` : `sisa ${pendingTotal}`}
+            </span>
+          </div>
+          <div className="mt-1 truncate text-[11px] text-slate-600">
+            {syncStatus?.progress_message || 'Mengirim antrean ke server aaPanel...'}
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
+            {progressTotal > 0 ? (
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500 transition-all duration-300"
+                style={{ width: `${Math.max(8, progressPct)}%` }}
+              />
+            ) : (
+              <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500" />
+            )}
+          </div>
+          <div className="mt-1.5 flex items-center justify-between text-[10px] font-medium text-slate-500">
+            <span>Sisa antrean: {pendingTotal.toLocaleString('id-ID')}</span>
+            <span className="text-indigo-700">Lihat detail →</span>
+          </div>
+        </button>
+      )}
 
       {/* Receipt Preview Modal */}
       {receiptModal && (

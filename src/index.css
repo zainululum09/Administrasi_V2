@@ -15,6 +15,11 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  button:not(:disabled),
+  [role="button"] {
+    cursor: pointer;
+  }
 }
 
 /* Modern ease-in-out motion primitives */

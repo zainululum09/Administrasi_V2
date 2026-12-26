@@ -384,6 +384,163 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
   }
 }
 
+export const REMOTE_TRUNCATABLE_TABLES = new Set<string>([
+  'pembayaran',
+  'pemasukan',
+  'pengeluaran',
+  'siswa',
+  'kelas_siswa',
+  'jenis_bayar',
+  'jenis_masuk',
+  'jenis_keluar',
+  'jenjang',
+  'tahun_ajaran',
+]);
+
+export interface RemoteTruncateResult {
+  ok: boolean;
+  skipped: boolean;
+  total_removed: number;
+  truncated: Array<{ table: string; removed: number }>;
+  message: string;
+}
+
+export async function runRemoteTruncate(tables: string[]): Promise<RemoteTruncateResult> {
+  const remoteTables = [...new Set(tables)].filter((t) => REMOTE_TRUNCATABLE_TABLES.has(t));
+  if (remoteTables.length === 0) {
+    return {
+      ok: true,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: 'Tidak ada tabel server aaPanel yang dipilih (hanya tabel lokal PC).',
+    };
+  }
+
+  const db = getDb();
+  const cfg = db.sync_config;
+
+  if (cfg.offline_simulation) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: 'Mode Offline aktif — database aaPanel belum ikut dikosongkan.',
+    };
+  }
+
+  if (!cfg.endpoint_url) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: 'URL endpoint aaPanel belum dikonfigurasi — hanya database lokal yang dikosongkan.',
+    };
+  }
+
+  const validated = validateSyncEndpointUrl(cfg.endpoint_url);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: `${validated.reason} — database aaPanel belum dikosongkan.`,
+    };
+  }
+
+  const token = getEffectiveToken();
+  if (!token) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: 'Token sinkronisasi belum diisi — database aaPanel belum dikosongkan.',
+    };
+  }
+
+  try {
+    const truncateUrl = new URL(validated.url.toString());
+    truncateUrl.searchParams.set('action', 'truncate');
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    const res = await fetch(truncateUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'X-Sync-Token': token,
+      },
+      body: JSON.stringify({
+        device_id: cfg.device_id,
+        requested_at: new Date().toISOString(),
+        tables: remoteTables,
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      const errText = (await res.text().catch(() => '')).slice(0, 220);
+      const hint =
+        res.status === 400 && /aksi tidak dikenali/i.test(errText)
+          ? ' Perbarui file api_sync.php di server aaPanel.'
+          : '';
+      return {
+        ok: false,
+        skipped: false,
+        total_removed: 0,
+        truncated: [],
+        message: `Server aaPanel mengembalikan HTTP ${res.status}${errText ? `: ${errText}` : '.'}${hint}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      ok?: boolean;
+      error?: string;
+      total_removed?: number;
+      truncated?: Array<{ table: string; removed: number }>;
+    };
+
+    if (!json.ok) {
+      return {
+        ok: false,
+        skipped: false,
+        total_removed: 0,
+        truncated: [],
+        message: json.error || 'Server aaPanel gagal mengosongkan tabel.',
+      };
+    }
+
+    const truncated = Array.isArray(json.truncated) ? json.truncated : [];
+    const totalRemoved =
+      typeof json.total_removed === 'number'
+        ? json.total_removed
+        : truncated.reduce((sum, item) => sum + (Number(item.removed) || 0), 0);
+
+    return {
+      ok: true,
+      skipped: false,
+      total_removed: totalRemoved,
+      truncated,
+      message: `Database aaPanel ikut dikosongkan (${totalRemoved.toLocaleString('id-ID')} baris dari ${truncated.length} tabel).`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Koneksi gagal';
+    return {
+      ok: false,
+      skipped: false,
+      total_removed: 0,
+      truncated: [],
+      message: `Gagal menghubungi server aaPanel untuk mengosongkan tabel (${msg}).`,
+    };
+  }
+}
+
 export function restartSyncScheduler(): void {
   if (timerHandle) {
     clearInterval(timerHandle);

@@ -211,7 +211,7 @@ export function KasView({ master, kind, canEdit, onSyncPendingChanged }: KasView
                 setStart('');
                 setEnd('');
               }}
-              className="text-xs font-semibold text-indigo-700 hover:underline"
+              className="rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-100"
             >
               Reset
             </button>
@@ -267,8 +267,9 @@ export function KasView({ master, kind, canEdit, onSyncPendingChanged }: KasView
                         <button
                           type="button"
                           onClick={() => void handleDelete(r)}
-                          className="rounded p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
                           aria-label="Hapus"
+                          title="Hapus catatan"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

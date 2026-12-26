@@ -427,7 +427,7 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
                   <button
                     type="button"
                     onClick={() => void apiDownload(`/api/sync/bundle/${f.file}`, f.file)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Unduh
@@ -475,7 +475,7 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
           <button
             type="button"
             onClick={() => void fetchStatusSilent(false)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
           >
             <RefreshCw className={`h-3 w-3 ${isSyncingLive ? 'animate-spin' : ''}`} />
             Segarkan

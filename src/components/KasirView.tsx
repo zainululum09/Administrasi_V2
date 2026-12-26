@@ -294,7 +294,7 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                 setCart([]);
                 searchInputRef.current?.focus();
               }}
-              className="text-xs font-semibold text-indigo-600 transition-colors hover:text-indigo-800 whitespace-nowrap shrink-0"
+              className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-100 whitespace-nowrap shrink-0"
             >
               Ganti Siswa
             </button>
@@ -576,8 +576,9 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                         <button
                           type="button"
                           onClick={() => removeCartItem(c.key)}
-                          className="rounded p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
                           aria-label="Hapus item"
+                          title="Hapus dari keranjang"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -654,11 +655,12 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                       <button
                         type="button"
                         onClick={() => void loadStudent(tx.nis)}
-                        className="text-left font-semibold text-slate-900 hover:text-indigo-700 hover:underline"
+                        title="Buka data pembayaran siswa ini"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-left font-semibold text-indigo-800 transition-colors hover:border-indigo-300 hover:bg-indigo-50"
                       >
                         {tx.siswa_nama}
                       </button>
-                      <div className="text-[11px] text-slate-500 tabular-nums">
+                      <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
                         {tx.nis} · {tx.kelas}
                       </div>
                     </td>
@@ -672,7 +674,7 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                       <button
                         type="button"
                         onClick={() => void handleReprint(tx.kode_transaksi)}
-                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold text-indigo-700 transition-colors duration-150 hover:bg-indigo-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-semibold text-indigo-700 shadow-xs transition-colors duration-150 hover:border-indigo-300 hover:bg-indigo-100"
                       >
                         <Printer className="h-3.5 w-3.5" />
                         80mm

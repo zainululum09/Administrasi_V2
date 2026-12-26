@@ -45,6 +45,7 @@ import {
   runFullSnapshotPush,
   runPullOrRestore,
   runPushSync,
+  runRemoteTruncate,
 } from './server/syncWorker';
 import {
   LEGACY_TARGET_META,
@@ -2479,7 +2480,7 @@ const truncateSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
-app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), (req, res) => {
+app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), async (req, res) => {
   const parsed = truncateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Pilih minimal satu tabel dan masukkan password Super Admin.' });
@@ -2567,13 +2568,24 @@ app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), 
 
   const totalRemoved = results.reduce((sum, r) => sum + r.removed, 0);
   const summaryTxt = results.map((r) => `${r.key} (${r.removed})`).join(', ');
+  saveDb();
+
+  // Sinkronkan pengosongan ke database aaPanel jika terhubung
+  const remote = await runRemoteTruncate(selected);
+
+  const remoteNote = remote.ok
+    ? remote.skipped
+      ? 'aaPanel dilewati'
+      : `aaPanel dikosongkan (${remote.total_removed})`
+    : `aaPanel gagal/dilewati: ${remote.message}`;
+
   writeAudit(
     req.auth!,
     'TRUNCATE_DB',
     'sistem',
     auditCleared
-      ? `Mengosongkan tabel termasuk audit_logs: ${summaryTxt}`
-      : `Mengosongkan tabel DB: ${summaryTxt}`
+      ? `Mengosongkan tabel termasuk audit_logs: ${summaryTxt} · ${remoteNote}`
+      : `Mengosongkan tabel DB: ${summaryTxt} · ${remoteNote}`
   );
   saveDb();
 
@@ -2581,6 +2593,7 @@ app.post('/api/admin/truncate-tables', requireAuth, requireRoles('superadmin'), 
     ok: true,
     total_removed: totalRemoved,
     tables: results,
+    remote,
   });
 });
 

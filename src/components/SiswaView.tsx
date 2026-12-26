@@ -560,16 +560,18 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                         <button
                           type="button"
                           onClick={() => openEdit(s)}
-                          className="mr-1 rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                          className="mr-1.5 rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
                           aria-label="Edit siswa"
+                          title="Edit siswa"
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDelete(s)}
-                          className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
                           aria-label="Hapus siswa"
+                          title="Hapus siswa"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

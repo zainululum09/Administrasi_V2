@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
-import { notifyError, notifySuccess } from '../lib/alerts';
+import { AlertTriangle, CheckCircle2, Cloud, Loader2, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { notifyError, notifySuccess, notifyWarning } from '../lib/alerts';
 import { apiFetch } from '../lib/api';
 
 interface DbTableInfo {
@@ -18,10 +18,19 @@ const GROUP_LABELS: Record<DbTableInfo['group'], string> = {
   master: 'Data Master',
 };
 
+interface TruncateRemoteResult {
+  ok: boolean;
+  skipped: boolean;
+  total_removed: number;
+  truncated: Array<{ table: string; removed: number }>;
+  message: string;
+}
+
 interface TruncateResult {
   ok: boolean;
   total_removed: number;
   tables: Array<{ key: string; label: string; removed: number }>;
+  remote?: TruncateRemoteResult;
 }
 
 interface TruncateTablesPanelProps {
@@ -103,7 +112,17 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
         }),
       });
       setResult(res);
-      notifySuccess('Tabel berhasil dikosongkan', `${res.total_removed.toLocaleString('id-ID')} baris dihapus.`);
+      if (res.remote && !res.remote.ok) {
+        notifyWarning(
+          'Tabel lokal dikosongkan',
+          `${res.total_removed.toLocaleString('id-ID')} baris lokal dihapus. ${res.remote.message}`
+        );
+      } else {
+        notifySuccess(
+          'Tabel berhasil dikosongkan',
+          `${res.total_removed.toLocaleString('id-ID')} baris lokal dihapus.${res.remote && !res.remote.skipped ? ` aaPanel: ${res.remote.total_removed.toLocaleString('id-ID')} baris.` : ''}`
+        );
+      }
       setSelected([]);
       setConfirmText('');
       setPassword('');
@@ -126,9 +145,13 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
       <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-3 text-xs text-rose-900">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
         <div className="space-y-1">
-          <div className="font-semibold">Khusus Super Admin · Tindakan Permanen (Database Lokal)</div>
+          <div className="font-semibold">Khusus Super Admin · Tindakan Permanen (Lokal &amp; Server aaPanel)</div>
           <p className="text-rose-800/90">
-            Data pada tabel yang dicentang akan dihapus secara permanen dari database lokal PC ini (tidak dapat dibatalkan).
+            Data pada tabel yang dicentang akan dihapus permanen dari <strong>database lokal PC ini</strong> dan ikut dikosongkan di{' '}
+            <strong>database MySQL aaPanel</strong> yang terhubung (kecuali tabel lokal seperti{' '}
+            <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[10px]">receipt_seq</code>,{' '}
+            <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[10px]">sync_queue</code>, dan{' '}
+            <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[10px]">audit_logs</code>).
             Akun pengguna, profil/logo yayasan, kode utama <strong>SPP</strong>, dan tahun ajaran aktif selalu dilindungi.
           </p>
         </div>
@@ -149,28 +172,28 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
             <button
               type="button"
               onClick={() => selectPreset('transaksi')}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
             >
               Transaksi Saja
             </button>
             <button
               type="button"
               onClick={() => selectPreset('operasional')}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
             >
               Transaksi + Siswa
             </button>
             <button
               type="button"
               onClick={() => selectPreset('all')}
-              className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100"
+              className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 shadow-xs transition-colors hover:bg-rose-100"
             >
               Centang Semua
             </button>
             <button
               type="button"
               onClick={() => selectPreset('none')}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-600 shadow-xs transition-colors hover:bg-slate-100"
             >
               Batal
             </button>
@@ -178,7 +201,7 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
               type="button"
               onClick={() => void loadTables()}
               title="Muat ulang jumlah data"
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:bg-slate-100"
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
@@ -300,7 +323,7 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
             <div>
               <div className="font-semibold text-slate-900">
-                Pengosongan selesai — total {result.total_removed.toLocaleString('id-ID')} baris dihapus.
+                Pengosongan lokal selesai — total {result.total_removed.toLocaleString('id-ID')} baris dihapus.
               </div>
               <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
                 {result.tables.map((t) => (
@@ -311,6 +334,40 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
               </div>
             </div>
           </div>
+
+          {result.remote && (
+            <div
+              className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+                result.remote.ok && !result.remote.skipped
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : result.remote.skipped
+                    ? 'border-amber-200 bg-amber-50 text-amber-900'
+                    : 'border-rose-200 bg-rose-50 text-rose-900'
+              }`}
+            >
+              <Cloud className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="space-y-1">
+                <div className="font-semibold">
+                  Status Server aaPanel:{' '}
+                  {result.remote.ok && !result.remote.skipped
+                    ? 'Ikut Dikosongkan'
+                    : result.remote.skipped
+                      ? 'Dilewati'
+                      : 'Gagal'}
+                </div>
+                <div className="text-[11px] leading-relaxed">{result.remote.message}</div>
+                {result.remote.truncated.length > 0 && (
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] opacity-90">
+                    {result.remote.truncated.map((item) => (
+                      <span key={item.table}>
+                        <strong>{item.table}</strong>: {item.removed.toLocaleString('id-ID')}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

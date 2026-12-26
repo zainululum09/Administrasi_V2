@@ -160,7 +160,11 @@ export function DashboardView({
           <button
             type="button"
             onClick={onOpenSync}
-            className="mt-1 text-xs font-semibold text-indigo-700 hover:underline"
+            className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors ${
+              data.sync_pending > 0
+                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+            }`}
           >
             {data.sync_pending > 0
               ? `${data.sync_pending} perubahan menunggu sync`
@@ -279,7 +283,7 @@ export function DashboardView({
                       <button
                         type="button"
                         onClick={() => void handleReprint(p.kode_transaksi)}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-xs font-semibold text-indigo-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-100"
                       >
                         <Printer className="h-3.5 w-3.5" />
                         80mm

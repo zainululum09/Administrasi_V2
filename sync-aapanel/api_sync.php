@@ -6,6 +6,7 @@
  *   - POST ?action=push          (Backup perubahan dari PC lokal ke cloud MySQL)
  *   - GET  ?action=pull&since=.. (Ambil perubahan terbaru sejak waktu tertentu)
  *   - GET  ?action=restore       (Pulihkan seluruh database ke PC baru)
+ *   - POST ?action=truncate      (Kosongkan tabel terpilih dari Super Admin)
  */
 
 declare(strict_types=1);
@@ -396,5 +397,78 @@ if (($action === 'pull' || $action === 'restore') && $_SERVER['REQUEST_METHOD'] 
     exit;
 }
 
+if ($action === 'truncate' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $raw = file_get_contents('php://input');
+    $body = json_decode($raw ?: '', true);
+    if (!is_array($body) || !isset($body['tables']) || !is_array($body['tables'])) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Payload JSON tabel tidak valid.']);
+        exit;
+    }
+
+    // Allowlist ketat: hanya tabel yang diizinkan dan dengan proteksi data utama
+    $allowedTruncate = [
+        'pembayaran'   => 'DELETE FROM pembayaran',
+        'pemasukan'    => 'DELETE FROM pemasukan',
+        'pengeluaran'  => 'DELETE FROM pengeluaran',
+        'siswa'        => 'DELETE FROM siswa',
+        'kelas_siswa'  => 'DELETE FROM kelas_siswa',
+        'jenis_bayar'  => "DELETE FROM jenis_bayar WHERE id <> 'SPP' AND (is_spp = 0 OR is_spp IS NULL)",
+        'jenis_masuk'  => 'DELETE FROM jenis_masuk',
+        'jenis_keluar' => 'DELETE FROM jenis_keluar',
+        'jenjang'      => 'DELETE FROM jenjang',
+        'tahun_ajaran' => 'DELETE FROM tahun_ajaran WHERE is_active = 0 OR is_active IS NULL',
+    ];
+
+    $targets = [];
+    foreach ($body['tables'] as $tbl) {
+        if (!is_string($tbl)) continue;
+        $key = trim($tbl);
+        if (array_key_exists($key, $allowedTruncate) && !in_array($key, $targets, true)) {
+            $targets[] = $key;
+        }
+    }
+
+    if (count($targets) === 0) {
+        echo json_encode([
+            'ok' => true,
+            'truncated' => [],
+            'total_removed' => 0,
+            'server_time' => gmdate('c'),
+        ]);
+        exit;
+    }
+
+    $results = [];
+    $totalRemoved = 0;
+
+    $pdo->beginTransaction();
+    try {
+        foreach ($targets as $tbl) {
+            $stmt = $pdo->prepare($allowedTruncate[$tbl]);
+            $stmt->execute();
+            $removed = (int)$stmt->rowCount();
+            $results[] = ['table' => $tbl, 'removed' => $removed];
+            $totalRemoved += $removed;
+        }
+        $pdo->commit();
+
+        echo json_encode([
+            'ok' => true,
+            'truncated' => $results,
+            'total_removed' => $totalRemoved,
+            'server_time' => gmdate('c'),
+        ]);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => 'Gagal mengosongkan tabel di database MySQL server.']);
+    }
+    exit;
+}
+
 http_response_code(400);
 echo json_encode(['ok' => false, 'error' => 'Aksi tidak dikenali.']);
+

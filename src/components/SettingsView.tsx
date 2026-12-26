@@ -670,7 +670,13 @@ export function SettingsView({
                       <td className="px-4 py-2.5 text-right">
                         {!(masterType === 'jenis_bayar' && item.id === 'SPP') &&
                           !(masterType === 'tahun_ajaran' && 'is_active' in item && item.is_active) && (
-                          <button type="button" onClick={() => void deleteMasterItem(item.id)} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
+                          <button
+                            type="button"
+                            onClick={() => void deleteMasterItem(item.id)}
+                            title="Hapus data master"
+                            aria-label="Hapus data master"
+                            className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
+                          >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
@@ -744,7 +750,13 @@ export function SettingsView({
                     <td className="px-4 py-2.5 font-mono text-slate-500">{u.nis_link || '-'}</td>
                     <td className="px-4 py-2.5 text-right">
                       {u.id !== currentUser.id && (
-                        <button type="button" onClick={() => void deleteUser(u)} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
+                        <button
+                          type="button"
+                          onClick={() => void deleteUser(u)}
+                          title="Hapus pengguna"
+                          aria-label="Hapus pengguna"
+                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
+                        >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       )}
