@@ -3,6 +3,7 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import writeXlsxFile, { type Row } from 'write-excel-file/node';
 import type { IntervalMode, Pembayaran, ReceiptData, UserRole } from './src/types';
@@ -2628,7 +2629,12 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    const distCandidates = [
+      path.resolve(moduleDir, 'dist'),
+      path.resolve(process.cwd(), 'dist'),
+    ];
+    const distDir = distCandidates.find((d) => fs.existsSync(path.join(d, 'index.html'))) || distCandidates[0];
     app.use(express.static(distDir));
     app.get('*', (req, res) => {
       if (req.path.startsWith('/api/')) {
@@ -2640,7 +2646,9 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`KasSekolah server listening on http://0.0.0.0:${PORT}`);
+    console.log(
+      `[${new Date().toISOString()}] KasSekolah server listening on http://127.0.0.1:${PORT} (env=${process.env.NODE_ENV || 'development'}, main_db=${mainDbInfo.dbPath}, queue_dir=${initialQueueDir})`
+    );
   });
 }
 

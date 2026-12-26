@@ -3,12 +3,11 @@
 KasSekolah dikemas sebagai **aplikasi web lokal yang tetap dibuka lewat browser** (bukan jendela aplikasi desktop Electron).
 
 Saat installer `KasSekolah-Setup-2.0.0.exe` dipasang di komputer Windows:
-- **Server otomatis berjalan di latar belakang setiap Windows start** (tanpa jendela hitam CMD) melalui folder Startup pengguna (`KasSekolah Server.lnk`).
-- **Shortcut Desktop & Start Menu** otomatis menyalakan server jika belum aktif, lalu **membuka KasSekolah di browser default** (`http://127.0.0.1:3847`).
+- **Server otomatis berjalan diam di latar belakang setiap Windows start** (tanpa jendela hitam CMD) melalui folder Startup pengguna (`KasSekolah Server.lnk`).
+- **Shortcut Desktop & Start Menu** memakai ikon `kassekolah.ico`, otomatis menyalakan server secara diam jika belum aktif, lalu **membuka KasSekolah di browser default** (`http://127.0.0.1:3847`).
 - **Mode produksi aktif otomatis** (`NODE_ENV=production`) sehingga label bantu / simulasi disembunyikan.
-- **Data lokal aman** disimpan di `%APPDATA%\KasSekolah\data\kassekolah.sqlite` (tidak ikut terhapus saat update atau uninstall).
-- **Antrean sinkronisasi memakai SQLite** (`sync_queue.sqlite`) di direktori yang Anda pilih saat wizard instalasi atau setup awal.
-- **Log server** tersimpan di `%APPDATA%\KasSekolah\server.log` untuk memudahkan diagnosa jika diperlukan.
+- **Database SQLite utama & antrean aman** disimpan di `Documents\KasSekolah\data` (`kassekolah.sqlite` & `sync_queue.sqlite`) — folder bisa disesuaikan saat wizard instalasi dan tidak ikut terhapus saat update atau uninstall.
+- **Log server** tersimpan di `%APPDATA%\KasSekolah\server.log` untuk memudahkan diagnosa jika server gagal aktif.
 
 ## Kebutuhan
 - **Di komputer target (kasir/admin)**: Windows 10/11 (64-bit) + **Node.js 20 LTS atau 22 LTS**.

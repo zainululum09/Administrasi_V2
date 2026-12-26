@@ -46,6 +46,12 @@ for (const docFile of ['.env.example', 'DOKUMENTASI_MIGRASI.md']) {
   }
 }
 
+// Verify icon exists for Inno Setup
+const iconPath = path.resolve(__dirname, 'kassekolah.ico');
+if (!fs.existsSync(iconPath)) {
+  console.warn('Peringatan: kassekolah.ico tidak ditemukan di packaging/windows/.');
+}
+
 // Create clean production-only package.json for server.mjs runtime dependencies
 const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
 const runtimePkg = {
@@ -65,4 +71,11 @@ fs.writeFileSync(path.join(bundleDir, 'package.json'), JSON.stringify(runtimePkg
 
 console.log('Menginstal dependensi runtime produksi di app-bundle...');
 execSync('npm install --omit=dev --no-audit --no-fund', { cwd: bundleDir, stdio: 'inherit' });
+
+// Verify sql.js WASM binary exists in bundle
+const wasmPath = path.join(bundleDir, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm');
+if (!fs.existsSync(wasmPath)) {
+  throw new Error('File sql-wasm.wasm tidak ditemukan di app-bundle/node_modules/sql.js/dist/.');
+}
+
 console.log('Bundle v2.0.0 siap di:', bundleDir);

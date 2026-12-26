@@ -2,20 +2,21 @@
 import crypto4 from "crypto";
 import "dotenv/config";
 import express from "express";
-import fs2 from "fs";
-import path2 from "path";
+import fs4 from "fs";
+import path4 from "path";
 import { z } from "zod";
 import writeXlsxFile from "write-excel-file/node";
 
 // server/db.ts
 import crypto2 from "crypto";
-import fs from "fs";
-import path from "path";
+import fs3 from "fs";
+import path3 from "path";
 
 // server/security.ts
 import crypto from "crypto";
 import net from "net";
 var SESSION_TTL_MS = 1e3 * 60 * 60 * 12;
+var SESSION_COOKIE_NAME = "kassekolah_sid";
 var sessions = /* @__PURE__ */ new Map();
 var SESSION_SECRET = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
 function hashPassword(password) {
@@ -77,6 +78,24 @@ function parseBearerToken(headerValue) {
   const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
   return match ? match[1].trim() : null;
 }
+function parseCookieHeader(cookieHeader, name) {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      const val = part.slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+  }
+  return null;
+}
 function isPrivateIp(ip) {
   if (ip === "::1" || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80:")) {
     return true;
@@ -121,9 +140,1144 @@ function validateSyncEndpointUrl(rawUrl) {
   return { ok: true, url: parsed };
 }
 
+// server/appDb.ts
+import fs from "fs";
+import path from "path";
+import initSqlJs from "sql.js";
+var APP_DB_FILENAME = "kassekolah.sqlite";
+var SQL = null;
+var appDb = null;
+var activeDbPath = "";
+function locateWasmFile() {
+  const candidates = [
+    path.resolve(process.cwd(), "node_modules/sql.js/dist/sql-wasm.wasm"),
+    path.resolve(process.cwd(), "app-bundle/node_modules/sql.js/dist/sql-wasm.wasm")
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return path.resolve(process.cwd(), "node_modules/sql.js/dist/sql-wasm.wasm");
+}
+async function ensureSqlEngine() {
+  if (SQL) return SQL;
+  const wasmPath = locateWasmFile();
+  const wasmBinary = fs.existsSync(wasmPath) ? fs.readFileSync(wasmPath) : void 0;
+  SQL = await initSqlJs(
+    wasmBinary ? {
+      wasmBinary: wasmBinary.buffer.slice(
+        wasmBinary.byteOffset,
+        wasmBinary.byteOffset + wasmBinary.byteLength
+      )
+    } : void 0
+  );
+  return SQL;
+}
+function ensureSchema(db) {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS app_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS school_profile (
+      id INTEGER PRIMARY KEY,
+      app_name TEXT NOT NULL DEFAULT 'KasSekolah',
+      nama_sekolah TEXT NOT NULL,
+      alamat_singkat TEXT NOT NULL DEFAULT '',
+      telepon TEXT NOT NULL DEFAULT '',
+      header_kop TEXT NOT NULL DEFAULT '',
+      footer_kwitansi TEXT NOT NULL DEFAULT '',
+      logo_url TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_config (
+      id INTEGER PRIMARY KEY,
+      endpoint_url TEXT NOT NULL DEFAULT '',
+      api_token TEXT NOT NULL DEFAULT '',
+      interval_mode TEXT NOT NULL DEFAULT '15m',
+      auto_sync_enabled INTEGER NOT NULL DEFAULT 0,
+      offline_simulation INTEGER NOT NULL DEFAULT 0,
+      last_sync_at TEXT,
+      last_pull_at TEXT,
+      last_status TEXT NOT NULL DEFAULT 'idle',
+      last_message TEXT NOT NULL DEFAULT '',
+      device_id TEXT NOT NULL,
+      queue_db_dir TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS receipt_seq (
+      date_key TEXT PRIMARY KEY,
+      seq INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      nama_lengkap TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL,
+      nis_link TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS jenjang (
+      id TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS tahun_ajaran (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS bulan_akademik (
+      id TEXT PRIMARY KEY,
+      urutan INTEGER NOT NULL,
+      nama TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS jenis_bayar (
+      id TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      nominal_default REAL NOT NULL DEFAULT 0,
+      ket TEXT NOT NULL DEFAULT '',
+      is_spp INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS jenis_masuk (
+      id TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      nominal_default REAL NOT NULL DEFAULT 0,
+      ket TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS jenis_keluar (
+      id TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      nominal_default REAL NOT NULL DEFAULT 0,
+      ket TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS siswa (
+      nis TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      id_jenjang TEXT NOT NULL,
+      kelas TEXT NOT NULL,
+      spp_nominal REAL NOT NULL DEFAULT 0,
+      angkatan INTEGER NOT NULL DEFAULT 0,
+      ttl TEXT NOT NULL DEFAULT '',
+      kelamin TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS kelas_siswa (
+      id TEXT PRIMARY KEY,
+      nis TEXT NOT NULL,
+      id_tahun TEXT NOT NULL,
+      nama_kelas TEXT NOT NULL,
+      tgl_upload TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS pembayaran (
+      id TEXT PRIMARY KEY,
+      kode_transaksi TEXT NOT NULL,
+      id_bayar TEXT NOT NULL,
+      nis TEXT NOT NULL,
+      id_jenjang TEXT NOT NULL,
+      ket_kelas TEXT NOT NULL,
+      id_tahun TEXT NOT NULL,
+      jenis TEXT NOT NULL,
+      id_bulan TEXT,
+      nominal REAL NOT NULL DEFAULT 0,
+      tanggal TEXT NOT NULL,
+      keterangan TEXT NOT NULL DEFAULT '',
+      user_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS pemasukan (
+      id TEXT PRIMARY KEY,
+      id_jenis TEXT NOT NULL,
+      nominal REAL NOT NULL DEFAULT 0,
+      tanggal TEXT NOT NULL,
+      keterangan TEXT NOT NULL DEFAULT '',
+      user_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS pengeluaran (
+      id TEXT PRIMARY KEY,
+      id_jenis TEXT NOT NULL,
+      nominal REAL NOT NULL DEFAULT 0,
+      tanggal TEXT NOT NULL,
+      keterangan TEXT NOT NULL DEFAULT '',
+      user_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      username TEXT NOT NULL,
+      nama_user TEXT NOT NULL,
+      role TEXT NOT NULL,
+      aksi TEXT NOT NULL,
+      entitas TEXT NOT NULL,
+      detail TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_siswa_jenjang ON siswa (id_jenjang);
+    CREATE INDEX IF NOT EXISTS idx_ks_nis_tahun ON kelas_siswa (nis, id_tahun);
+    CREATE INDEX IF NOT EXISTS idx_pay_nis_tanggal ON pembayaran (nis, tanggal);
+    CREATE INDEX IF NOT EXISTS idx_pay_kode ON pembayaran (kode_transaksi);
+    CREATE INDEX IF NOT EXISTS idx_pay_tanggal ON pembayaran (tanggal);
+    CREATE INDEX IF NOT EXISTS idx_in_tanggal ON pemasukan (tanggal);
+    CREATE INDEX IF NOT EXISTS idx_out_tanggal ON pengeluaran (tanggal);
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at DESC);
+  `);
+}
+function flushToDisk() {
+  if (!appDb || !activeDbPath) return;
+  fs.mkdirSync(path.dirname(activeDbPath), { recursive: true });
+  const tmpPath = `${activeDbPath}.tmp`;
+  const data = appDb.export();
+  fs.writeFileSync(tmpPath, Buffer.from(data));
+  fs.renameSync(tmpPath, activeDbPath);
+}
+function getAppDbPath() {
+  return activeDbPath;
+}
+async function openAppDb(dataDir) {
+  const resolvedDir = path.resolve(dataDir);
+  fs.mkdirSync(resolvedDir, { recursive: true });
+  activeDbPath = path.join(resolvedDir, APP_DB_FILENAME);
+  const sql = await ensureSqlEngine();
+  if (appDb) {
+    try {
+      appDb.close();
+    } catch {
+    }
+    appDb = null;
+  }
+  const existed = fs.existsSync(activeDbPath);
+  if (existed) {
+    const fileBuf = fs.readFileSync(activeDbPath);
+    try {
+      appDb = new sql.Database(new Uint8Array(fileBuf));
+    } catch {
+      const backupPath = `${activeDbPath}.corrupt-${Date.now()}`;
+      try {
+        fs.copyFileSync(activeDbPath, backupPath);
+      } catch {
+      }
+      appDb = new sql.Database();
+      ensureSchema(appDb);
+      flushToDisk();
+      return { exists: false, path: activeDbPath };
+    }
+  } else {
+    appDb = new sql.Database();
+  }
+  ensureSchema(appDb);
+  return { exists: existed, path: activeDbPath };
+}
+function getRows(db, sql) {
+  const res = db.exec(sql);
+  return res.length ? res[0].values : [];
+}
+function asStr(v, fallback = "") {
+  return v == null ? fallback : String(v);
+}
+function asNullStr(v) {
+  return v == null ? null : String(v);
+}
+function asNum(v, fallback = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+function hasAppDbData() {
+  if (!appDb) return false;
+  const metaRows = getRows(appDb, "SELECT key, value FROM app_meta WHERE key = 'version'");
+  const profileRows = getRows(appDb, "SELECT id FROM school_profile LIMIT 1");
+  return metaRows.length > 0 && profileRows.length > 0;
+}
+function readSchemaFromSqlite(fallback) {
+  if (!appDb) return fallback;
+  const db = appDb;
+  const meta = /* @__PURE__ */ new Map();
+  for (const row of getRows(db, "SELECT key, value FROM app_meta")) {
+    meta.set(asStr(row[0]), asStr(row[1]));
+  }
+  const profileRows = getRows(
+    db,
+    "SELECT id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, updated_at FROM school_profile LIMIT 1"
+  );
+  const school_profile = profileRows.length ? {
+    id: asNum(profileRows[0][0], 1),
+    app_name: asStr(profileRows[0][1], "KasSekolah").trim() || "KasSekolah",
+    nama_sekolah: asStr(profileRows[0][2], fallback.school_profile.nama_sekolah),
+    alamat_singkat: asStr(profileRows[0][3]),
+    telepon: asStr(profileRows[0][4]),
+    header_kop: asStr(profileRows[0][5]),
+    footer_kwitansi: asStr(profileRows[0][6]),
+    logo_url: asStr(profileRows[0][7]),
+    updated_at: asStr(profileRows[0][8], fallback.school_profile.updated_at)
+  } : fallback.school_profile;
+  const syncRows = getRows(
+    db,
+    "SELECT endpoint_url, api_token, interval_mode, auto_sync_enabled, offline_simulation, last_sync_at, last_pull_at, last_status, last_message, device_id, queue_db_dir FROM sync_config LIMIT 1"
+  );
+  const sync_config = syncRows.length ? {
+    endpoint_url: asStr(syncRows[0][0]),
+    api_token: asStr(syncRows[0][1]),
+    interval_mode: asStr(syncRows[0][2], "15m") || "15m",
+    auto_sync_enabled: asNum(syncRows[0][3]) === 1,
+    offline_simulation: asNum(syncRows[0][4]) === 1,
+    last_sync_at: asNullStr(syncRows[0][5]),
+    last_pull_at: asNullStr(syncRows[0][6]),
+    last_status: asStr(syncRows[0][7], "idle") || "idle",
+    last_message: asStr(syncRows[0][8]),
+    device_id: asStr(syncRows[0][9], fallback.sync_config.device_id),
+    ...syncRows[0][10] != null && String(syncRows[0][10]).trim() ? { queue_db_dir: String(syncRows[0][10]) } : {}
+  } : fallback.sync_config;
+  const receipt_seq = {};
+  for (const row of getRows(db, "SELECT date_key, seq FROM receipt_seq")) {
+    receipt_seq[asStr(row[0])] = asNum(row[1]);
+  }
+  const users = getRows(
+    db,
+    "SELECT id, username, nama_lengkap, password_hash, role, nis_link, active, updated_at FROM users"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    username: asStr(r[1]),
+    nama_lengkap: asStr(r[2]),
+    password_hash: asStr(r[3]),
+    role: asStr(r[4]),
+    nis_link: asNullStr(r[5]),
+    active: asNum(r[6], 1) === 1,
+    updated_at: asStr(r[7])
+  }));
+  const jenjang = getRows(db, "SELECT id, nama, is_active FROM jenjang").map((r) => ({
+    id: asStr(r[0]),
+    nama: asStr(r[1]),
+    is_active: asNum(r[2], 1) === 1
+  }));
+  const tahun_ajaran = getRows(
+    db,
+    "SELECT id, label, is_active FROM tahun_ajaran"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    label: asStr(r[1]),
+    is_active: asNum(r[2], 0) === 1
+  }));
+  const bulan_akademik = getRows(
+    db,
+    "SELECT id, urutan, nama FROM bulan_akademik ORDER BY urutan ASC"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    urutan: asNum(r[1]),
+    nama: asStr(r[2])
+  }));
+  const jenis_bayar = getRows(
+    db,
+    "SELECT id, nama, nominal_default, ket, is_spp FROM jenis_bayar"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    nama: asStr(r[1]),
+    nominal_default: asNum(r[2]),
+    ket: asStr(r[3]),
+    is_spp: asNum(r[4], 0) === 1
+  }));
+  const jenis_masuk = getRows(
+    db,
+    "SELECT id, nama, nominal_default, ket FROM jenis_masuk"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    nama: asStr(r[1]),
+    nominal_default: asNum(r[2]),
+    ket: asStr(r[3])
+  }));
+  const jenis_keluar = getRows(
+    db,
+    "SELECT id, nama, nominal_default, ket FROM jenis_keluar"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    nama: asStr(r[1]),
+    nominal_default: asNum(r[2]),
+    ket: asStr(r[3])
+  }));
+  const siswa = getRows(
+    db,
+    "SELECT nis, nama, id_jenjang, kelas, spp_nominal, angkatan, ttl, kelamin, created_at, updated_at, deleted_at FROM siswa"
+  ).map((r) => ({
+    nis: asStr(r[0]),
+    nama: asStr(r[1]),
+    id_jenjang: asStr(r[2]),
+    kelas: asStr(r[3]),
+    spp_nominal: asNum(r[4]),
+    angkatan: asNum(r[5]),
+    ttl: asStr(r[6]),
+    kelamin: r[7] === "L" || r[7] === "P" ? r[7] : "",
+    created_at: asStr(r[8]),
+    updated_at: asStr(r[9]),
+    deleted_at: asNullStr(r[10])
+  }));
+  const kelas_siswa = getRows(
+    db,
+    "SELECT id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at FROM kelas_siswa"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    nis: asStr(r[1]),
+    id_tahun: asStr(r[2]),
+    nama_kelas: asStr(r[3]),
+    tgl_upload: asStr(r[4]),
+    updated_at: asStr(r[5]),
+    deleted_at: asNullStr(r[6])
+  }));
+  const pembayaran = getRows(
+    db,
+    "SELECT id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pembayaran"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    kode_transaksi: asStr(r[1]),
+    id_bayar: asStr(r[2]),
+    nis: asStr(r[3]),
+    id_jenjang: asStr(r[4]),
+    ket_kelas: asStr(r[5]),
+    id_tahun: asStr(r[6]),
+    jenis: asStr(r[7]),
+    id_bulan: asNullStr(r[8]),
+    nominal: asNum(r[9]),
+    tanggal: asStr(r[10]),
+    keterangan: asStr(r[11]),
+    user_id: asStr(r[12]),
+    updated_at: asStr(r[13]),
+    deleted_at: asNullStr(r[14])
+  }));
+  const pemasukan = getRows(
+    db,
+    "SELECT id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pemasukan"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    id_jenis: asStr(r[1]),
+    nominal: asNum(r[2]),
+    tanggal: asStr(r[3]),
+    keterangan: asStr(r[4]),
+    user_id: asStr(r[5]),
+    updated_at: asStr(r[6]),
+    deleted_at: asNullStr(r[7])
+  }));
+  const pengeluaran = getRows(
+    db,
+    "SELECT id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pengeluaran"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    id_jenis: asStr(r[1]),
+    nominal: asNum(r[2]),
+    tanggal: asStr(r[3]),
+    keterangan: asStr(r[4]),
+    user_id: asStr(r[5]),
+    updated_at: asStr(r[6]),
+    deleted_at: asNullStr(r[7])
+  }));
+  const audit_logs = getRows(
+    db,
+    "SELECT id, user_id, username, nama_user, role, aksi, entitas, detail, created_at FROM audit_logs ORDER BY created_at DESC"
+  ).map((r) => ({
+    id: asStr(r[0]),
+    user_id: asStr(r[1]),
+    username: asStr(r[2]),
+    nama_user: asStr(r[3]),
+    role: asStr(r[4]),
+    aksi: asStr(r[5]),
+    entitas: asStr(r[6]),
+    detail: asStr(r[7]),
+    created_at: asStr(r[8])
+  }));
+  return {
+    version: asNum(meta.get("version"), 1),
+    setup_claimed: meta.get("setup_claimed") === "1" || users.length > 0,
+    school_profile,
+    users,
+    jenjang: jenjang.length > 0 ? jenjang : fallback.jenjang,
+    tahun_ajaran: tahun_ajaran.length > 0 ? tahun_ajaran : fallback.tahun_ajaran,
+    bulan_akademik: bulan_akademik.length > 0 ? bulan_akademik : fallback.bulan_akademik,
+    jenis_bayar: jenis_bayar.length > 0 ? jenis_bayar : fallback.jenis_bayar,
+    jenis_masuk,
+    jenis_keluar,
+    siswa,
+    kelas_siswa,
+    pembayaran,
+    pemasukan,
+    pengeluaran,
+    audit_logs,
+    sync_config,
+    receipt_seq
+  };
+}
+function writeSchemaToSqlite(schema) {
+  if (!appDb) return;
+  const db = appDb;
+  db.run("BEGIN TRANSACTION");
+  try {
+    db.run("DELETE FROM app_meta");
+    db.run("INSERT INTO app_meta (key, value) VALUES (?, ?)", ["version", String(schema.version ?? 1)]);
+    db.run("INSERT INTO app_meta (key, value) VALUES (?, ?)", [
+      "setup_claimed",
+      schema.setup_claimed ? "1" : "0"
+    ]);
+    db.run("DELETE FROM school_profile");
+    const sp = schema.school_profile;
+    db.run(
+      `INSERT INTO school_profile
+        (id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        sp.id ?? 1,
+        sp.app_name || "KasSekolah",
+        sp.nama_sekolah || "",
+        sp.alamat_singkat || "",
+        sp.telepon || "",
+        sp.header_kop || "",
+        sp.footer_kwitansi || "",
+        sp.logo_url || "",
+        sp.updated_at || (/* @__PURE__ */ new Date()).toISOString()
+      ]
+    );
+    db.run("DELETE FROM sync_config");
+    const sc = schema.sync_config;
+    db.run(
+      `INSERT INTO sync_config
+        (id, endpoint_url, api_token, interval_mode, auto_sync_enabled, offline_simulation, last_sync_at, last_pull_at, last_status, last_message, device_id, queue_db_dir)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        sc.endpoint_url || "",
+        sc.api_token || "",
+        sc.interval_mode || "15m",
+        sc.auto_sync_enabled ? 1 : 0,
+        sc.offline_simulation ? 1 : 0,
+        sc.last_sync_at ?? null,
+        sc.last_pull_at ?? null,
+        sc.last_status || "idle",
+        sc.last_message || "",
+        sc.device_id || "",
+        sc.queue_db_dir ?? null
+      ]
+    );
+    db.run("DELETE FROM receipt_seq");
+    const seqEntries = Object.entries(schema.receipt_seq || {});
+    if (seqEntries.length > 0) {
+      const stmt = db.prepare("INSERT INTO receipt_seq (date_key, seq) VALUES (?, ?)");
+      for (const [k, v] of seqEntries) {
+        stmt.run([k, Number(v) || 0]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM users");
+    if (schema.users.length > 0) {
+      const stmt = db.prepare(
+        `INSERT INTO users (id, username, nama_lengkap, password_hash, role, nis_link, active, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const u of schema.users) {
+        stmt.run([
+          u.id,
+          u.username,
+          u.nama_lengkap,
+          u.password_hash,
+          u.role,
+          u.nis_link ?? null,
+          u.active ? 1 : 0,
+          u.updated_at || (/* @__PURE__ */ new Date()).toISOString()
+        ]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM jenjang");
+    if (schema.jenjang.length > 0) {
+      const stmt = db.prepare("INSERT INTO jenjang (id, nama, is_active) VALUES (?, ?, ?)");
+      for (const j of schema.jenjang) {
+        stmt.run([j.id, j.nama, j.is_active !== false ? 1 : 0]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM tahun_ajaran");
+    if (schema.tahun_ajaran.length > 0) {
+      const stmt = db.prepare("INSERT INTO tahun_ajaran (id, label, is_active) VALUES (?, ?, ?)");
+      for (const t of schema.tahun_ajaran) {
+        stmt.run([t.id, t.label, t.is_active ? 1 : 0]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM bulan_akademik");
+    if (schema.bulan_akademik.length > 0) {
+      const stmt = db.prepare("INSERT INTO bulan_akademik (id, urutan, nama) VALUES (?, ?, ?)");
+      for (const b of schema.bulan_akademik) {
+        stmt.run([b.id, b.urutan, b.nama]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM jenis_bayar");
+    if (schema.jenis_bayar.length > 0) {
+      const stmt = db.prepare(
+        "INSERT INTO jenis_bayar (id, nama, nominal_default, ket, is_spp) VALUES (?, ?, ?, ?, ?)"
+      );
+      for (const j of schema.jenis_bayar) {
+        stmt.run([j.id, j.nama, j.nominal_default || 0, j.ket || "", j.is_spp ? 1 : 0]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM jenis_masuk");
+    if (schema.jenis_masuk.length > 0) {
+      const stmt = db.prepare(
+        "INSERT INTO jenis_masuk (id, nama, nominal_default, ket) VALUES (?, ?, ?, ?)"
+      );
+      for (const j of schema.jenis_masuk) {
+        stmt.run([j.id, j.nama, j.nominal_default || 0, j.ket || ""]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM jenis_keluar");
+    if (schema.jenis_keluar.length > 0) {
+      const stmt = db.prepare(
+        "INSERT INTO jenis_keluar (id, nama, nominal_default, ket) VALUES (?, ?, ?, ?)"
+      );
+      for (const j of schema.jenis_keluar) {
+        stmt.run([j.id, j.nama, j.nominal_default || 0, j.ket || ""]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM siswa");
+    if (schema.siswa.length > 0) {
+      const stmt = db.prepare(
+        `INSERT INTO siswa (nis, nama, id_jenjang, kelas, spp_nominal, angkatan, ttl, kelamin, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const s of schema.siswa) {
+        stmt.run([
+          s.nis,
+          s.nama,
+          s.id_jenjang,
+          s.kelas,
+          s.spp_nominal || 0,
+          s.angkatan || 0,
+          s.ttl || "",
+          s.kelamin === "L" || s.kelamin === "P" ? s.kelamin : "",
+          s.created_at || (/* @__PURE__ */ new Date()).toISOString(),
+          s.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
+          s.deleted_at ?? null
+        ]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM kelas_siswa");
+    if (schema.kelas_siswa.length > 0) {
+      const stmt = db.prepare(
+        `INSERT INTO kelas_siswa (id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const k of schema.kelas_siswa) {
+        stmt.run([
+          k.id,
+          k.nis,
+          k.id_tahun,
+          k.nama_kelas,
+          k.tgl_upload || "",
+          k.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
+          k.deleted_at ?? null
+        ]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM pembayaran");
+    if (schema.pembayaran.length > 0) {
+      const stmt = db.prepare(
+        `INSERT INTO pembayaran (id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const p of schema.pembayaran) {
+        stmt.run([
+          p.id,
+          p.kode_transaksi,
+          p.id_bayar,
+          p.nis,
+          p.id_jenjang,
+          p.ket_kelas,
+          p.id_tahun,
+          p.jenis,
+          p.id_bulan ?? null,
+          p.nominal || 0,
+          p.tanggal,
+          p.keterangan || "",
+          p.user_id,
+          p.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
+          p.deleted_at ?? null
+        ]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM pemasukan");
+    if (schema.pemasukan.length > 0) {
+      const stmt = db.prepare(
+        `INSERT INTO pemasukan (id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const m of schema.pemasukan) {
+        stmt.run([
+          m.id,
+          m.id_jenis,
+          m.nominal || 0,
+          m.tanggal,
+          m.keterangan || "",
+          m.user_id,
+          m.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
+          m.deleted_at ?? null
+        ]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM pengeluaran");
+    if (schema.pengeluaran.length > 0) {
+      const stmt = db.prepare(
+        `INSERT INTO pengeluaran (id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const o of schema.pengeluaran) {
+        stmt.run([
+          o.id,
+          o.id_jenis,
+          o.nominal || 0,
+          o.tanggal,
+          o.keterangan || "",
+          o.user_id,
+          o.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
+          o.deleted_at ?? null
+        ]);
+      }
+      stmt.free();
+    }
+    db.run("DELETE FROM audit_logs");
+    if (schema.audit_logs.length > 0) {
+      const stmt = db.prepare(
+        `INSERT INTO audit_logs (id, user_id, username, nama_user, role, aksi, entitas, detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const a of schema.audit_logs) {
+        stmt.run([
+          a.id,
+          a.user_id,
+          a.username,
+          a.nama_user,
+          a.role,
+          a.aksi,
+          a.entitas,
+          a.detail,
+          a.created_at || (/* @__PURE__ */ new Date()).toISOString()
+        ]);
+      }
+      stmt.free();
+    }
+    db.run("COMMIT");
+  } catch (err) {
+    db.run("ROLLBACK");
+    throw err;
+  }
+  flushToDisk();
+}
+
+// server/syncQueueDb.ts
+import fs2 from "fs";
+import path2 from "path";
+import initSqlJs2 from "sql.js";
+var QUEUE_DB_FILENAME = "sync_queue.sqlite";
+var SQL2 = null;
+var queueDb = null;
+var activeDir = process.env.SQLITE_QUEUE_DIR?.trim() ? path2.resolve(process.env.SQLITE_QUEUE_DIR.trim()) : process.env.DATA_DIR?.trim() ? path2.resolve(process.env.DATA_DIR.trim()) : path2.resolve(process.cwd(), "data");
+function getQueueDbDir() {
+  return activeDir;
+}
+function getQueueDbPath() {
+  return path2.join(activeDir, QUEUE_DB_FILENAME);
+}
+function validateQueueDir(rawDir) {
+  const trimmed = String(rawDir || "").trim();
+  if (!trimmed) {
+    return { ok: false, reason: "Direktori database antrean SQLite tidak boleh kosong." };
+  }
+  if (trimmed.includes("\0")) {
+    return { ok: false, reason: "Direktori tidak valid." };
+  }
+  const resolved = path2.resolve(trimmed);
+  try {
+    fs2.mkdirSync(resolved, { recursive: true });
+    const probe = path2.join(resolved, `.ks_write_test_${Date.now()}`);
+    fs2.writeFileSync(probe, "ok", "utf8");
+    fs2.unlinkSync(probe);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Izin ditolak";
+    return { ok: false, reason: `Direktori "${resolved}" tidak dapat dibuat atau ditulis (${msg}).` };
+  }
+  return { ok: true, resolved };
+}
+function locateWasmFile2() {
+  const candidates = [
+    path2.resolve(process.cwd(), "node_modules/sql.js/dist/sql-wasm.wasm"),
+    path2.resolve(process.cwd(), "app-bundle/node_modules/sql.js/dist/sql-wasm.wasm")
+  ];
+  for (const c of candidates) {
+    if (fs2.existsSync(c)) return c;
+  }
+  return path2.resolve(process.cwd(), "node_modules/sql.js/dist/sql-wasm.wasm");
+}
+async function ensureSqlEngine2() {
+  if (SQL2) return SQL2;
+  const wasmPath = locateWasmFile2();
+  const wasmBinary = fs2.existsSync(wasmPath) ? fs2.readFileSync(wasmPath) : void 0;
+  SQL2 = await initSqlJs2(
+    wasmBinary ? { wasmBinary: wasmBinary.buffer.slice(wasmBinary.byteOffset, wasmBinary.byteOffset + wasmBinary.byteLength) } : void 0
+  );
+  return SQL2;
+}
+function ensureSchema2(db) {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sync_queue (
+      id TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      synced_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_sq_status_created ON sync_queue (status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sq_created ON sync_queue (created_at DESC);
+  `);
+}
+function persistQueueDb() {
+  if (!queueDb) return;
+  fs2.mkdirSync(activeDir, { recursive: true });
+  const dbPath = path2.join(activeDir, QUEUE_DB_FILENAME);
+  const tmpPath = `${dbPath}.tmp`;
+  const data = queueDb.export();
+  fs2.writeFileSync(tmpPath, Buffer.from(data));
+  fs2.renameSync(tmpPath, dbPath);
+}
+function requireDb() {
+  if (!queueDb) {
+    throw new Error("Database antrean SQLite belum diinisialisasi.");
+  }
+  return queueDb;
+}
+async function initSyncQueueDb(dir) {
+  const checked = validateQueueDir(dir);
+  if (!checked.ok) {
+    throw new Error(checked.reason);
+  }
+  const sql = await ensureSqlEngine2();
+  activeDir = checked.resolved;
+  const dbPath = path2.join(activeDir, QUEUE_DB_FILENAME);
+  if (queueDb) {
+    try {
+      queueDb.close();
+    } catch {
+    }
+    queueDb = null;
+  }
+  if (fs2.existsSync(dbPath)) {
+    const fileBuf = fs2.readFileSync(dbPath);
+    try {
+      queueDb = new sql.Database(new Uint8Array(fileBuf));
+    } catch {
+      const backupPath = `${dbPath}.corrupt-${Date.now()}`;
+      try {
+        fs2.copyFileSync(dbPath, backupPath);
+      } catch {
+      }
+      queueDb = new sql.Database();
+    }
+  } else {
+    queueDb = new sql.Database();
+  }
+  ensureSchema2(queueDb);
+  persistQueueDb();
+}
+function readAllRawItems(db) {
+  const res = db.exec(
+    "SELECT id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at FROM sync_queue ORDER BY created_at DESC"
+  );
+  if (!res.length) return [];
+  return res[0].values.map((row) => {
+    let payload = {};
+    try {
+      payload = JSON.parse(String(row[4] || "{}"));
+    } catch {
+      payload = {};
+    }
+    return {
+      id: String(row[0]),
+      entity_type: String(row[1]),
+      entity_id: String(row[2]),
+      operation: row[3] === "delete" ? "delete" : "upsert",
+      payload,
+      status: row[5] === "synced" ? "synced" : row[5] === "failed" ? "failed" : "pending",
+      attempts: Number(row[6] || 0),
+      last_error: row[7] == null ? null : String(row[7]),
+      created_at: String(row[8]),
+      synced_at: row[9] == null ? null : String(row[9])
+    };
+  });
+}
+async function reconfigureQueueDbDir(newDir) {
+  const checked = validateQueueDir(newDir);
+  if (!checked.ok) {
+    return { ok: false, dir: activeDir, path: getQueueDbPath(), migrated: 0, error: checked.reason };
+  }
+  if (checked.resolved === activeDir && queueDb) {
+    return { ok: true, dir: activeDir, path: getQueueDbPath(), migrated: 0 };
+  }
+  const existingItems = queueDb ? readAllRawItems(queueDb) : [];
+  await initSyncQueueDb(checked.resolved);
+  const migrated = migrateLegacyJsonQueue(existingItems);
+  return {
+    ok: true,
+    dir: activeDir,
+    path: getQueueDbPath(),
+    migrated
+  };
+}
+function pruneSyncedHistory(db, keepSynced = 200) {
+  db.run(
+    `DELETE FROM sync_queue
+     WHERE status = 'synced'
+       AND id NOT IN (
+         SELECT id FROM sync_queue WHERE status = 'synced' ORDER BY created_at DESC LIMIT ?
+       )`,
+    [keepSynced]
+  );
+}
+function enqueueQueueItem(item) {
+  if (!queueDb) return;
+  queueDb.run(
+    `INSERT OR REPLACE INTO sync_queue
+      (id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      item.id,
+      item.entity_type,
+      item.entity_id,
+      item.operation,
+      JSON.stringify(item.payload || {}),
+      item.status,
+      item.attempts,
+      item.last_error,
+      item.created_at,
+      item.synced_at
+    ]
+  );
+  pruneSyncedHistory(queueDb, 200);
+  persistQueueDb();
+}
+function migrateLegacyJsonQueue(items) {
+  if (!queueDb || !Array.isArray(items) || items.length === 0) return 0;
+  let inserted = 0;
+  queueDb.run("BEGIN TRANSACTION");
+  try {
+    const stmt = queueDb.prepare(
+      `INSERT OR IGNORE INTO sync_queue
+        (id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const item of items) {
+      if (!item || !item.id) continue;
+      stmt.run([
+        String(item.id),
+        String(item.entity_type || ""),
+        String(item.entity_id || ""),
+        item.operation === "delete" ? "delete" : "upsert",
+        JSON.stringify(item.payload || {}),
+        item.status === "synced" ? "synced" : item.status === "failed" ? "failed" : "pending",
+        Number(item.attempts || 0),
+        item.last_error ?? null,
+        String(item.created_at || (/* @__PURE__ */ new Date()).toISOString()),
+        item.synced_at ?? null
+      ]);
+      inserted++;
+    }
+    stmt.free();
+    queueDb.run("COMMIT");
+  } catch (err) {
+    queueDb.run("ROLLBACK");
+    throw err;
+  }
+  persistQueueDb();
+  return inserted;
+}
+function getQueueCounts() {
+  if (!queueDb) {
+    return { pending_count: 0, failed_count: 0, synced_count: 0, total_count: 0 };
+  }
+  const res = queueDb.exec("SELECT status, COUNT(*) FROM sync_queue GROUP BY status");
+  let pending_count = 0;
+  let failed_count = 0;
+  let synced_count = 0;
+  if (res.length) {
+    for (const row of res[0].values) {
+      const status = String(row[0]);
+      const count = Number(row[1] || 0);
+      if (status === "pending") pending_count = count;
+      else if (status === "failed") failed_count = count;
+      else if (status === "synced") synced_count = count;
+    }
+  }
+  return {
+    pending_count,
+    failed_count,
+    synced_count,
+    total_count: pending_count + failed_count + synced_count
+  };
+}
+function listRecentQueue(limit = 50) {
+  if (!queueDb) return [];
+  const res = queueDb.exec(
+    `SELECT id, entity_type, entity_id, operation, status, attempts, last_error, created_at, synced_at
+     FROM sync_queue
+     ORDER BY created_at DESC
+     LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`
+  );
+  if (!res.length) return [];
+  return res[0].values.map((row) => ({
+    id: String(row[0]),
+    entity_type: String(row[1]),
+    entity_id: String(row[2]),
+    operation: row[3] === "delete" ? "delete" : "upsert",
+    status: row[4] === "synced" ? "synced" : row[4] === "failed" ? "failed" : "pending",
+    attempts: Number(row[5] || 0),
+    last_error: row[6] == null ? null : String(row[6]),
+    created_at: String(row[7]),
+    synced_at: row[8] == null ? null : String(row[8])
+  }));
+}
+function parseStoredQueueRows(res) {
+  if (!res.length) return [];
+  return res[0].values.map((row) => {
+    let payload = {};
+    try {
+      payload = JSON.parse(String(row[4] || "{}"));
+    } catch {
+      payload = {};
+    }
+    return {
+      id: String(row[0]),
+      entity_type: String(row[1]),
+      entity_id: String(row[2]),
+      operation: row[3] === "delete" ? "delete" : "upsert",
+      payload,
+      status: row[5] === "failed" ? "failed" : "pending",
+      attempts: Number(row[6] || 0),
+      last_error: row[7] == null ? null : String(row[7]),
+      created_at: String(row[8]),
+      synced_at: row[9] == null ? null : String(row[9])
+    };
+  });
+}
+function listAllPendingOrFailedQueue() {
+  const db = requireDb();
+  const res = db.exec(
+    `SELECT id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at
+     FROM sync_queue
+     WHERE status IN ('pending', 'failed')
+     ORDER BY created_at ASC`
+  );
+  return parseStoredQueueRows(res);
+}
+function markQueueBatchSynced(ids, syncedAt) {
+  if (!queueDb || ids.length === 0) return;
+  queueDb.run("BEGIN TRANSACTION");
+  try {
+    const stmt = queueDb.prepare(
+      `UPDATE sync_queue
+       SET status = 'synced', attempts = attempts + 1, last_error = NULL, synced_at = ?
+       WHERE id = ?`
+    );
+    for (const id of ids) {
+      stmt.run([syncedAt, id]);
+    }
+    stmt.free();
+    pruneSyncedHistory(queueDb, 200);
+    queueDb.run("COMMIT");
+  } catch (err) {
+    queueDb.run("ROLLBACK");
+    throw err;
+  }
+  persistQueueDb();
+}
+function markQueueBatchFailed(ids, errorText) {
+  if (!queueDb || ids.length === 0) return;
+  const cleanErr = errorText.slice(0, 240);
+  queueDb.run("BEGIN TRANSACTION");
+  try {
+    const stmt = queueDb.prepare(
+      `UPDATE sync_queue
+       SET status = 'failed', attempts = attempts + 1, last_error = ?
+       WHERE id = ?`
+    );
+    for (const id of ids) {
+      stmt.run([cleanErr, id]);
+    }
+    stmt.free();
+    queueDb.run("COMMIT");
+  } catch (err) {
+    queueDb.run("ROLLBACK");
+    throw err;
+  }
+  persistQueueDb();
+}
+function markAllActiveQueueSynced(syncedAt) {
+  if (!queueDb) return;
+  queueDb.run(
+    `UPDATE sync_queue
+     SET status = 'synced', last_error = NULL, synced_at = ?
+     WHERE status IN ('pending', 'failed')`,
+    [syncedAt]
+  );
+  pruneSyncedHistory(queueDb, 200);
+  persistQueueDb();
+}
+function clearAllQueue() {
+  if (!queueDb) return 0;
+  const before = getQueueCounts().total_count;
+  queueDb.run("DELETE FROM sync_queue");
+  persistQueueDb();
+  return before;
+}
+
 // server/db.ts
-var DEFAULT_DATA_DIR = process.env.DATA_DIR?.trim() ? path.resolve(process.env.DATA_DIR.trim()) : path.resolve(process.cwd(), "data");
-var DB_FILE = path.join(DEFAULT_DATA_DIR, "kassekolah.db.json");
+var DEFAULT_DATA_DIR = process.env.DATA_DIR?.trim() ? path3.resolve(process.env.DATA_DIR.trim()) : path3.resolve(process.cwd(), "data");
+var LEGACY_JSON_DB_FILE = path3.join(DEFAULT_DATA_DIR, "kassekolah.db.json");
+function getDefaultQueueDir() {
+  if (dbInstance?.sync_config.queue_db_dir?.trim()) {
+    return path3.resolve(dbInstance.sync_config.queue_db_dir.trim());
+  }
+  if (process.env.SQLITE_QUEUE_DIR?.trim()) {
+    return path3.resolve(process.env.SQLITE_QUEUE_DIR.trim());
+  }
+  return DEFAULT_DATA_DIR;
+}
 function nowIso() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
@@ -149,6 +1303,7 @@ function createInitialSchema() {
     setup_claimed: false,
     school_profile: {
       id: 1,
+      app_name: "KasSekolah",
       nama_sekolah: "Sekolah Terpadu Nusantara",
       alamat_singkat: "Jl. Pendidikan No. 12, Bogor",
       telepon: "0251-8001234",
@@ -224,7 +1379,6 @@ function createInitialSchema() {
     pemasukan: [],
     pengeluaran: [],
     audit_logs: [],
-    sync_queue: [],
     sync_config: {
       endpoint_url: "",
       api_token: process.env.SYNC_API_TOKEN?.trim() || "",
@@ -241,41 +1395,82 @@ function createInitialSchema() {
   };
 }
 var dbInstance = null;
+var legacyJsonQueueBuffer = [];
+var legacyJsonPendingRemoval = false;
+function consumeLegacyJsonQueue() {
+  const items = legacyJsonQueueBuffer;
+  legacyJsonQueueBuffer = [];
+  return items;
+}
+function normalizeSchema(parsed) {
+  if (!parsed.sync_config.api_token && process.env.SYNC_API_TOKEN?.trim()) {
+    parsed.sync_config.api_token = process.env.SYNC_API_TOKEN.trim();
+  }
+  if (Array.isArray(parsed.jenjang)) {
+    parsed.jenjang = parsed.jenjang.map((j) => ({
+      ...j,
+      is_active: j.is_active !== false
+    }));
+  }
+  if (Array.isArray(parsed.tahun_ajaran) && parsed.tahun_ajaran.length > 0) {
+    if (!parsed.tahun_ajaran.some((t) => t.is_active)) {
+      parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
+    }
+  }
+  if (parsed.school_profile && !parsed.school_profile.app_name?.trim()) {
+    parsed.school_profile.app_name = "KasSekolah";
+  }
+  return parsed;
+}
 function persist() {
   if (!dbInstance) return;
-  fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(dbInstance, null, 2), "utf8");
-  fs.renameSync(tmpFile, DB_FILE);
+  writeSchemaToSqlite(dbInstance);
 }
-function getDb() {
-  if (dbInstance) return dbInstance;
-  fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
-  if (fs.existsSync(DB_FILE)) {
+async function initMainDb() {
+  fs3.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
+  const { path: dbPath } = await openAppDb(DEFAULT_DATA_DIR);
+  const fallback = createInitialSchema();
+  if (hasAppDbData()) {
+    dbInstance = normalizeSchema(readSchemaFromSqlite(fallback));
+    return { migratedFromJson: false, dbPath };
+  }
+  if (fs3.existsSync(LEGACY_JSON_DB_FILE)) {
     try {
-      const raw = fs.readFileSync(DB_FILE, "utf8");
+      const raw = fs3.readFileSync(LEGACY_JSON_DB_FILE, "utf8");
       const parsed = JSON.parse(raw);
-      if (!parsed.sync_config.api_token && process.env.SYNC_API_TOKEN?.trim()) {
-        parsed.sync_config.api_token = process.env.SYNC_API_TOKEN.trim();
+      if (Array.isArray(parsed.sync_queue) && parsed.sync_queue.length > 0) {
+        legacyJsonQueueBuffer = parsed.sync_queue;
       }
-      if (Array.isArray(parsed.jenjang)) {
-        parsed.jenjang = parsed.jenjang.map((j) => ({
-          ...j,
-          is_active: j.is_active !== false
-        }));
-      }
-      if (Array.isArray(parsed.tahun_ajaran) && parsed.tahun_ajaran.length > 0) {
-        if (!parsed.tahun_ajaran.some((t) => t.is_active)) {
-          parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
-        }
-      }
-      dbInstance = parsed;
-      return dbInstance;
+      delete parsed.sync_queue;
+      dbInstance = normalizeSchema(parsed);
+      persist();
+      legacyJsonPendingRemoval = true;
+      return { migratedFromJson: true, dbPath };
     } catch {
     }
   }
-  dbInstance = createInitialSchema();
+  dbInstance = fallback;
   persist();
+  return { migratedFromJson: false, dbPath };
+}
+function removeLegacyJsonDbFile() {
+  if (!legacyJsonPendingRemoval) return false;
+  if (!fs3.existsSync(LEGACY_JSON_DB_FILE)) {
+    legacyJsonPendingRemoval = false;
+    return false;
+  }
+  const sqlitePath = getAppDbPath();
+  if (!sqlitePath || !fs3.existsSync(sqlitePath) || fs3.statSync(sqlitePath).size === 0) {
+    return false;
+  }
+  fs3.unlinkSync(LEGACY_JSON_DB_FILE);
+  legacyJsonPendingRemoval = false;
+  return true;
+}
+function getDb() {
+  if (!dbInstance) {
+    throw new Error("Database SQLite utama belum diinisialisasi. Panggil initMainDb() saat startup.");
+  }
   return dbInstance;
 }
 function saveDb() {
@@ -286,10 +1481,9 @@ function nextReceiptCode(tanggal) {
   const compactDate = tanggal.replace(/-/g, "");
   const seq = (db.receipt_seq[compactDate] || 0) + 1;
   db.receipt_seq[compactDate] = seq;
-  return `KW-${compactDate}-${String(seq).padStart(4, "0")}`;
+  return `TR${compactDate}${String(seq).padStart(4, "0")}`;
 }
 function enqueueSync(entityType, entityId, operation, payload) {
-  const db = getDb();
   const item = {
     id: crypto2.randomUUID(),
     entity_type: entityType,
@@ -302,12 +1496,7 @@ function enqueueSync(entityType, entityId, operation, payload) {
     created_at: nowIso(),
     synced_at: null
   };
-  db.sync_queue.unshift(item);
-  if (db.sync_queue.length > 500) {
-    const active = db.sync_queue.filter((q) => q.status !== "synced");
-    const synced = db.sync_queue.filter((q) => q.status === "synced").slice(0, 200);
-    db.sync_queue = [...active, ...synced];
-  }
+  enqueueQueueItem(item);
 }
 function writeAudit(actor, aksi, entitas, detail) {
   const db = getDb();
@@ -619,12 +1808,21 @@ var INTERVAL_MS = {
 };
 var timerHandle = null;
 var runningSync = false;
+var activeSyncMode = null;
+var progressDone = 0;
+var progressTotal = 0;
+var progressMessage = "";
+function resetProgress() {
+  runningSync = false;
+  activeSyncMode = null;
+  progressDone = 0;
+  progressTotal = 0;
+  progressMessage = "";
+}
 function getSyncStatusPublic() {
   const db = getDb();
   const cfg = db.sync_config;
-  const pending_count = db.sync_queue.filter((q) => q.status === "pending").length;
-  const failed_count = db.sync_queue.filter((q) => q.status === "failed").length;
-  const synced_count = db.sync_queue.filter((q) => q.status === "synced").length;
+  const counts = getQueueCounts();
   return {
     endpoint_url: cfg.endpoint_url,
     has_token: Boolean(cfg.api_token || process.env.SYNC_API_TOKEN?.trim()),
@@ -636,20 +1834,18 @@ function getSyncStatusPublic() {
     last_status: cfg.last_status,
     last_message: cfg.last_message,
     device_id: cfg.device_id,
-    pending_count,
-    failed_count,
-    synced_count,
-    recent_queue: db.sync_queue.slice(0, 30).map((q) => ({
-      id: q.id,
-      entity_type: q.entity_type,
-      entity_id: q.entity_id,
-      operation: q.operation,
-      status: q.status,
-      attempts: q.attempts,
-      last_error: q.last_error,
-      created_at: q.created_at,
-      synced_at: q.synced_at
-    }))
+    pending_count: counts.pending_count,
+    failed_count: counts.failed_count,
+    synced_count: counts.synced_count,
+    is_syncing: runningSync,
+    sync_mode: activeSyncMode,
+    progress_done: progressDone,
+    progress_total: progressTotal,
+    progress_message: progressMessage,
+    queue_engine: "sqlite",
+    queue_db_dir: getQueueDbDir(),
+    queue_db_path: getQueueDbPath(),
+    recent_queue: listRecentQueue(50)
   };
 }
 function getEffectiveToken() {
@@ -664,11 +1860,11 @@ async function runPushSync() {
   const cfg = db.sync_config;
   if (cfg.offline_simulation) {
     cfg.last_status = "offline";
-    cfg.last_message = "Mode Offline aktif \u2014 transaksi disimpan aman di antrean lokal.";
+    cfg.last_message = "Mode Offline aktif \u2014 transaksi disimpan aman di antrean SQLite lokal.";
     saveDb();
     return { ok: false, pushed: 0, failed: 0, message: cfg.last_message };
   }
-  const pending = db.sync_queue.filter((q) => q.status === "pending" || q.status === "failed");
+  const targetItems = listAllPendingOrFailedQueue();
   if (!cfg.endpoint_url) {
     cfg.last_status = "idle";
     cfg.last_message = "URL endpoint PHP aaPanel belum dikonfigurasi.";
@@ -680,90 +1876,104 @@ async function runPushSync() {
     cfg.last_status = "error";
     cfg.last_message = validated.reason;
     saveDb();
-    return { ok: false, pushed: 0, failed: pending.length, message: validated.reason };
+    return { ok: false, pushed: 0, failed: targetItems.length, message: validated.reason };
   }
   const token = getEffectiveToken();
   if (!token) {
     cfg.last_status = "error";
     cfg.last_message = "Token sinkronisasi belum diisi.";
     saveDb();
-    return { ok: false, pushed: 0, failed: pending.length, message: cfg.last_message };
+    return { ok: false, pushed: 0, failed: targetItems.length, message: cfg.last_message };
   }
-  if (pending.length === 0) {
+  if (targetItems.length === 0) {
     cfg.last_status = "ok";
     cfg.last_sync_at = (/* @__PURE__ */ new Date()).toISOString();
     cfg.last_message = "Semua data lokal sudah tersinkronisasi.";
     saveDb();
     return { ok: true, pushed: 0, failed: 0, message: cfg.last_message };
   }
+  const chunkSize = 20;
   runningSync = true;
+  activeSyncMode = "push";
+  progressDone = 0;
+  progressTotal = targetItems.length;
+  progressMessage = `Mengirim 0 dari ${targetItems.length} antrean...`;
+  let pushedCount = 0;
   try {
     const pushUrl = new URL(validated.url.toString());
     pushUrl.searchParams.set("action", "push");
-    const batch = pending.slice(0, 100);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15e3);
-    const res = await fetch(pushUrl.toString(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        device_id: cfg.device_id,
-        sent_at: (/* @__PURE__ */ new Date()).toISOString(),
-        items: batch.map((q) => ({
-          id: q.id,
-          entity_type: q.entity_type,
-          entity_id: q.entity_id,
-          operation: q.operation,
-          payload: q.payload,
-          created_at: q.created_at
-        }))
-      }),
-      signal: controller.signal
-    });
-    clearTimeout(timeout);
-    if (!res.ok) {
-      const errText = (await res.text().catch(() => "")).slice(0, 200);
-      for (const q of batch) {
-        q.status = "failed";
-        q.attempts += 1;
-        q.last_error = `HTTP ${res.status}: ${errText || "Server menolak permintaan"}`;
+    for (let i = 0; i < targetItems.length; i += chunkSize) {
+      const chunk = targetItems.slice(i, i + chunkSize);
+      progressMessage = `Mengirim ${Math.min(i + chunk.length, targetItems.length)} dari ${targetItems.length} antrean...`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15e3);
+      const res = await fetch(pushUrl.toString(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "X-Sync-Token": token
+        },
+        body: JSON.stringify({
+          device_id: cfg.device_id,
+          sent_at: (/* @__PURE__ */ new Date()).toISOString(),
+          items: chunk.map((q) => ({
+            id: q.id,
+            entity_type: q.entity_type,
+            entity_id: q.entity_id,
+            operation: q.operation,
+            payload: q.payload,
+            created_at: q.created_at
+          }))
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timeout);
+      if (!res.ok) {
+        const errText = (await res.text().catch(() => "")).slice(0, 200);
+        const remaining = targetItems.slice(i);
+        markQueueBatchFailed(
+          remaining.map((q) => q.id),
+          `HTTP ${res.status}: ${errText || "Server menolak permintaan"}`
+        );
+        cfg.last_status = "error";
+        cfg.last_message = `Sinkronisasi gagal (HTTP ${res.status}). Antrean tetap disimpan di SQLite lokal.`;
+        saveDb();
+        return { ok: false, pushed: pushedCount, failed: remaining.length, message: cfg.last_message };
       }
-      cfg.last_status = "error";
-      cfg.last_message = `Sinkronisasi gagal (HTTP ${res.status}). Antrean tetap disimpan lokal.`;
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      markQueueBatchSynced(
+        chunk.map((q) => q.id),
+        now
+      );
+      pushedCount += chunk.length;
+      progressDone = pushedCount;
+      cfg.last_sync_at = now;
       saveDb();
-      return { ok: false, pushed: 0, failed: batch.length, message: cfg.last_message };
-    }
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    for (const q of batch) {
-      q.status = "synced";
-      q.attempts += 1;
-      q.last_error = null;
-      q.synced_at = now;
     }
     cfg.last_status = "ok";
-    cfg.last_sync_at = now;
-    cfg.last_message = `Berhasil mengirim ${batch.length} perubahan ke server aaPanel.`;
+    cfg.last_message = `Berhasil mengirim ${pushedCount} perubahan ke server aaPanel.`;
     saveDb();
-    return { ok: true, pushed: batch.length, failed: 0, message: cfg.last_message };
+    return { ok: true, pushed: pushedCount, failed: 0, message: cfg.last_message };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Koneksi gagal";
-    for (const q of pending.slice(0, 100)) {
-      q.status = "failed";
-      q.attempts += 1;
-      q.last_error = msg.slice(0, 200);
-    }
+    const remaining = targetItems.slice(pushedCount);
+    markQueueBatchFailed(
+      remaining.map((q) => q.id),
+      msg
+    );
     cfg.last_status = "offline";
-    cfg.last_message = `Server tidak terjangkau (${msg}). Transaksi tetap aman di lokal.`;
+    cfg.last_message = `Server tidak terjangkau (${msg}). Transaksi tetap aman di SQLite lokal.`;
     saveDb();
-    return { ok: false, pushed: 0, failed: pending.length, message: cfg.last_message };
+    return { ok: false, pushed: pushedCount, failed: remaining.length, message: cfg.last_message };
   } finally {
-    runningSync = false;
+    resetProgress();
   }
 }
 async function runPullOrRestore(mode) {
+  if (runningSync) {
+    return { ok: false, merged: 0, message: "Proses sinkronisasi lain sedang berjalan." };
+  }
   const db = getDb();
   const cfg = db.sync_config;
   if (cfg.offline_simulation) {
@@ -777,6 +1987,11 @@ async function runPullOrRestore(mode) {
   if (!token) {
     return { ok: false, merged: 0, message: "Token sinkronisasi belum diisi." };
   }
+  runningSync = true;
+  activeSyncMode = mode;
+  progressDone = 0;
+  progressTotal = 0;
+  progressMessage = mode === "restore" ? "Mengunduh seluruh data backup dari server..." : "Mengambil pembaruan terbaru dari server...";
   try {
     const pullUrl = new URL(validated.url.toString());
     pullUrl.searchParams.set("action", mode);
@@ -788,18 +2003,25 @@ async function runPullOrRestore(mode) {
     const res = await fetch(pullUrl.toString(), {
       method: "GET",
       headers: {
-        Authorization: `Bearer ${token}`
+        Authorization: `Bearer ${token}`,
+        "X-Sync-Token": token
       },
       signal: controller.signal
     });
     clearTimeout(timeout);
     if (!res.ok) {
-      return { ok: false, merged: 0, message: `Server mengembalikan HTTP ${res.status}.` };
+      const errText = (await res.text().catch(() => "")).slice(0, 200);
+      return {
+        ok: false,
+        merged: 0,
+        message: `Server mengembalikan HTTP ${res.status}${errText ? `: ${errText}` : "."}`
+      };
     }
     const json = await res.json();
     if (!json.data) {
       return { ok: false, merged: 0, message: "Format respons server PHP tidak valid (field data kosong)." };
     }
+    progressMessage = "Menggabungkan data ke database lokal...";
     const merged = applyRemoteRecords(json.data);
     cfg.last_pull_at = json.server_time || (/* @__PURE__ */ new Date()).toISOString();
     cfg.last_status = "ok";
@@ -809,9 +2031,14 @@ async function runPullOrRestore(mode) {
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Koneksi gagal";
     return { ok: false, merged: 0, message: `Gagal menghubungi server PHP: ${msg}` };
+  } finally {
+    resetProgress();
   }
 }
 async function runFullSnapshotPush() {
+  if (runningSync) {
+    return { ok: false, pushed: 0, message: "Proses sinkronisasi lain sedang berjalan." };
+  }
   const db = getDb();
   const cfg = db.sync_config;
   if (cfg.offline_simulation) {
@@ -833,36 +2060,47 @@ async function runFullSnapshotPush() {
   for (const r of db.pembayaran) items.push({ id: `snap-p-${r.id}`, entity_type: "pembayaran", entity_id: r.id, operation: "upsert", payload: r });
   for (const r of db.pemasukan) items.push({ id: `snap-in-${r.id}`, entity_type: "pemasukan", entity_id: r.id, operation: "upsert", payload: r });
   for (const r of db.pengeluaran) items.push({ id: `snap-out-${r.id}`, entity_type: "pengeluaran", entity_id: r.id, operation: "upsert", payload: r });
+  runningSync = true;
+  activeSyncMode = "snapshot";
+  progressDone = 0;
+  progressTotal = items.length;
+  progressMessage = `Menyiapkan backup penuh (${items.length} data)...`;
   try {
     const pushUrl = new URL(validated.url.toString());
     pushUrl.searchParams.set("action", "push");
-    const chunkSize = 150;
+    const chunkSize = 50;
     for (let i = 0; i < items.length; i += chunkSize) {
       const chunk = items.slice(i, i + chunkSize);
+      progressMessage = `Mengirim backup ${Math.min(i + chunk.length, items.length)} dari ${items.length} data...`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2e4);
       const res = await fetch(pushUrl.toString(), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
+          Authorization: `Bearer ${token}`,
+          "X-Sync-Token": token
         },
         body: JSON.stringify({
           device_id: cfg.device_id,
           sent_at: (/* @__PURE__ */ new Date()).toISOString(),
           items: chunk
-        })
+        }),
+        signal: controller.signal
       });
+      clearTimeout(timeout);
       if (!res.ok) {
-        return { ok: false, pushed: i, message: `Backup penuh terhenti pada HTTP ${res.status}.` };
+        const errText = (await res.text().catch(() => "")).slice(0, 200);
+        return {
+          ok: false,
+          pushed: i,
+          message: `Backup penuh terhenti pada HTTP ${res.status}${errText ? `: ${errText}` : "."}`
+        };
       }
+      progressDone = Math.min(i + chunk.length, items.length);
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    for (const q of db.sync_queue) {
-      if (q.status === "pending" || q.status === "failed") {
-        q.status = "synced";
-        q.synced_at = now;
-        q.last_error = null;
-      }
-    }
+    markAllActiveQueueSynced(now);
     cfg.last_sync_at = now;
     cfg.last_status = "ok";
     cfg.last_message = `Backup penuh selesai: ${items.length} record diamankan ke aaPanel.`;
@@ -871,6 +2109,132 @@ async function runFullSnapshotPush() {
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Koneksi gagal";
     return { ok: false, pushed: 0, message: `Backup penuh gagal: ${msg}` };
+  } finally {
+    resetProgress();
+  }
+}
+var REMOTE_TRUNCATABLE_TABLES = /* @__PURE__ */ new Set([
+  "pembayaran",
+  "pemasukan",
+  "pengeluaran",
+  "siswa",
+  "kelas_siswa",
+  "jenis_bayar",
+  "jenis_masuk",
+  "jenis_keluar",
+  "jenjang",
+  "tahun_ajaran"
+]);
+async function runRemoteTruncate(tables) {
+  const remoteTables = [...new Set(tables)].filter((t) => REMOTE_TRUNCATABLE_TABLES.has(t));
+  if (remoteTables.length === 0) {
+    return {
+      ok: true,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: "Tidak ada tabel server aaPanel yang dipilih (hanya tabel lokal PC)."
+    };
+  }
+  const db = getDb();
+  const cfg = db.sync_config;
+  if (cfg.offline_simulation) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: "Mode Offline aktif \u2014 database aaPanel belum ikut dikosongkan."
+    };
+  }
+  if (!cfg.endpoint_url) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: "URL endpoint aaPanel belum dikonfigurasi \u2014 hanya database lokal yang dikosongkan."
+    };
+  }
+  const validated = validateSyncEndpointUrl(cfg.endpoint_url);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: `${validated.reason} \u2014 database aaPanel belum dikosongkan.`
+    };
+  }
+  const token = getEffectiveToken();
+  if (!token) {
+    return {
+      ok: false,
+      skipped: true,
+      total_removed: 0,
+      truncated: [],
+      message: "Token sinkronisasi belum diisi \u2014 database aaPanel belum dikosongkan."
+    };
+  }
+  try {
+    const truncateUrl = new URL(validated.url.toString());
+    truncateUrl.searchParams.set("action", "truncate");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2e4);
+    const res = await fetch(truncateUrl.toString(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        "X-Sync-Token": token
+      },
+      body: JSON.stringify({
+        device_id: cfg.device_id,
+        requested_at: (/* @__PURE__ */ new Date()).toISOString(),
+        tables: remoteTables
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    if (!res.ok) {
+      const errText = (await res.text().catch(() => "")).slice(0, 220);
+      const hint = res.status === 400 && /aksi tidak dikenali/i.test(errText) ? " Perbarui file api_sync.php di server aaPanel." : "";
+      return {
+        ok: false,
+        skipped: false,
+        total_removed: 0,
+        truncated: [],
+        message: `Server aaPanel mengembalikan HTTP ${res.status}${errText ? `: ${errText}` : "."}${hint}`
+      };
+    }
+    const json = await res.json();
+    if (!json.ok) {
+      return {
+        ok: false,
+        skipped: false,
+        total_removed: 0,
+        truncated: [],
+        message: json.error || "Server aaPanel gagal mengosongkan tabel."
+      };
+    }
+    const truncated = Array.isArray(json.truncated) ? json.truncated : [];
+    const totalRemoved = typeof json.total_removed === "number" ? json.total_removed : truncated.reduce((sum, item) => sum + (Number(item.removed) || 0), 0);
+    return {
+      ok: true,
+      skipped: false,
+      total_removed: totalRemoved,
+      truncated,
+      message: `Database aaPanel ikut dikosongkan (${totalRemoved.toLocaleString("id-ID")} baris dari ${truncated.length} tabel).`
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Koneksi gagal";
+    return {
+      ok: false,
+      skipped: false,
+      total_removed: 0,
+      truncated: [],
+      message: `Gagal menghubungi server aaPanel untuk mengosongkan tabel (${msg}).`
+    };
   }
 }
 function restartSyncScheduler() {
@@ -916,14 +2280,14 @@ var MAX_REDIRECTS = 4;
 var SAFE_IDENT_RE = /^[a-zA-Z0-9_$-]+$/;
 function suggestTargetForTable(tableName) {
   const n = tableName.trim().toLowerCase();
-  if (n === "jenjang" || n === "tbl_jenjang" || n === "tb_jenjang" || n === "unit") return "jenjang";
+  if (n === "jenjang" || n === "tbl_jenjang" || n === "tb_jenjang" || n === "unit" || n === "kelas" || n === "tbl_kelas" || n === "tb_kelas") return "jenjang";
   if (n === "tahun" || n === "tahun_ajaran" || n === "tapel" || n === "thn_ajaran" || n === "tbl_tahun") return "tahun_ajaran";
   if (n === "jenis_bayar" || n === "jenis_pembayaran" || n === "pos_bayar" || n === "jns_bayar") return "jenis_bayar";
   if (n === "jenis_masuk" || n === "jenis_pemasukan" || n === "jns_masuk" || n === "kat_masuk") return "jenis_masuk";
   if (n === "jenis_keluar" || n === "jenis_pengeluaran" || n === "jns_keluar" || n === "kat_keluar") return "jenis_keluar";
   if (n === "siswa" || n === "tbl_siswa" || n === "tb_siswa" || n === "data_siswa") return "siswa";
   if (n === "kelas_siswa" || n === "riwayat_kelas" || n === "mapping_kelas" || n === "tbl_kelas_siswa") return "kelas_siswa";
-  if (n === "pembayaran" || n === "bayar" || n === "spp" || n === "bayar_spp" || n === "pembayaran_spp" || n === "pembayaran_lain" || n === "transaksi" || n === "transaksi_bayar") {
+  if (n === "pembayaran" || n === "bayar" || n === "stor" || n === "tbl_stor" || n === "tb_stor" || n === "spp" || n === "bayar_spp" || n === "pembayaran_spp" || n === "pembayaran_lain" || n === "transaksi" || n === "transaksi_bayar") {
     return "pembayaran";
   }
   if (n === "pemasukan" || n === "kas_masuk" || n === "uang_masuk" || n === "masuk") return "pemasukan";
@@ -1508,9 +2872,11 @@ var SISWA_JENJANG_KEYS = [
   "nama_jenjang",
   "id_sekolah",
   "sekolah",
+  "jenjang_pendidikan",
+  "id_kelas",
+  // Struktur lama: field id_kelas pada siswa berisi J01, J02, dst. (relasi ke tabel kelas)
   "tingkat",
-  "jurusan",
-  "jenjang_pendidikan"
+  "jurusan"
 ];
 var SISWA_ANGKATAN_KEYS = [
   "angkatan",
@@ -1527,17 +2893,26 @@ var SISWA_ANGKATAN_KEYS = [
   "tapel",
   "periode"
 ];
+var SISWA_KELAS_KEYS = [
+  "ket_kelas",
+  "nama_kelas",
+  "kelas",
+  "rombel",
+  "nama_rombel",
+  "kls",
+  "kelas_siswa"
+];
 var KELAS_NAMA_KEYS = [
   "nama_kelas",
   "kelas",
   "ket_kelas",
   "rombel",
   "nama_rombel",
-  "id_kelas",
+  "kls",
+  "kelas_siswa",
   "kode_kelas",
   "kd_kelas",
-  "kls",
-  "kelas_siswa"
+  "id_kelas"
 ];
 function getTableRows(parsedMap, tableName) {
   const exact = parsedMap.get(tableName);
@@ -1607,12 +2982,24 @@ function pickNum(row, keys, fallback = 0) {
   }
   return fallback;
 }
-function normalizeDate(raw) {
+function tryParseDate(raw) {
   const s = raw.trim();
+  if (!s || /^0{4}-0{2}-0{2}/.test(s) || /^0{1,2}[/-]0{1,2}[/-]0{4}/.test(s)) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s|$)/.exec(s);
   if (dmy) {
     return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  }
+  return null;
+}
+function normalizeDate(raw) {
+  return tryParseDate(raw) || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+}
+function pickDate(row, keys) {
+  for (const key of keys) {
+    const val = pickStr(row, [key]);
+    const parsed = tryParseDate(val);
+    if (parsed) return parsed;
   }
   return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 }
@@ -1829,12 +3216,14 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
     totalRead += rows.length;
     if (item.target === "jenjang") {
       for (const r of rows) {
-        const id = pickStr(r, ["id_jenjang", "kode_jenjang", "id", "kode"]).toUpperCase().slice(0, 10);
-        const nama = pickStr(r, ["nama_jenjang", "jenjang", "nama", "ket", "keterangan"]);
+        const usedLegacyKelasCols = !pickStr(r, ["id_jenjang", "kode_jenjang"]) && Boolean(pickStr(r, ["id_kelas"]));
+        const id = pickStr(r, ["id_jenjang", "kode_jenjang", "id_kelas", "id", "kode"]).toUpperCase().slice(0, 10);
+        const nama = pickStr(r, ["nama_jenjang", "jenjang", "kelas", "nama", "ket", "keterangan"]);
         if (!id || !nama) {
           summary.skipped++;
           continue;
         }
+        if (usedLegacyKelasCols) addAdj("Memetakan struktur lama id_kelas | kelas ke Jenjang (id | nama)");
         const activeRaw = pickStr(r, ["is_active", "aktif", "status"]);
         const isActive = activeRaw ? !["0", "false", "nonaktif", "tidak"].includes(activeRaw.toLowerCase()) : true;
         if (!activeRaw) addAdj("Menambahkan status is_active = aktif otomatis");
@@ -1936,7 +3325,7 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
         }
         const rawJenjang = pickStr(r, SISWA_JENJANG_KEYS);
         const idJenjang = resolveJenjangId(rawJenjang);
-        const kelas = pickStr(r, KELAS_NAMA_KEYS) || "-";
+        const kelas = pickStr(r, SISWA_KELAS_KEYS) || "-";
         const sppNominal = pickNum(r, ["spp_nominal", "spp", "nominal_spp", "biaya_spp", "iuran"], 0);
         const rawAngkatanVal = pickStr(r, SISWA_ANGKATAN_KEYS);
         const angkatanParsed = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
@@ -2068,13 +3457,18 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
           jenis = "SPP";
           unifiedSpCount++;
         }
-        const tanggal = normalizeDate(pickStr(r, ["tanggal", "tgl_bayar", "tgl", "tgl_transaksi", "created_at"]));
+        const isStorTable = item.name.toLowerCase().includes("stor");
+        const dateKeys = isStorTable ? ["tglupdate", "tgl_update", "tanggal", "tgl_bayar", "tgl", "tgl_transaksi", "created_at"] : ["tanggal", "tgl_bayar", "tgl", "tgl_transaksi", "tglupdate", "tgl_update", "created_at"];
+        const tanggal = pickDate(r, dateKeys);
+        if (isStorTable && tryParseDate(pickStr(r, ["tglupdate", "tgl_update"]))) {
+          addAdj("Tanggal transaksi diambil dari kolom tglupdate");
+        }
         const idTahun = normalizeTahunId(pickStr(r, ["id_tahun", "tahun", "tapel", "tahun_ajaran"]), activeTa);
         const rawBulan = pickStr(r, ["id_bulan", "bulan", "bln"]);
         const idBulan = jenis === "SPP" ? normalizeBulanId(rawBulan) : null;
         if (rawBulan && idBulan) addAdj("Nama/angka bulan SPP dikonversi ke kode akademik 001A\u2013012L");
         const idJenjang = resolveJenjangId(
-          pickStr(r, ["id_jenjang", "jenjang", "unit"]) || siswa?.id_jenjang || db.jenjang[0]?.id || "J01"
+          pickStr(r, ["id_jenjang", "jenjang", "unit", "id_kelas"]) || siswa?.id_jenjang || db.jenjang[0]?.id || "J01"
         );
         const ketKelas = pickStr(r, ["ket_kelas", "kelas", "nama_kelas"]) || siswa?.kelas || "-";
         const rawIdBayar = pickStr(r, ["id_bayar", "id_pembayaran", "id", "id_transaksi"]);
@@ -2128,7 +3522,7 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
           continue;
         }
         const idJenis = (pickStr(r, ["id_jenis", "jenis", "kode", "kategori", "kd_jenis"]) || defaultKode).toUpperCase().slice(0, 10);
-        const tanggal = normalizeDate(pickStr(r, ["tanggal", "tgl", "tgl_transaksi", "created_at"]));
+        const tanggal = pickDate(r, ["tanggal", "tgl", "tgl_transaksi", "tglupdate", "tgl_update", "created_at"]);
         const keterangan = pickStr(r, ["keterangan", "ket", "uraian", "deskripsi", "catatan"]) || idJenis;
         const rawId = pickStr(r, ["id", "id_pemasukan", "id_pengeluaran", "id_kas", "no"]);
         const id = stableId(item.target === "pemasukan" ? "in" : "out", `${item.name}|${rawId || rIdx}|${tanggal}|${nominal}|${keterangan}`);
@@ -2208,8 +3602,6 @@ function normalizeAndImportTables(parsedMap, mappings, source, actor, enqueueFor
 // server.ts
 var PORT = Number(process.env.PORT || 3e3);
 var isProduction = process.env.NODE_ENV === "production";
-getDb();
-restartSyncScheduler();
 var app = express();
 var defaultJsonParser = express.json({ limit: "10mb" });
 app.use((req, res, next) => {
@@ -2224,8 +3616,40 @@ app.use((_req, res, next) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   next();
 });
+function isSecureRequest(req) {
+  const proto = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+  return req.secure || proto.includes("https");
+}
+function setSessionCookie(req, res, token) {
+  const secure = isSecureRequest(req);
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1e3);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    `Max-Age=${maxAgeSec}`,
+    "HttpOnly",
+    secure ? "SameSite=None" : "SameSite=Lax",
+    ...secure ? ["Secure"] : []
+  ];
+  res.setHeader("Set-Cookie", attrs.join("; "));
+}
+function clearSessionCookie(req, res) {
+  const secure = isSecureRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    "Path=/",
+    "Max-Age=0",
+    "HttpOnly",
+    secure ? "SameSite=None" : "SameSite=Lax",
+    ...secure ? ["Secure"] : []
+  ];
+  res.setHeader("Set-Cookie", attrs.join("; "));
+}
+function extractRequestToken(req) {
+  return parseBearerToken(req.headers.authorization) || parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
+}
 function requireAuth(req, res, next) {
-  const token = parseBearerToken(req.headers.authorization);
+  const token = extractRequestToken(req);
   const sess = getSession(token);
   if (!sess) {
     res.status(401).json({ error: "Sesi tidak valid atau telah berakhir. Silakan masuk kembali." });
@@ -2261,6 +3685,41 @@ function enrichPembayaran(rows) {
     user_nama: userMap.get(r.user_id) || "Petugas"
   }));
 }
+function formatReceiptCode(rawKode, fallbackTanggal) {
+  const clean = String(rawKode || "").trim();
+  const fallbackYmd = String(fallbackTanggal || "").slice(0, 10).replace(/-/g, "");
+  const alreadyFullTr = /^TR(\d{8})(\d+)$/i.exec(clean);
+  if (alreadyFullTr) {
+    return `TR${alreadyFullTr[1]}${alreadyFullTr[2].padStart(4, "0")}`;
+  }
+  const kwDash = /^KW-(\d{8})-(\d+)$/i.exec(clean);
+  if (kwDash) {
+    return `TR${kwDash[1]}${kwDash[2].padStart(4, "0")}`;
+  }
+  const shortTr = /^TR(\d+)$/i.exec(clean);
+  if (shortTr) {
+    return `TR${fallbackYmd}${shortTr[1].padStart(4, "0")}`;
+  }
+  const trailingDigits = /(\d+)$/.exec(clean);
+  if (trailingDigits) {
+    return `TR${fallbackYmd}${trailingDigits[1].slice(-4).padStart(4, "0")}`;
+  }
+  return `TR${fallbackYmd}0001`;
+}
+function deriveSemester(rows, bulanUrutanMap) {
+  const first = rows[0];
+  if (rows.length === 1 && first.id_bulan) {
+    const urutan = bulanUrutanMap.get(first.id_bulan);
+    if (urutan !== void 0) {
+      return urutan <= 6 ? "Ganjil" : "Genap";
+    }
+  }
+  const monthPart = Number(String(first.tanggal || "").slice(5, 7));
+  if (Number.isFinite(monthPart) && monthPart >= 1 && monthPart <= 12) {
+    return monthPart >= 7 ? "Ganjil" : "Genap";
+  }
+  return "Ganjil";
+}
 function buildReceiptFromRows(rows, kodeOverride) {
   if (rows.length === 0) return null;
   const db = getDb();
@@ -2271,19 +3730,21 @@ function buildReceiptFromRows(rows, kodeOverride) {
   const user = db.users.find((u) => u.id === first.user_id);
   const jenisMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
   const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
+  const bulanUrutanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.urutan]));
   const items = rows.map((r) => ({
     label: r.jenis === "SPP" && r.id_bulan ? `SPP ${bulanMap.get(r.id_bulan) || r.id_bulan}` : jenisMap.get(r.jenis) || r.jenis,
     keterangan: r.keterangan || "",
     nominal: r.nominal
   }));
   return {
-    kode_transaksi: kodeOverride || first.kode_transaksi,
+    kode_transaksi: formatReceiptCode(kodeOverride || first.kode_transaksi, first.tanggal),
     tanggal: first.tanggal,
     kasir: user?.nama_lengkap || "Petugas",
     nis: first.nis,
     nama_siswa: siswa?.nama || first.nis,
     jenjang: jenjang?.nama || first.id_jenjang,
     kelas: first.ket_kelas || siswa?.kelas || "-",
+    semester: deriveSemester(rows, bulanUrutanMap),
     tahun_ajaran: tahun?.label || first.id_tahun,
     items,
     total: items.reduce((sum, i) => sum + i.nominal, 0)
@@ -2303,7 +3764,10 @@ app.get("/api/auth/status", (_req, res) => {
   const hasAdmin = db.users.some((u) => u.role === "superadmin");
   res.json({
     setup_required: !db.setup_claimed && !envPass && !hasAdmin,
+    app_name: db.school_profile.app_name || "KasSekolah",
     school_name: db.school_profile.nama_sekolah,
+    logo_url: db.school_profile.logo_url || "",
+    default_queue_dir: getDefaultQueueDir(),
     has_demo_data: db.siswa.length > 0
   });
 });
@@ -2312,9 +3776,10 @@ var setupSchema = z.object({
   username: z.string().min(3).max(30).regex(/^[a-zA-Z0-9._-]+$/),
   nama_lengkap: z.string().min(2).max(60),
   password: z.string().min(6).max(100),
+  sqlite_dir: z.string().max(400).optional(),
   load_demo_data: z.boolean().optional()
 });
-app.post("/api/auth/setup", (req, res) => {
+app.post("/api/auth/setup", async (req, res) => {
   const db = getDb();
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   if (db.setup_claimed || envPass || db.users.some((u) => u.role === "superadmin")) {
@@ -2326,7 +3791,17 @@ app.post("/api/auth/setup", (req, res) => {
     res.status(400).json({ error: "Data setup tidak valid. Password minimal 6 karakter." });
     return;
   }
-  const { nama_sekolah, username, nama_lengkap, password, load_demo_data } = parsed.data;
+  const { nama_sekolah, username, nama_lengkap, password, sqlite_dir, load_demo_data } = parsed.data;
+  if (sqlite_dir && sqlite_dir.trim()) {
+    const moved = await reconfigureQueueDbDir(sqlite_dir.trim());
+    if (!moved.ok) {
+      res.status(400).json({ error: moved.error || "Direktori SQLite tidak valid." });
+      return;
+    }
+    db.sync_config.queue_db_dir = moved.dir;
+  } else {
+    db.sync_config.queue_db_dir = getDefaultQueueDir();
+  }
   const adminUser = createUserRecord({
     username,
     nama_lengkap,
@@ -2343,13 +3818,19 @@ app.post("/api/auth/setup", (req, res) => {
     namaLengkap: adminUser.nama_lengkap,
     role: adminUser.role
   };
-  writeAudit(actor, "SETUP_AWAL", "sistem", `Inisialisasi sekolah "${nama_sekolah.trim()}" oleh ${username}.`);
+  writeAudit(
+    actor,
+    "SETUP_AWAL",
+    "sistem",
+    `Inisialisasi sekolah "${nama_sekolah.trim()}" oleh ${username} (SQLite queue: ${db.sync_config.queue_db_dir}).`
+  );
   if (load_demo_data) {
     seedSyntheticDemoData(actor);
   } else {
     saveDb();
   }
   const sess = createSession(adminUser);
+  setSessionCookie(req, res, sess.token);
   res.json({
     token: sess.token,
     user: getPublicUser(adminUser)
@@ -2386,6 +3867,7 @@ app.post("/api/auth/login", (req, res) => {
         saveDb();
       }
       const sess2 = createSession(sup);
+      setSessionCookie(req, res, sess2.token);
       res.json({ token: sess2.token, user: getPublicUser(sup) });
       return;
     }
@@ -2396,6 +3878,7 @@ app.post("/api/auth/login", (req, res) => {
     return;
   }
   const sess = createSession(user);
+  setSessionCookie(req, res, sess.token);
   writeAudit(
     { userId: user.id, username: user.username, namaLengkap: user.nama_lengkap, role: user.role },
     "LOGIN",
@@ -2409,8 +3892,9 @@ app.post("/api/auth/login", (req, res) => {
   });
 });
 app.post("/api/auth/logout", (req, res) => {
-  const token = parseBearerToken(req.headers.authorization);
+  const token = extractRequestToken(req);
   deleteSession(token);
+  clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 app.get("/api/auth/me", requireAuth, (req, res) => {
@@ -2457,6 +3941,7 @@ app.get("/api/master", requireAuth, (_req, res) => {
   });
 });
 var profileSchema = z.object({
+  app_name: z.string().trim().min(2).max(50).optional(),
   nama_sekolah: z.string().min(2).max(100),
   alamat_singkat: z.string().max(160),
   telepon: z.string().max(40),
@@ -2473,7 +3958,7 @@ function isSafeLogoUrl(url) {
 app.put("/api/master/profile", requireAuth, requireRoles("superadmin"), (req, res) => {
   const parsed = profileSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "Data profil sekolah tidak valid (ukuran logo maks. ~500KB)." });
+    res.status(400).json({ error: "Data profil sekolah tidak valid (nama aplikasi 2\u201350 karakter, logo maks. ~500KB)." });
     return;
   }
   if (!isSafeLogoUrl(parsed.data.logo_url)) {
@@ -2484,11 +3969,12 @@ app.put("/api/master/profile", requireAuth, requireRoles("superadmin"), (req, re
   db.school_profile = {
     ...db.school_profile,
     ...parsed.data,
+    app_name: parsed.data.app_name?.trim() || db.school_profile.app_name || "KasSekolah",
     logo_url: parsed.data.logo_url !== void 0 ? parsed.data.logo_url.trim() : db.school_profile.logo_url,
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   };
   enqueueSync("school_profile", "1", "upsert", db.school_profile);
-  writeAudit(req.auth, "UPDATE", "profil", "Memperbarui profil, logo, & kop kwitansi sekolah.");
+  writeAudit(req.auth, "UPDATE", "profil", "Memperbarui nama aplikasi, profil, logo, & kop kwitansi sekolah.");
   saveDb();
   res.json(db.school_profile);
 });
@@ -2764,7 +4250,10 @@ app.get("/api/dashboard", requireAuth, (req, res) => {
     trend,
     by_jenjang: byJenjang,
     recent_payments: recentPayments,
-    sync_pending: db.sync_queue.filter((q) => q.status === "pending" || q.status === "failed").length
+    sync_pending: (() => {
+      const counts = getQueueCounts();
+      return counts.pending_count + counts.failed_count;
+    })()
   });
 });
 app.get("/api/siswa", requireAuth, (req, res) => {
@@ -3371,7 +4860,7 @@ app.get("/api/pembayaran/receipt-day/:nis/:tanggal", requireAuth, (req, res) => 
   }
   const db = getDb();
   const rows = db.pembayaran.filter((p) => !p.deleted_at && p.nis === nis && p.tanggal === tanggal).sort((a, b) => a.updated_at.localeCompare(b.updated_at));
-  const receipt = buildReceiptFromRows(rows, `HARI-${tanggal.replace(/-/g, "")}-${nis}`);
+  const receipt = buildReceiptFromRows(rows);
   if (!receipt) {
     res.status(404).json({ error: "Tidak ada transaksi siswa pada tanggal tersebut." });
     return;
@@ -3970,9 +5459,9 @@ app.get("/api/sync/bundle/:file", requireAuth, requireRoles("superadmin", "admin
     res.status(404).json({ error: "File tidak tersedia." });
     return;
   }
-  const baseDir = path2.resolve(process.cwd(), "sync-aapanel");
-  const fullPath = path2.resolve(baseDir, allowed);
-  if (!fullPath.startsWith(baseDir + path2.sep) || !fs2.existsSync(fullPath)) {
+  const baseDir = path4.resolve(process.cwd(), "sync-aapanel");
+  const fullPath = path4.resolve(baseDir, allowed);
+  if (!fullPath.startsWith(baseDir + path4.sep) || !fs4.existsSync(fullPath)) {
     res.status(404).json({ error: "File belum ditemukan di server." });
     return;
   }
@@ -4171,10 +5660,10 @@ var TRUNCATABLE_TABLES = [
   { key: "pembayaran", group: "transaksi", label: "Pembayaran Siswa (SPP & Lain)", desc: "Seluruh riwayat pembayaran SPP dan pos pembayaran lain." },
   { key: "pemasukan", group: "transaksi", label: "Pemasukan Lain", desc: "Catatan pemasukan non-siswa (kas masuk)." },
   { key: "pengeluaran", group: "transaksi", label: "Pengeluaran", desc: "Catatan belanja operasional & pengeluaran kas." },
-  { key: "receipt_seq", group: "transaksi", label: "Nomor Urut Kwitansi", desc: "Reset penghitung nomor struk KW-YYYYMMDD-XXXX ke awal." },
+  { key: "receipt_seq", group: "transaksi", label: "Nomor Urut Kwitansi", desc: "Reset penghitung nomor struk TRYYYYMMDDXXXX ke awal." },
   { key: "siswa", group: "operasional", label: "Data Siswa", desc: "Seluruh data induk siswa lokal." },
   { key: "kelas_siswa", group: "operasional", label: "Mapping Kelas Siswa", desc: "Riwayat penempatan kelas siswa per tahun ajaran." },
-  { key: "sync_queue", group: "sistem", label: "Antrean Sinkronisasi", desc: "Daftar antrean kirim ke server cloud aaPanel." },
+  { key: "sync_queue", group: "sistem", label: "Antrean Sinkronisasi (SQLite)", desc: "Daftar antrean kirim ke server cloud aaPanel (tersimpan di SQLite)." },
   { key: "audit_logs", group: "sistem", label: "Audit Log", desc: "Riwayat aktivitas pengguna di aplikasi." },
   { key: "jenis_bayar", group: "master", label: "Jenis Bayar (Non-SPP)", desc: "Mengosongkan pos lain; kode utama SPP tetap dipertahankan." },
   { key: "jenis_masuk", group: "master", label: "Kategori Pemasukan", desc: "Daftar kode kategori pemasukan lain." },
@@ -4199,7 +5688,7 @@ function getTableCount(key) {
     case "kelas_siswa":
       return db.kelas_siswa.length;
     case "sync_queue":
-      return db.sync_queue.length;
+      return getQueueCounts().total_count;
     case "audit_logs":
       return db.audit_logs.length;
     case "jenis_bayar":
@@ -4227,7 +5716,7 @@ var truncateSchema = z.object({
   confirm_text: z.string(),
   password: z.string().min(1).max(200)
 });
-app.post("/api/admin/truncate-tables", requireAuth, requireRoles("superadmin"), (req, res) => {
+app.post("/api/admin/truncate-tables", requireAuth, requireRoles("superadmin"), async (req, res) => {
   const parsed = truncateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Pilih minimal satu tabel dan masukkan password Super Admin." });
@@ -4284,7 +5773,7 @@ app.post("/api/admin/truncate-tables", requireAuth, requireRoles("superadmin"), 
         db.kelas_siswa = [];
         break;
       case "sync_queue":
-        db.sync_queue = [];
+        clearAllQueue();
         break;
       case "audit_logs":
         db.audit_logs = [];
@@ -4310,20 +5799,39 @@ app.post("/api/admin/truncate-tables", requireAuth, requireRoles("superadmin"), 
   }
   const totalRemoved = results.reduce((sum, r) => sum + r.removed, 0);
   const summaryTxt = results.map((r) => `${r.key} (${r.removed})`).join(", ");
+  saveDb();
+  const remote = await runRemoteTruncate(selected);
+  const remoteNote = remote.ok ? remote.skipped ? "aaPanel dilewati" : `aaPanel dikosongkan (${remote.total_removed})` : `aaPanel gagal/dilewati: ${remote.message}`;
   writeAudit(
     req.auth,
     "TRUNCATE_DB",
     "sistem",
-    auditCleared ? `Mengosongkan tabel termasuk audit_logs: ${summaryTxt}` : `Mengosongkan tabel DB: ${summaryTxt}`
+    auditCleared ? `Mengosongkan tabel termasuk audit_logs: ${summaryTxt} \xB7 ${remoteNote}` : `Mengosongkan tabel DB: ${summaryTxt} \xB7 ${remoteNote}`
   );
   saveDb();
   res.json({
     ok: true,
     total_removed: totalRemoved,
-    tables: results
+    tables: results,
+    remote
   });
 });
 async function startServer() {
+  const mainDbInfo = await initMainDb();
+  if (mainDbInfo.migratedFromJson) {
+    console.log(`Migrated main database from kassekolah.db.json into SQLite (${mainDbInfo.dbPath})`);
+  }
+  const initialQueueDir = getDefaultQueueDir();
+  await initSyncQueueDb(initialQueueDir);
+  const legacyItems = consumeLegacyJsonQueue();
+  if (legacyItems.length > 0) {
+    const migrated = migrateLegacyJsonQueue(legacyItems);
+    console.log(`Migrated ${migrated} sync queue items from JSON into SQLite (${initialQueueDir})`);
+  }
+  if (removeLegacyJsonDbFile()) {
+    console.log("Removed legacy kassekolah.db.json (all data now stored in SQLite)");
+  }
+  restartSyncScheduler();
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -4332,14 +5840,14 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path2.resolve(process.cwd(), "dist");
+    const distDir = path4.resolve(process.cwd(), "dist");
     app.use(express.static(distDir));
     app.get("*", (req, res) => {
       if (req.path.startsWith("/api/")) {
         res.status(404).json({ error: "Endpoint tidak ditemukan." });
         return;
       }
-      res.sendFile(path2.join(distDir, "index.html"));
+      res.sendFile(path4.join(distDir, "index.html"));
     });
   }
   app.listen(PORT, "0.0.0.0", () => {

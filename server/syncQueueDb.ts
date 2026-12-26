@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import initSqlJs, { type Database as SqlJsDatabase, type SqlJsStatic } from 'sql.js';
 import type { SyncQueueItem } from '../src/types';
 
@@ -47,7 +48,10 @@ export function validateQueueDir(rawDir: string): { ok: true; resolved: string }
 }
 
 function locateWasmFile(): string {
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    path.resolve(moduleDir, 'node_modules/sql.js/dist/sql-wasm.wasm'),
+    path.resolve(moduleDir, '../node_modules/sql.js/dist/sql-wasm.wasm'),
     path.resolve(process.cwd(), 'node_modules/sql.js/dist/sql-wasm.wasm'),
     path.resolve(process.cwd(), 'app-bundle/node_modules/sql.js/dist/sql-wasm.wasm'),
   ];
