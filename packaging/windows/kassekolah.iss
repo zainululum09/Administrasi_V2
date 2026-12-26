@@ -43,6 +43,7 @@ Source: "scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion
 ; Shortcut untuk membuka aplikasi lewat browser (tanpa jendela CMD hitam)
 Name: "{group}\{#AppName}"; Filename: "wscript.exe"; Parameters: "//B ""{app}\scripts\open-kassekolah.vbs"""; WorkingDir: "{app}\scripts"; IconFilename: "{app}\kassekolah.ico"; Comment: "Buka KasSekolah di browser"
 Name: "{group}\Hentikan Server {#AppName}"; Filename: "{app}\scripts\stop-server.bat"; IconFilename: "{app}\kassekolah.ico"
+Name: "{group}\Jalankan Server (Debug)"; Filename: "{app}\scripts\run-server.bat"; IconFilename: "{app}\kassekolah.ico"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "wscript.exe"; Parameters: "//B ""{app}\scripts\open-kassekolah.vbs"""; WorkingDir: "{app}\scripts"; IconFilename: "{app}\kassekolah.ico"; Tasks: desktopicon; Comment: "Buka KasSekolah di browser"
 
@@ -52,10 +53,10 @@ Name: "{userstartup}\{#AppName} Server"; Filename: "wscript.exe"; Parameters: "/
 [Run]
 ; Hentikan versi lama jika sedang berjalan sebelum menyalakan versi baru
 Filename: "{app}\scripts\stop-server.bat"; Flags: runhidden waituntilterminated
-; Jalankan server di latar belakang setelah selesai instalasi
-Filename: "wscript.exe"; Parameters: "//B ""{app}\scripts\start-server-hidden.vbs"""; WorkingDir: "{app}\scripts"; Flags: nowait runhidden
-; Opsi langsung buka di browser (tanpa jendela CMD)
+; Opsi langsung menyalakan server & buka di browser (jika tidak dicentang, server tetap bisa dinyalakan dari shortcut)
 Filename: "wscript.exe"; Parameters: "//B ""{app}\scripts\open-kassekolah.vbs"""; Description: "Buka {#AppName} di browser sekarang"; WorkingDir: "{app}\scripts"; Flags: nowait postinstall skipifsilent
+; Jika instalasi silent, nyalakan server diam-diam di latar belakang
+Filename: "wscript.exe"; Parameters: "//B ""{app}\scripts\start-server-hidden.vbs"""; WorkingDir: "{app}\scripts"; Flags: nowait runhidden skipifnotsilent
 
 [UninstallRun]
 Filename: "{app}\scripts\stop-server.bat"; Flags: runhidden; RunOnceId: "StopKasSekolah"
