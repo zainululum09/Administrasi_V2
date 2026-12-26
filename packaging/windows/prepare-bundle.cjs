@@ -78,4 +78,21 @@ if (!fs.existsSync(wasmPath)) {
   throw new Error('File sql-wasm.wasm tidak ditemukan di app-bundle/node_modules/sql.js/dist/.');
 }
 
-console.log('Bundle v2.0.0 siap di:', bundleDir);
+// Embed portable Windows node.exe runtime so target PCs do NOT need Node.js installed
+const runtimeDir = path.resolve(__dirname, 'runtime');
+const bundledNodePath = path.join(runtimeDir, 'node.exe');
+fs.mkdirSync(runtimeDir, { recursive: true });
+if (process.platform === 'win32') {
+  console.log('Menyalin runtime portabel Node.js ke:', bundledNodePath);
+  fs.copyFileSync(process.execPath, bundledNodePath);
+  const sizeMb = (fs.statSync(bundledNodePath).size / (1024 * 1024)).toFixed(1);
+  console.log(`Runtime node.exe siap (${sizeMb} MB) — installer tidak memerlukan Node.js di PC target.`);
+} else if (!fs.existsSync(bundledNodePath)) {
+  console.warn(
+    'Peringatan: dijalankan di non-Windows dan runtime/node.exe belum ada.\n' +
+    'Saat build di Windows, build-windows.bat akan menyalin node.exe otomatis.\n' +
+    'Atau unduh manual dari https://nodejs.org/dist/latest-v22.x/win-x64/node.exe ke packaging/windows/runtime/node.exe.'
+  );
+}
+
+console.log('Bundle standalone v2.0.0 siap di:', bundleDir);

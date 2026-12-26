@@ -10,8 +10,8 @@ Saat installer `KasSekolah-Setup-2.0.0.exe` dipasang di komputer Windows:
 - **Log server** tersimpan di `%APPDATA%\KasSekolah\server.log` untuk memudahkan diagnosa jika server gagal aktif.
 
 ## Kebutuhan
-- **Di komputer target (kasir/admin)**: Windows 10/11 (64-bit) + **Node.js 20 LTS atau 22 LTS**.
-- **Di komputer pembuat installer (build)**: tambahan **Inno Setup 6** (gratis di `https://jrsoftware.org/isdl.php`).
+- **Di komputer target (kasir/admin)**: Windows 10/11 (64-bit) — **TIDAK perlu instal Node.js** karena runtime portabel `node.exe` sudah ikut terpaket otomatis di dalam installer (`{app}\runtime\node.exe`).
+- **Di komputer pembuat installer (build)**: Windows + **Node.js 20 LTS atau 22 LTS** (akan disalin otomatis ke `runtime\node.exe`) + **Inno Setup 6** (gratis di `https://jrsoftware.org/isdl.php`).
 
 ## Cara Membuat File Installer (`.exe`)
 Cukup klik dua kali file:

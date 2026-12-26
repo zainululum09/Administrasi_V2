@@ -1,6 +1,7 @@
 ; Installer Windows Mode Browser + Auto-Start Server (Inno Setup 6)
-; Versi 2.0.0 — Aplikasi dibuka lewat browser default (http://127.0.0.1:3847)
-; Server Node.js otomatis berjalan di latar belakang saat Windows startup.
+; Versi 2.0.0 — Standalone (node.exe sudah disertakan, TIDAK perlu instal Node.js di PC target)
+; Aplikasi dibuka lewat browser default (http://127.0.0.1:3847)
+; Server otomatis berjalan diam di latar belakang saat Windows startup.
 
 #define AppName "KasSekolah"
 #define AppVersion "2.0.0"
@@ -34,6 +35,7 @@ Name: "autostart"; Description: "Jalankan server {#AppName} otomatis di latar be
 
 [Files]
 Source: "kassekolah.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "runtime\node.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "app-bundle\*"; DestDir: "{app}\app-bundle"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: ".env"
 Source: "scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion
 
@@ -61,28 +63,6 @@ Filename: "{app}\scripts\stop-server.bat"; Flags: runhidden; RunOnceId: "StopKas
 [Code]
 var
   QueueDirPage: TInputDirWizardPage;
-
-function IsNodeInstalled(): Boolean;
-var
-  ResultCode: Integer;
-begin
-  Result := FileExists(ExpandConstant('{pf}\nodejs\node.exe')) or
-            FileExists(ExpandConstant('{pf32}\nodejs\node.exe')) or
-            FileExists(ExpandConstant('{localappdata}\Programs\nodejs\node.exe')) or
-            (Exec('cmd.exe', '/c node --version', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0));
-end;
-
-function InitializeSetup(): Boolean;
-begin
-  Result := True;
-  if not IsNodeInstalled() then
-  begin
-    MsgBox('Node.js (versi 20 LTS atau 22 LTS) belum ditemukan di komputer ini.' + #13#10 +
-           'Silakan instal Node.js terlebih dahulu dari https://nodejs.org, lalu jalankan ulang installer ini.',
-           mbError, MB_OK);
-    Result := False;
-  end;
-end;
 
 procedure InitializeWizard();
 begin

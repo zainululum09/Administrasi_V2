@@ -49,6 +49,7 @@ End Sub
 Function FindNodeExe()
   Dim candidates, c, execObj, line
   candidates = Array( _
+    appRoot & "\runtime\node.exe", _
     shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\nodejs\node.exe", _
     shell.ExpandEnvironmentStrings("%ProgramFiles(x86)%") & "\nodejs\node.exe", _
     shell.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\Programs\nodejs\node.exe", _

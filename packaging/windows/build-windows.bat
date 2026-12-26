@@ -16,6 +16,13 @@ cd /d "%~dp0"
 node prepare-bundle.cjs
 if errorlevel 1 goto err
 
+if not exist "%~dp0runtime\node.exe" (
+  echo.
+  echo [ERROR] File runtime\node.exe tidak ditemukan.
+  echo Pastikan build-windows.bat dijalankan di komputer Windows dengan Node.js terpasang.
+  goto err
+)
+
 echo ======================================================
 echo   3/3 Membuat Installer Windows (.exe) via Inno Setup...
 echo ======================================================
