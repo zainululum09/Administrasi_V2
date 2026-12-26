@@ -1,0 +1,32 @@
+appId: id.sch.kassekolah.desktop
+productName: KasSekolah
+copyright: Copyright © 2026 KasSekolah
+
+directories:
+  output: release
+
+files:
+  - electron/**/*
+  - package.json
+
+extraResources:
+  - from: app-bundle
+    to: app-bundle
+    filter:
+      - "**/*"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: KasSekolah-Setup-${version}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: KasSekolah
+  deleteAppDataOnUninstall: false
