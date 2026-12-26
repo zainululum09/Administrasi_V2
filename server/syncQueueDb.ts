@@ -324,15 +324,7 @@ export function listRecentQueue(limit = 50): SyncQueueItem[] {
   }));
 }
 
-export function listPendingOrFailedQueue(limit = 100): StoredSyncQueueItem[] {
-  const db = requireDb();
-  const res = db.exec(
-    `SELECT id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at
-     FROM sync_queue
-     WHERE status IN ('pending', 'failed')
-     ORDER BY created_at ASC
-     LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`
-  );
+function parseStoredQueueRows(res: ReturnType<SqlJsDatabase['exec']>): StoredSyncQueueItem[] {
   if (!res.length) return [];
   return res[0].values.map((row) => {
     let payload: Record<string, unknown> = {};
@@ -354,6 +346,29 @@ export function listPendingOrFailedQueue(limit = 100): StoredSyncQueueItem[] {
       synced_at: row[9] == null ? null : String(row[9]),
     };
   });
+}
+
+export function listPendingOrFailedQueue(limit = 100): StoredSyncQueueItem[] {
+  const db = requireDb();
+  const res = db.exec(
+    `SELECT id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at
+     FROM sync_queue
+     WHERE status IN ('pending', 'failed')
+     ORDER BY created_at ASC
+     LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`
+  );
+  return parseStoredQueueRows(res);
+}
+
+export function listAllPendingOrFailedQueue(): StoredSyncQueueItem[] {
+  const db = requireDb();
+  const res = db.exec(
+    `SELECT id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at
+     FROM sync_queue
+     WHERE status IN ('pending', 'failed')
+     ORDER BY created_at ASC`
+  );
+  return parseStoredQueueRows(res);
 }
 
 export function markQueueBatchSynced(ids: string[], syncedAt: string): void {

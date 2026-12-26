@@ -120,6 +120,9 @@ export function suggestTargetForTable(tableName: string): LegacyTargetTable {
   if (
     n === 'pembayaran' ||
     n === 'bayar' ||
+    n === 'stor' ||
+    n === 'tbl_stor' ||
+    n === 'tb_stor' ||
     n === 'spp' ||
     n === 'bayar_spp' ||
     n === 'pembayaran_spp' ||
@@ -952,12 +955,26 @@ function pickNum(row: Map<string, string | number | null>, keys: string[], fallb
   return fallback;
 }
 
-function normalizeDate(raw: string): string {
+function tryParseDate(raw: string): string | null {
   const s = raw.trim();
+  if (!s || /^0{4}-0{2}-0{2}/.test(s) || /^0{1,2}[/-]0{1,2}[/-]0{4}/.test(s)) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s|$)/.exec(s);
   if (dmy) {
     return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function normalizeDate(raw: string): string {
+  return tryParseDate(raw) || new Date().toISOString().slice(0, 10);
+}
+
+function pickDate(row: Map<string, string | number | null>, keys: string[]): string {
+  for (const key of keys) {
+    const val = pickStr(row, [key]);
+    const parsed = tryParseDate(val);
+    if (parsed) return parsed;
   }
   return new Date().toISOString().slice(0, 10);
 }
@@ -1479,7 +1496,14 @@ export function normalizeAndImportTables(
           jenis = 'SPP';
           unifiedSpCount++;
         }
-        const tanggal = normalizeDate(pickStr(r, ['tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'created_at']));
+        const isStorTable = item.name.toLowerCase().includes('stor');
+        const dateKeys = isStorTable
+          ? ['tglupdate', 'tgl_update', 'tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'created_at']
+          : ['tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at'];
+        const tanggal = pickDate(r, dateKeys);
+        if (isStorTable && tryParseDate(pickStr(r, ['tglupdate', 'tgl_update']))) {
+          addAdj('Tanggal transaksi diambil dari kolom tglupdate');
+        }
         const idTahun = normalizeTahunId(pickStr(r, ['id_tahun', 'tahun', 'tapel', 'tahun_ajaran']), activeTa);
         const rawBulan = pickStr(r, ['id_bulan', 'bulan', 'bln']);
         const idBulan = jenis === 'SPP' ? normalizeBulanId(rawBulan) : null;
@@ -1551,7 +1575,7 @@ export function normalizeAndImportTables(
         const idJenis = (pickStr(r, ['id_jenis', 'jenis', 'kode', 'kategori', 'kd_jenis']) || defaultKode)
           .toUpperCase()
           .slice(0, 10);
-        const tanggal = normalizeDate(pickStr(r, ['tanggal', 'tgl', 'tgl_transaksi', 'created_at']));
+        const tanggal = pickDate(r, ['tanggal', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at']);
         const keterangan = pickStr(r, ['keterangan', 'ket', 'uraian', 'deskripsi', 'catatan']) || idJenis;
         const rawId = pickStr(r, ['id', 'id_pemasukan', 'id_pengeluaran', 'id_kas', 'no']);
         const id = stableId(item.target === 'pemasukan' ? 'in' : 'out', `${item.name}|${rawId || rIdx}|${tanggal}|${nominal}|${keterangan}`);

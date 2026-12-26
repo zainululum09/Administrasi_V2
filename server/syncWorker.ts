@@ -5,7 +5,7 @@ import {
   getQueueCounts,
   getQueueDbDir,
   getQueueDbPath,
-  listPendingOrFailedQueue,
+  listAllPendingOrFailedQueue,
   listRecentQueue,
   markAllActiveQueueSynced,
   markQueueBatchFailed,
@@ -95,7 +95,7 @@ export async function runPushSync(): Promise<{
     return { ok: false, pushed: 0, failed: 0, message: cfg.last_message };
   }
 
-  const targetItems = listPendingOrFailedQueue(100);
+  const targetItems = listAllPendingOrFailedQueue();
   if (!cfg.endpoint_url) {
     cfg.last_status = 'idle';
     cfg.last_message = 'URL endpoint PHP aaPanel belum dikonfigurasi.';
@@ -127,7 +127,7 @@ export async function runPushSync(): Promise<{
     return { ok: true, pushed: 0, failed: 0, message: cfg.last_message };
   }
 
-  const chunkSize = 10;
+  const chunkSize = 20;
   runningSync = true;
   activeSyncMode = 'push';
   progressDone = 0;
