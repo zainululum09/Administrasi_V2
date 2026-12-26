@@ -183,6 +183,11 @@ export interface SyncStatus {
   pending_count: number;
   failed_count: number;
   synced_count: number;
+  is_syncing?: boolean;
+  sync_mode?: 'push' | 'snapshot' | 'pull' | 'restore' | null;
+  progress_done?: number;
+  progress_total?: number;
+  progress_message?: string;
   recent_queue: SyncQueueItem[];
 }
 

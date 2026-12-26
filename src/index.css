@@ -61,6 +61,20 @@
   animation: ksBackdropIn 200ms ease-in-out both;
 }
 
+@keyframes ksIndeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.ks-progress-indeterminate {
+  width: 40%;
+  animation: ksIndeterminate 1.25s ease-in-out infinite;
+}
+
 /* Harmonized SweetAlert2 styling */
 .swal2-container {
   font-family: var(--font-sans) !important;

@@ -28,8 +28,8 @@ if (!fs.existsSync(serverSrc)) {
 fs.copyFileSync(serverSrc, path.join(bundleDir, 'server.mjs'));
 
 const distSrc = path.join(rootDir, 'dist');
-if (!fs.existsSync(distSrc)) {
-  throw new Error('Folder "dist" tidak ditemukan. Jalankan "npm run build" di root proyek terlebih dahulu.');
+if (!fs.existsSync(path.join(distSrc, 'index.html'))) {
+  throw new Error('Folder "dist" belum lengkap. Jalankan "npm run build" di root proyek terlebih dahulu.');
 }
 copyDir(distSrc, path.join(bundleDir, 'dist'));
 
@@ -38,11 +38,19 @@ if (fs.existsSync(syncSrc)) {
   copyDir(syncSrc, path.join(bundleDir, 'sync-aapanel'));
 }
 
+// Copy .env.example and migration documentation if present
+for (const docFile of ['.env.example', 'DOKUMENTASI_MIGRASI.md']) {
+  const srcFile = path.join(rootDir, docFile);
+  if (fs.existsSync(srcFile)) {
+    fs.copyFileSync(srcFile, path.join(bundleDir, docFile));
+  }
+}
+
 // Create clean production-only package.json for server.mjs runtime dependencies
 const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
 const runtimePkg = {
   name: 'kassekolah-server-bundle',
-  version: rootPkg.version || '1.0.0',
+  version: '2.0.0',
   type: 'module',
   private: true,
   dependencies: {
@@ -56,4 +64,4 @@ fs.writeFileSync(path.join(bundleDir, 'package.json'), JSON.stringify(runtimePkg
 
 console.log('Menginstal dependensi runtime produksi di app-bundle...');
 execSync('npm install --omit=dev --no-audit --no-fund', { cwd: bundleDir, stdio: 'inherit' });
-console.log('Bundle siap di:', bundleDir);
+console.log('Bundle v2.0.0 siap di:', bundleDir);

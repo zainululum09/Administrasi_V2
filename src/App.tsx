@@ -10,6 +10,7 @@ import {
   History,
   KeyRound,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu,
   RefreshCw,
@@ -728,14 +729,28 @@ export default function App() {
                   onClick={() => setActivePage('sync')}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 transition-colors duration-200 ease-in-out hover:text-blue-700 whitespace-nowrap"
                 >
-                  {isEffectivelyOffline ? (
+                  {syncStatus?.is_syncing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                  ) : isEffectivelyOffline ? (
                     <WifiOff className="h-3.5 w-3.5 text-amber-600" />
                   ) : (
                     <Wifi className="h-3.5 w-3.5 text-teal-600" />
                   )}
-                  <span className={isEffectivelyOffline ? 'text-amber-700' : 'text-slate-700'}>
-                    {isEffectivelyOffline ? 'Offline' : 'Online'}
-                    {pendingTotal > 0 ? ` · ${pendingTotal} antrean` : ''}
+                  <span
+                    className={
+                      syncStatus?.is_syncing
+                        ? 'text-indigo-700'
+                        : isEffectivelyOffline
+                          ? 'text-amber-700'
+                          : 'text-slate-700'
+                    }
+                  >
+                    {syncStatus?.is_syncing
+                      ? 'Menyinkronkan...'
+                      : isEffectivelyOffline
+                        ? 'Offline'
+                        : 'Online'}
+                    {!syncStatus?.is_syncing && pendingTotal > 0 ? ` · ${pendingTotal} antrean` : ''}
                   </span>
                 </button>
               )}

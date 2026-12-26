@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Clock, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { notifyError, notifySuccess } from '../lib/alerts';
-import { apiFetch, formatAngka, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
+import { IS_PROD, apiFetch, formatAngka, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
 import type { LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa } from '../types';
 
@@ -245,9 +245,11 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">Kasir Pembayaran</h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            Scan barcode NIS atau ketik nama siswa untuk memproses SPP dan pembayaran lain dalam satu kwitansi 80mm.
-          </p>
+          {!IS_PROD && (
+            <p className="mt-0.5 text-sm text-slate-500">
+              Scan barcode NIS atau ketik nama siswa untuk memproses SPP dan pembayaran lain dalam satu kwitansi 80mm.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <input

@@ -5,6 +5,8 @@ export function setAuthToken(token: string | null): void {
   memoryToken = token;
 }
 
+export const IS_PROD: boolean = Boolean(import.meta.env.PROD);
+
 export function getAuthToken(): string | null {
   return memoryToken;
 }

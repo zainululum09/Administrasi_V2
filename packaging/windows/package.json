@@ -1,16 +1,9 @@
 {
-  "name": "kassekolah-desktop",
-  "version": "1.0.0",
+  "name": "kassekolah-windows-installer",
+  "version": "2.0.0",
   "private": true,
-  "description": "Installer Desktop Windows untuk Aplikasi KasSekolah",
-  "main": "electron/main.cjs",
+  "description": "Skrip kemasan Windows Mode Browser + Auto-Start Server (Inno Setup 6) untuk KasSekolah",
   "scripts": {
-    "prepare:bundle": "node prepare-bundle.cjs",
-    "start": "electron .",
-    "dist:win": "npm run prepare:bundle && electron-builder --win nsis"
-  },
-  "devDependencies": {
-    "electron": "^35.1.5",
-    "electron-builder": "^26.0.12"
+    "prepare:bundle": "node prepare-bundle.cjs"
   }
 }

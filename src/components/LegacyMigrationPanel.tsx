@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { IS_PROD, apiFetch } from '../lib/api';
 import { confirmDialog, notifyError, notifySuccess, notifyWarning } from '../lib/alerts';
 import type { Jenjang } from '../types';
 
@@ -504,11 +504,13 @@ export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMig
             </div>
           </div>
 
-          <p className="text-[11px] text-slate-500">
-            Catatan: Untuk koneksi langsung ke <code>localhost</code> / IP lokal XAMPP, jalankan KasSekolah secara lokal dengan{' '}
-            <code>ALLOW_LOCAL_SYNC_TARGET=true</code> di file <code>.env</code>. Jika server phpMyAdmin berada di balik firewall,
-            gunakan tab <strong>Unggah File Dump (.sql / .json)</strong>.
-          </p>
+          {!IS_PROD && (
+            <p className="text-[11px] text-slate-500">
+              Catatan: Untuk koneksi langsung ke <code>localhost</code> / IP lokal XAMPP, jalankan KasSekolah secara lokal dengan{' '}
+              <code>ALLOW_LOCAL_SYNC_TARGET=true</code> di file <code>.env</code>. Jika server phpMyAdmin berada di balik firewall,
+              gunakan tab <strong>Unggah File Dump (.sql / .json)</strong>.
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button

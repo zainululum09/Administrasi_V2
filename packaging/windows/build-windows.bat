@@ -1,7 +1,7 @@
 @echo off
-title Build Installer KasSekolah (Mode Browser + Auto-Start Windows)
+title Build Installer KasSekolah v2.0.0 (Mode Browser + Auto-Start Windows)
 echo ======================================================
-echo   1/3 Membangun Frontend ^& Backend KasSekolah...
+echo   1/3 Membangun Frontend ^& Backend KasSekolah v2.0.0...
 echo ======================================================
 cd /d "%~dp0..\.."
 call npm install
@@ -41,8 +41,8 @@ if not defined ISCC (
 if errorlevel 1 goto err
 
 echo.
-echo SELESAI! Installer browser-mode siap di:
-echo %~dp0release\KasSekolah-Setup-1.0.0.exe
+echo SELESAI! Installer browser-mode v2.0.0 siap di:
+echo %~dp0release\KasSekolah-Setup-2.0.0.exe
 pause
 exit /b 0
 

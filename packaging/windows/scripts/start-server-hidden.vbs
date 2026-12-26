@@ -1,14 +1,16 @@
 ' Menjalankan server KasSekolah secara diam (tanpa jendela CMD) di latar belakang
 Option Explicit
 
-Dim fso, shell, scriptDir, appRoot, bundleDir, dataDir, env, cmd, http, isRunning
+Dim fso, shell, scriptDir, appRoot, bundleDir, dataRoot, dataDir, logFile, env, cmd, http, isRunning
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 
 scriptDir = fso.GetParentFolderName(WScript.ScriptFullName)
 appRoot = fso.GetParentFolderName(scriptDir)
 bundleDir = appRoot & "\app-bundle"
-dataDir = shell.ExpandEnvironmentStrings("%APPDATA%") & "\KasSekolah\data"
+dataRoot = shell.ExpandEnvironmentStrings("%APPDATA%") & "\KasSekolah"
+dataDir = dataRoot & "\data"
+logFile = dataRoot & "\server.log"
 
 ' Cek apakah server sudah berjalan di port 3847
 isRunning = False
@@ -28,22 +30,19 @@ If isRunning Then
 End If
 
 ' Pastikan folder data lokal tersedia
-If Not fso.FolderExists(shell.ExpandEnvironmentStrings("%APPDATA%") & "\KasSekolah") Then
-  fso.CreateFolder shell.ExpandEnvironmentStrings("%APPDATA%") & "\KasSekolah"
+If Not fso.FolderExists(dataRoot) Then
+  fso.CreateFolder dataRoot
 End If
 If Not fso.FolderExists(dataDir) Then
   fso.CreateFolder dataDir
 End If
 
-' Konfigurasi environment proses lokal
+' Konfigurasi environment proses lokal (mode produksi tanpa label bantu)
 Set env = shell.Environment("PROCESS")
 env("NODE_ENV") = "production"
 env("PORT") = "3847"
 env("DATA_DIR") = dataDir
-If fso.FileExists(bundleDir & "\.env") Then
-  ' dotenv di dalam server.mjs akan membaca .env otomatis
-End If
 
 shell.CurrentDirectory = bundleDir
-cmd = "cmd /c node server.mjs"
+cmd = "cmd /c node server.mjs >> """ & logFile & """ 2>&1"
 shell.Run cmd, 0, False

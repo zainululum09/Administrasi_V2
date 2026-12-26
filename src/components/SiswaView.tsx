@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { readSheet } from 'read-excel-file/browser';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
-import { apiDownload, apiFetch, formatRupiah } from '../lib/api';
+import { IS_PROD, apiDownload, apiFetch, formatRupiah } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
 import type { MasterData, Siswa } from '../types';
 
@@ -260,14 +260,15 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         method: 'POST',
         body: JSON.stringify({ rows }),
       });
-      setMsg({
-        type: 'ok',
-        text: `Impor Excel kelas selesai: ${res.updated} siswa dipindahkan${res.skipped > 0 ? `, ${res.skipped} NIS dilewati` : ''}.`,
-      });
+      const text = `Impor Excel kelas selesai: ${res.updated} siswa dipindahkan${res.skipped > 0 ? `, ${res.skipped} NIS dilewati` : ''}.`;
+      setMsg({ type: 'ok', text });
+      notifySuccess('Impor Excel kelas selesai', text);
       onSyncPendingChanged();
       await load();
     } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengimpor file Excel mapping kelas.' });
+      const text = err instanceof Error ? err.message : 'Gagal mengimpor file Excel mapping kelas.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal mengimpor Excel kelas', text);
     }
   };
 
@@ -310,9 +311,11 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">Data Siswa & Mapping Kelas</h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            Skema ramping — kolom orang tua, wali, alamat, dan foto yang tidak terpakai telah dihilangkan.
-          </p>
+          {!IS_PROD && (
+            <p className="mt-0.5 text-sm text-slate-500">
+              Skema ramping — kolom orang tua, wali, alamat, dan foto yang tidak terpakai telah dihilangkan.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -333,13 +336,23 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           </button>
           {canEdit && (
             <>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap shrink-0">
                 <Upload className="h-3.5 w-3.5" />
-                {subTab === 'mapping' ? 'Impor Excel Kelas' : 'Impor Excel Siswa'}
+                Impor Excel Siswa
                 <input
                   type="file"
                   accept=".xlsx,.csv"
-                  onChange={subTab === 'mapping' ? handleMappingExcelImport : handleExcelImport}
+                  onChange={handleExcelImport}
+                  className="hidden"
+                />
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap shrink-0">
+                <Upload className="h-3.5 w-3.5" />
+                Impor Excel Kelas
+                <input
+                  type="file"
+                  accept=".xlsx,.csv"
+                  onChange={handleMappingExcelImport}
                   className="hidden"
                 />
               </label>
@@ -726,9 +739,11 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Unduh Template Excel (.xlsx)</h3>
-                <p className="text-xs text-slate-500">
-                  File Excel asli dilengkapi sheet <strong>Referensi Kode</strong> untuk jenjang aktif & tahun ajaran.
-                </p>
+                {!IS_PROD && (
+                  <p className="text-xs text-slate-500">
+                    File Excel asli dilengkapi sheet <strong>Referensi Kode</strong> untuk jenjang aktif & tahun ajaran.
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -743,9 +758,11 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                   <div className="text-xs font-bold text-slate-900">1. Template Data Siswa (.xlsx)</div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                    Kolom: <span className="font-mono">nis, nama, id_jenjang, kelas, spp_nominal, angkatan, kelamin, ttl</span>
-                  </p>
+                  {!IS_PROD && (
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                      Kolom: <span className="font-mono">nis, nama, id_jenjang, kelas, spp_nominal, angkatan, kelamin, ttl</span>
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={() => void apiDownload('/api/siswa/template/siswa', 'template-data-siswa.xlsx')}
@@ -758,9 +775,11 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
 
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                   <div className="text-xs font-bold text-slate-900">2. Template Mapping Kelas (.xlsx)</div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                    Kolom: <span className="font-mono">nis, id_tahun, nama_kelas_baru, id_jenjang_baru</span>
-                  </p>
+                  {!IS_PROD && (
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                      Kolom: <span className="font-mono">nis, id_tahun, nama_kelas_baru, id_jenjang_baru</span>
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={() => void apiDownload('/api/siswa/template/kelas', 'template-mapping-kelas.xlsx')}

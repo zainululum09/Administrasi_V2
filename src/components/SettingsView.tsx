@@ -3,6 +3,7 @@ import { Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import {
   DEFAULT_LOGO_URL,
+  IS_PROD,
   apiFetch,
   formatRupiah,
   formatWaktu,
@@ -469,9 +470,11 @@ export function SettingsView({
               placeholder="Contoh: KasSekolah"
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             />
-            <p className="mt-1 text-[11px] text-slate-500">
-              Ditampilkan di header sidebar, halaman login, dan judul tab browser.
-            </p>
+            {!IS_PROD && (
+              <p className="mt-1 text-[11px] text-slate-500">
+                Ditampilkan di header sidebar, halaman login, dan judul tab browser.
+              </p>
+            )}
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Header Kop Yayasan</label>

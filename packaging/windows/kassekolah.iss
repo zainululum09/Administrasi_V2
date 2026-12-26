@@ -1,9 +1,9 @@
 ; Installer Windows Mode Browser + Auto-Start Server (Inno Setup 6)
-; Aplikasi tetap dibuka lewat browser default (http://127.0.0.1:3847)
+; Versi 2.0.0 — Aplikasi dibuka lewat browser default (http://127.0.0.1:3847)
 ; Server Node.js otomatis berjalan di latar belakang saat Windows startup.
 
 #define AppName "KasSekolah"
-#define AppVersion "1.0.0"
+#define AppVersion "2.0.0"
 #define AppPublisher "KasSekolah"
 #define AppURL "http://127.0.0.1:3847"
 
@@ -21,7 +21,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
-UninstallDisplayName={#AppName} (Mode Browser)
+UninstallDisplayName={#AppName} v{#AppVersion} (Mode Browser)
 
 [Languages]
 Name: "indonesian"; MessagesFile: "compiler:Default.isl"
@@ -31,7 +31,7 @@ Name: "desktopicon"; Description: "Buat ikon shortcut {#AppName} di Desktop"; Gr
 Name: "autostart"; Description: "Jalankan server {#AppName} otomatis saat Windows mulai (direkomendasikan)"; GroupDescription: "Layanan Lokal:"
 
 [Files]
-Source: "app-bundle\*"; DestDir: "{app}\app-bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "app-bundle\*"; DestDir: "{app}\app-bundle"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: ".env"
 Source: "scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion
 
 [Icons]
@@ -45,6 +45,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\scripts\open-kassekolah.bat";
 Name: "{userstartup}\{#AppName} Server"; Filename: "wscript.exe"; Parameters: """{app}\scripts\start-server-hidden.vbs"""; WorkingDir: "{app}\scripts"; Tasks: autostart
 
 [Run]
+; Hentikan versi lama jika sedang berjalan sebelum menyalakan versi baru
+Filename: "{app}\scripts\stop-server.bat"; Flags: runhidden waituntilterminated
 ; Jalankan server di latar belakang setelah selesai instalasi
 Filename: "wscript.exe"; Parameters: """{app}\scripts\start-server-hidden.vbs"""; Flags: nowait runhidden
 ; Opsi langsung buka di browser

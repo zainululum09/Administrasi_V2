@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { HardDrive, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
-import { DEFAULT_LOGO_URL, apiFetch, resolveLogoUrl, setAuthToken } from '../lib/api';
+import { DEFAULT_LOGO_URL, IS_PROD, apiFetch, resolveLogoUrl, setAuthToken } from '../lib/api';
 import type { UserAccount } from '../types';
 
 interface LoginViewProps {
@@ -17,7 +17,7 @@ export function LoginView({ setupRequired, appName = 'KasSekolah', schoolName, l
   const [password, setPassword] = useState('');
   const [namaLengkap, setNamaLengkap] = useState('Administrator Utama');
   const [namaSekolah, setNamaSekolah] = useState(schoolName || 'Sekolah Terpadu Nusantara');
-  const [loadDemo, setLoadDemo] = useState(true);
+  const [loadDemo, setLoadDemo] = useState(!IS_PROD);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -204,7 +204,7 @@ export function LoginView({ setupRequired, appName = 'KasSekolah', schoolName, l
                 />
               </div>
 
-              {setupRequired && (
+              {setupRequired && !IS_PROD && (
                 <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-3 text-xs text-slate-700 transition-colors duration-200 hover:bg-slate-100/70">
                   <input
                     type="checkbox"
