@@ -82,6 +82,7 @@ const SETTINGS_LABELS: Record<SettingsTab, string> = {
   users: 'Pengguna',
   audit: 'Audit Log',
   migrasi: 'Migrasi Data Lama',
+  optimasi: 'Optimasi & Arsip',
   kosongkan: 'Kosongkan Tabel',
   password: 'Ubah Password',
 };
@@ -235,7 +236,7 @@ export default function App() {
       ...(isSuper ? (['profil'] as SettingsTab[]) : []),
       ...(canUsers ? (['master', 'users'] as SettingsTab[]) : []),
       ...(canAudit ? (['audit'] as SettingsTab[]) : []),
-      ...(isSuper ? (['migrasi', 'kosongkan'] as SettingsTab[]) : []),
+      ...(isSuper ? (['migrasi', 'optimasi', 'kosongkan'] as SettingsTab[]) : []),
       'password',
     ];
     if (!allowed.includes(settingsTab)) {
@@ -338,6 +339,7 @@ export default function App() {
     ...(isSuperAdmin
       ? [
           { id: 'migrasi' as SettingsTab, label: 'Migrasi Data Lama', icon: Database },
+          { id: 'optimasi' as SettingsTab, label: 'Optimasi & Arsip', icon: SlidersHorizontal },
           { id: 'kosongkan' as SettingsTab, label: 'Kosongkan Tabel', icon: Trash2, danger: true },
         ]
       : []),

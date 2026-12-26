@@ -5,14 +5,17 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
-import writeXlsxFile, { type Row } from 'write-excel-file/node';
-import type { IntervalMode, Pembayaran, ReceiptData, UserRole } from './src/types';
+import writeXlsxFile, { type Feature, type FileContent, type Row } from 'write-excel-file/node';
+import { insertElementMarkupAccordingToOrderOfSiblings } from 'write-excel-file/utility';
+import type { IntervalMode, Pembayaran, ReceiptData, TahunAjaran, UserRole } from './src/types';
 import {
+  buildKelasId,
   consumeLegacyJsonQueue,
   createUserRecord,
   enqueueSync,
   getDb,
   getDefaultQueueDir,
+  getMainDbPath,
   getPublicUser,
   initMainDb,
   nextReceiptCode,
@@ -22,11 +25,22 @@ import {
   writeAudit,
 } from './server/db';
 import {
+  deleteArchiveFile,
+  getAppDbPageStats,
+  getArchiveDir,
+  listArchiveFiles,
+  readArchiveFile,
+  vacuumAppDb,
+  writeArchiveFile,
+} from './server/appDb';
+import {
   clearAllQueue,
   getQueueCounts,
+  getQueueDbFileSize,
   initSyncQueueDb,
   migrateLegacyJsonQueue,
   reconfigureQueueDbDir,
+  vacuumQueueDb,
 } from './server/syncQueueDb';
 import {
   SESSION_COOKIE_NAME,
@@ -454,6 +468,7 @@ app.get('/api/master', requireAuth, (_req, res) => {
   res.json({
     profile: db.school_profile,
     jenjang: db.jenjang,
+    kelas: [...(db.kelas || [])].sort((a, b) => a.nama.localeCompare(b.nama)),
     tahun_ajaran: db.tahun_ajaran,
     bulan_akademik: db.bulan_akademik,
     jenis_bayar: db.jenis_bayar,
@@ -545,6 +560,52 @@ app.post('/api/master/:type', requireAuth, requireRoles('superadmin', 'admin'), 
     return void res.json(rec);
   }
 
+  if (type === 'kelas') {
+    const parsed = z
+      .object({
+        id: z.string().max(30).optional(),
+        nama: z.string().trim().min(1).max(40),
+        id_jenjang: z.string().max(12).optional(),
+        is_active: z.boolean().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: 'Data kelas tidak valid.' });
+    if (!Array.isArray(db.kelas)) db.kelas = [];
+    const namaClean = parsed.data.nama.trim();
+    const rawId = parsed.data.id?.trim().toUpperCase() || '';
+    const existingById = rawId ? db.kelas.find((k) => k.id === rawId) : undefined;
+    const dupByName = db.kelas.find(
+      (k) => k.nama.trim().toLowerCase() === namaClean.toLowerCase() && k.id !== (existingById?.id || '')
+    );
+    if (dupByName) {
+      return void res.status(409).json({ error: `Nama kelas "${namaClean}" sudah ada.` });
+    }
+    let id = existingById?.id || rawId || buildKelasId(namaClean);
+    if (!existingById && db.kelas.some((k) => k.id === id)) {
+      let seq = 2;
+      const base = id.slice(0, 16);
+      while (db.kelas.some((k) => k.id === `${base}-${seq}`)) seq++;
+      id = `${base}-${seq}`;
+    }
+    const rec = {
+      id,
+      nama: namaClean,
+      id_jenjang: parsed.data.id_jenjang?.trim().toUpperCase() || '',
+      is_active: parsed.data.is_active !== undefined ? parsed.data.is_active : existingById ? existingById.is_active !== false : true,
+    };
+    const idx = db.kelas.findIndex((k) => k.id === rec.id);
+    if (idx >= 0) db.kelas[idx] = rec;
+    else db.kelas.push(rec);
+    writeAudit(
+      req.auth!,
+      idx >= 0 ? 'UPDATE' : 'CREATE',
+      'kelas',
+      `${rec.id} - ${rec.nama}${rec.id_jenjang ? ` (${rec.id_jenjang})` : ''}`
+    );
+    saveDb();
+    return void res.json(rec);
+  }
+
   if (type === 'tahun_ajaran') {
     const parsed = z
       .object({ id: z.string().min(3).max(12), label: z.string().min(4).max(30), is_active: z.boolean().optional() })
@@ -624,6 +685,30 @@ app.patch('/api/master/jenjang/:id/toggle', requireAuth, requireRoles('superadmi
   res.json(target);
 });
 
+app.patch('/api/master/kelas/:id/toggle', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const id = req.params.id.trim().toUpperCase();
+  const db = getDb();
+  const target = (db.kelas || []).find((k) => k.id.toUpperCase() === id);
+  if (!target) {
+    res.status(404).json({ error: 'Kelas tidak ditemukan.' });
+    return;
+  }
+  const parsed = z.object({ is_active: z.boolean().optional() }).safeParse(req.body || {});
+  const nextState =
+    parsed.success && parsed.data.is_active !== undefined
+      ? parsed.data.is_active
+      : target.is_active === false;
+  target.is_active = nextState;
+  writeAudit(
+    req.auth!,
+    'TOGGLE_STATUS',
+    'kelas',
+    `Mengubah status kelas ${target.nama} menjadi ${nextState ? 'Aktif' : 'Nonaktif'}.`
+  );
+  saveDb();
+  res.json(target);
+});
+
 app.patch('/api/master/tahun_ajaran/:id/activate', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
   const id = req.params.id.trim().toUpperCase();
   const db = getDb();
@@ -663,7 +748,7 @@ app.delete('/api/master/:type/:id', requireAuth, requireRoles('superadmin', 'adm
       return;
     }
   }
-  const allowed = ['jenjang', 'tahun_ajaran', 'jenis_bayar', 'jenis_masuk', 'jenis_keluar'] as const;
+  const allowed = ['jenjang', 'kelas', 'tahun_ajaran', 'jenis_bayar', 'jenis_masuk', 'jenis_keluar'] as const;
   if (!allowed.includes(type as (typeof allowed)[number])) {
     res.status(404).json({ error: 'Jenis master tidak dikenali.' });
     return;
@@ -1143,37 +1228,247 @@ app.get('/api/siswa/template/siswa', requireAuth, requireRoles('superadmin', 'ad
   }
 });
 
-// Download Template Excel Mapping Kelas Siswa (.xlsx dengan sheet Referensi Kode)
-app.get('/api/siswa/template/kelas', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha', 'kepsek', 'bendahara'), async (_req, res) => {
-  try {
-    const db = getDb();
-    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || 'TH2627';
-    const activeSiswa = db.siswa.filter((s) => !s.deleted_at).slice(0, 3);
-    const defaultJenjang = db.jenjang.find((j) => j.is_active !== false)?.id || 'J02';
-    const sampleRows: Row[] =
-      activeSiswa.length > 0
-        ? activeSiswa.map((s): Row => [
-            { value: s.nis, type: String },
-            { value: activeTa, type: String },
-            { value: s.kelas, type: String },
-            { value: s.id_jenjang, type: String },
-          ])
-        : [
-            [{ value: '26001', type: String }, { value: activeTa, type: String }, { value: '8 A', type: String }, { value: defaultJenjang, type: String }],
-            [{ value: '26002', type: String }, { value: activeTa, type: String }, { value: '11 IPA 1', type: String }, { value: defaultJenjang, type: String }],
-          ];
-    const buffer = await writeXlsxFile([
+function parseTahunAjaranRank(ta: TahunAjaran): number {
+  const idDigits = ta.id.match(/\d{4}/);
+  if (idDigits) return Number(idDigits[0]);
+  const labelYear = ta.label.match(/(20\d{2})/);
+  if (labelYear) {
+    const start = Number(labelYear[1]) % 100;
+    return start * 100 + ((start + 1) % 100);
+  }
+  return 0;
+}
+
+function getTahunAjaranGreaterThanActive(list: TahunAjaran[]): {
+  activeTa: TahunAjaran | undefined;
+  futureList: TahunAjaran[];
+  isFallback: boolean;
+} {
+  const activeTa = list.find((t) => t.is_active) || list[list.length - 1];
+  const activeRank = activeTa ? parseTahunAjaranRank(activeTa) : 0;
+  const futureList = list
+    .filter((t) => !t.is_active && parseTahunAjaranRank(t) > activeRank)
+    .sort((a, b) => parseTahunAjaranRank(a) - parseTahunAjaranRank(b));
+  if (futureList.length > 0) {
+    return { activeTa, futureList, isFallback: false };
+  }
+  return {
+    activeTa,
+    futureList: activeTa ? [activeTa] : list.slice(0, 1),
+    isFallback: true,
+  };
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+interface ExcelDropdownRule {
+  sqref: string;
+  formula1: string;
+  promptTitle?: string;
+  prompt?: string;
+}
+
+function createDropdownValidationFeature(
+  targetSheetIndex: number,
+  rules: ExcelDropdownRule[]
+): Feature<string | FileContent> {
+  return {
+    files: {
+      transform: {
+        'xl/worksheets/sheet{id}.xml': {
+          transform(content, _options, properties) {
+            if (properties.sheetIndex !== targetSheetIndex || rules.length === 0) {
+              return content;
+            }
+            const items = rules
+              .map((rule) => {
+                const attrs = [
+                  'type="list"',
+                  'allowBlank="1"',
+                  'showInputMessage="1"',
+                  'showErrorMessage="0"',
+                  `sqref="${escapeXmlAttr(rule.sqref)}"`,
+                  ...(rule.promptTitle ? [`promptTitle="${escapeXmlAttr(rule.promptTitle)}"`] : []),
+                  ...(rule.prompt ? [`prompt="${escapeXmlAttr(rule.prompt)}"`] : []),
+                ].join(' ');
+                return `<dataValidation ${attrs}><formula1>${escapeXmlAttr(rule.formula1)}</formula1></dataValidation>`;
+              })
+              .join('');
+            const block = `<dataValidations count="${rules.length}">${items}</dataValidations>`;
+            return insertElementMarkupAccordingToOrderOfSiblings(
+              content,
+              'xl/worksheets/sheet{id}.xml',
+              'worksheet',
+              block
+            );
+          },
+        },
+      },
+    },
+  };
+}
+
+async function buildMappingKelasWorkbookBuffer(): Promise<Buffer> {
+  const db = getDb();
+  const activeSiswa = db.siswa
+    .filter((s) => !s.deleted_at)
+    .sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+
+  // Kelas dropdown options from Data Master Kelas (active), fallback to distinct student classes
+  const masterKelasNames = (db.kelas || [])
+    .filter((k) => k.is_active !== false && k.nama.trim())
+    .map((k) => k.nama.trim());
+  const kelasDropdown =
+    masterKelasNames.length > 0
+      ? [...new Set(masterKelasNames)].sort((a, b) => a.localeCompare(b))
+      : [...new Set(activeSiswa.map((s) => s.kelas.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+  // Tahun Ajaran > aktif
+  const { activeTa, futureList, isFallback } = getTahunAjaranGreaterThanActive(db.tahun_ajaran);
+  const taDropdown = futureList.map((t) => t.id);
+  const defaultFutureTa = futureList[0]?.id || activeTa?.id || 'TH2627';
+
+  // Jenjang aktif opsional
+  const jenjangDropdown = db.jenjang
+    .filter((j) => j.is_active !== false)
+    .map((j) => j.id);
+
+  // Sheet 1: Daftar siswa saat ini + kolom dropdown untuk diubah & diimpor kembali
+  const mappingRows: Row[] = [
+    xlsHeader([
+      'NIS',
+      'Nama Siswa',
+      'Kelas Saat Ini',
+      'Kelas Baru',
+      'Tahun Ajaran Baru',
+      'Jenjang Baru (Opsional)',
+    ]),
+    ...activeSiswa.map((s): Row => [
+      { value: s.nis, type: String },
+      { value: s.nama, type: String },
+      { value: s.kelas, type: String },
+      { value: '', type: String },
+      { value: defaultFutureTa, type: String },
+      { value: '', type: String },
+    ]),
+  ];
+  if (activeSiswa.length === 0) {
+    mappingRows.push([
+      { value: '26001', type: String },
+      { value: 'Contoh Siswa', type: String },
+      { value: kelasDropdown[0] || '7 A', type: String },
+      { value: '', type: String },
+      { value: defaultFutureTa, type: String },
+      { value: '', type: String },
+    ]);
+  }
+
+  // Sheet 2: Referensi Dropdown (sumber list data validation Excel)
+  const refHeader = xlsHeader([
+    'Daftar Kelas (Master)',
+    isFallback ? 'TA Tujuan (Tambahkan TA Baru)' : 'TA Tujuan (> Aktif)',
+    'Kode Jenjang Aktif',
+    'Keterangan TA',
+  ]);
+  const maxLen = Math.max(kelasDropdown.length, taDropdown.length, jenjangDropdown.length, 1);
+  const refRows: Row[] = [refHeader];
+  for (let i = 0; i < maxLen; i++) {
+    const taObj = futureList[i];
+    const jObj = db.jenjang.filter((j) => j.is_active !== false)[i];
+    refRows.push([
+      { value: kelasDropdown[i] ?? '', type: String },
+      { value: taDropdown[i] ?? '', type: String },
+      { value: jenjangDropdown[i] ?? '', type: String },
+      {
+        value: taObj
+          ? `${taObj.id} = ${taObj.label}${isFallback ? ' (Belum ada TA > aktif)' : ''}`
+          : jObj
+            ? `${jObj.id} = ${jObj.nama}`
+            : '',
+        type: String,
+      },
+    ]);
+  }
+
+  const lastRow = Math.max(mappingRows.length, 200);
+  const refSheetName = "'Referensi Dropdown'";
+  const rules: ExcelDropdownRule[] = [];
+  if (kelasDropdown.length > 0) {
+    rules.push({
+      sqref: `D2:D${lastRow}`,
+      formula1: `${refSheetName}!$A$2:$A$${kelasDropdown.length + 1}`,
+      promptTitle: 'Kelas Baru',
+      prompt: 'Pilih kelas dari dropdown Master Kelas. Kosongkan jika siswa tidak dipindahkan.',
+    });
+  }
+  if (taDropdown.length > 0) {
+    rules.push({
+      sqref: `E2:E${lastRow}`,
+      formula1: `${refSheetName}!$B$2:$B$${taDropdown.length + 1}`,
+      promptTitle: 'Tahun Ajaran',
+      prompt: isFallback
+        ? 'Tambahkan TA baru (> aktif) di Data Master > Tahun Ajaran agar muncul di sini.'
+        : 'Pilih Tahun Ajaran tujuan (> TA aktif).',
+    });
+  }
+  if (jenjangDropdown.length > 0) {
+    rules.push({
+      sqref: `F2:F${lastRow}`,
+      formula1: `${refSheetName}!$C$2:$C$${jenjangDropdown.length + 1}`,
+      promptTitle: 'Jenjang (Opsional)',
+      prompt: 'Kosongkan jika jenjang siswa tetap sama.',
+    });
+  }
+
+  return writeXlsxFile(
+    [
       {
         sheet: 'Mapping Kelas',
-        data: [xlsHeader(['nis', 'id_tahun', 'nama_kelas_baru', 'id_jenjang_baru']), ...sampleRows],
-        columns: [{ width: 16 }, { width: 13 }, { width: 20 }, { width: 18 }],
+        data: mappingRows,
+        columns: [
+          { width: 16 },
+          { width: 28 },
+          { width: 16 },
+          { width: 18 },
+          { width: 20 },
+          { width: 22 },
+        ],
       },
       {
-        sheet: 'Referensi Kode',
-        data: buildReferenceSheet(),
-        columns: [{ width: 16 }, { width: 12 }, { width: 32 }, { width: 12 }],
+        sheet: 'Referensi Dropdown',
+        data: refRows,
+        columns: [{ width: 24 }, { width: 26 }, { width: 20 }, { width: 34 }],
       },
-    ]).toBuffer();
+    ],
+    {
+      features: [createDropdownValidationFeature(0, rules)],
+    }
+  ).toBuffer();
+}
+
+// Export Excel Mapping Kelas (seluruh siswa + kelas saat ini + dropdown Kelas & TA > aktif)
+app.get('/api/siswa/mapping/export/xlsx', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha', 'kepsek', 'bendahara'), async (_req, res) => {
+  try {
+    const buffer = await buildMappingKelasWorkbookBuffer();
+    const today = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader('Content-Disposition', `attachment; filename="mapping-kelas-${today}.xlsx"`);
+    res.send(buffer);
+  } catch {
+    res.status(500).json({ error: 'Gagal membuat file Excel mapping kelas.' });
+  }
+});
+
+// Download Template Excel Mapping Kelas Siswa (.xlsx dengan dropdown & sheet Referensi Dropdown)
+app.get('/api/siswa/template/kelas', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha', 'kepsek', 'bendahara'), async (_req, res) => {
+  try {
+    const buffer = await buildMappingKelasWorkbookBuffer();
     res.setHeader('Content-Type', XLSX_MIME);
     res.setHeader('Content-Disposition', 'attachment; filename="template-mapping-kelas.xlsx"');
     res.send(buffer);
@@ -1182,25 +1477,25 @@ app.get('/api/siswa/template/kelas', requireAuth, requireRoles('superadmin', 'ad
   }
 });
 
-// Bulk import Mapping Kelas dari CSV
+// Bulk import Mapping Kelas dari Excel / CSV (mendukung format baru 6 kolom & lama 4 kolom)
 const importMappingSchema = z.object({
   rows: z
     .array(
       z.object({
         nis: z.string().min(1).max(30),
-        id_tahun: z.string().min(2).max(12),
-        nama_kelas_baru: z.string().min(1).max(30),
-        id_jenjang_baru: z.string().max(10).optional(),
+        id_tahun: z.string().min(2).max(40),
+        nama_kelas_baru: z.string().min(1).max(40),
+        id_jenjang_baru: z.string().max(12).optional(),
       })
     )
     .min(1)
-    .max(500),
+    .max(5000),
 });
 
 app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
   const parsed = importMappingSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Format baris CSV mapping kelas tidak valid.' });
+    res.status(400).json({ error: 'Format baris Excel mapping kelas tidak valid.' });
     return;
   }
   const db = getDb();
@@ -1209,6 +1504,15 @@ app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'a
   let updated = 0;
   let skipped = 0;
 
+  const resolveTaId = (raw: string): string => {
+    const clean = raw.trim();
+    const byId = db.tahun_ajaran.find((t) => t.id.toUpperCase() === clean.toUpperCase());
+    if (byId) return byId.id;
+    const byLabel = db.tahun_ajaran.find((t) => t.label.trim().toLowerCase() === clean.toLowerCase());
+    if (byLabel) return byLabel.id;
+    return clean.toUpperCase();
+  };
+
   for (const row of parsed.data.rows) {
     const nis = row.nis.trim();
     const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
@@ -1216,24 +1520,37 @@ app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'a
       skipped++;
       continue;
     }
-    siswa.kelas = row.nama_kelas_baru.trim();
+    const idTahun = resolveTaId(row.id_tahun);
+    const namaKelasBaru = row.nama_kelas_baru.trim();
+    siswa.kelas = namaKelasBaru;
     if (row.id_jenjang_baru && row.id_jenjang_baru.trim()) {
       siswa.id_jenjang = row.id_jenjang_baru.trim().toUpperCase();
     }
     siswa.updated_at = ts;
     enqueueSync('siswa', siswa.nis, 'upsert', siswa as unknown as Record<string, unknown>);
 
-    const ks = {
-      id: crypto.randomUUID(),
-      nis,
-      id_tahun: row.id_tahun.trim().toUpperCase(),
-      nama_kelas: siswa.kelas,
-      tgl_upload: today,
-      updated_at: ts,
-      deleted_at: null,
-    };
-    db.kelas_siswa.push(ks);
-    enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+    // Upsert kelas_siswa per (nis, id_tahun) to avoid duplicate rows on re-import
+    const existingKs = db.kelas_siswa.find(
+      (k) => !k.deleted_at && k.nis === nis && k.id_tahun === idTahun
+    );
+    if (existingKs) {
+      existingKs.nama_kelas = namaKelasBaru;
+      existingKs.tgl_upload = today;
+      existingKs.updated_at = ts;
+      enqueueSync('kelas_siswa', existingKs.id, 'upsert', existingKs as unknown as Record<string, unknown>);
+    } else {
+      const ks = {
+        id: crypto.randomUUID(),
+        nis,
+        id_tahun: idTahun,
+        nama_kelas: namaKelasBaru,
+        tgl_upload: today,
+        updated_at: ts,
+        deleted_at: null,
+      };
+      db.kelas_siswa.push(ks);
+      enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+    }
     updated++;
   }
 
@@ -1241,7 +1558,7 @@ app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'a
     req.auth!,
     'IMPORT_MAPPING_KELAS',
     'kelas_siswa',
-    `Impor CSV mapping kelas: ${updated} siswa diperbarui, ${skipped} NIS tidak ditemukan.`
+    `Impor Excel mapping kelas: ${updated} siswa dipindahkan, ${skipped} NIS tidak ditemukan.`
   );
   saveDb();
   res.json({ ok: true, updated, skipped });
@@ -2071,6 +2388,221 @@ app.get('/api/laporan/export/xlsx', requireAuth, requireRoles('superadmin', 'adm
     res.send(buffer);
   } catch {
     res.status(500).json({ error: 'Gagal membuat file Excel laporan.' });
+  }
+});
+
+// ---------- Optimasi Database (VACUUM) & Arsip Tahun Ajaran ----------
+app.get('/api/system/db-stats', requireAuth, requireRoles('superadmin'), async (_req, res) => {
+  try {
+    const db = getDb();
+    const pageStats = getAppDbPageStats();
+    const queueSize = getQueueDbFileSize();
+    const archives = await listArchiveFiles();
+    const archiveTotalBytes = archives.reduce((sum, a) => sum + a.size_bytes, 0);
+
+    const payCountByTa = new Map<string, number>();
+    for (const p of db.pembayaran) {
+      payCountByTa.set(p.id_tahun, (payCountByTa.get(p.id_tahun) || 0) + 1);
+    }
+    const ksCountByTa = new Map<string, number>();
+    for (const k of db.kelas_siswa) {
+      ksCountByTa.set(k.id_tahun, (ksCountByTa.get(k.id_tahun) || 0) + 1);
+    }
+
+    // Collect all TA IDs present in master or transactional rows
+    const taMap = new Map<string, { id: string; label: string; is_active: boolean }>();
+    for (const t of db.tahun_ajaran) {
+      taMap.set(t.id, { id: t.id, label: t.label, is_active: Boolean(t.is_active) });
+    }
+    for (const id of payCountByTa.keys()) {
+      if (!taMap.has(id)) taMap.set(id, { id, label: id, is_active: false });
+    }
+    for (const id of ksCountByTa.keys()) {
+      if (!taMap.has(id)) taMap.set(id, { id, label: id, is_active: false });
+    }
+
+    const tahunAjaranSummary = [...taMap.values()]
+      .sort((a, b) => parseTahunAjaranRank(b) - parseTahunAjaranRank(a))
+      .map((t) => ({
+        ...t,
+        pembayaran_count: payCountByTa.get(t.id) || 0,
+        kelas_siswa_count: ksCountByTa.get(t.id) || 0,
+      }));
+
+    res.json({
+      db_path: getMainDbPath(),
+      ...pageStats,
+      queue_db_size_bytes: queueSize,
+      archive_dir: getArchiveDir(),
+      archive_total_bytes: archiveTotalBytes,
+      counts: {
+        siswa: db.siswa.filter((s) => !s.deleted_at).length,
+        kelas: (db.kelas || []).length,
+        kelas_siswa: db.kelas_siswa.length,
+        pembayaran: db.pembayaran.length,
+        pemasukan: db.pemasukan.length,
+        pengeluaran: db.pengeluaran.length,
+        audit_logs: db.audit_logs.length,
+      },
+      tahun_ajaran_summary: tahunAjaranSummary,
+      archives,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal membaca statistik database.' });
+  }
+});
+
+app.post('/api/system/vacuum', requireAuth, requireRoles('superadmin'), (_req, res) => {
+  try {
+    const main = vacuumAppDb();
+    const queue = vacuumQueueDb();
+    writeAudit(
+      _req.auth!,
+      'VACUUM_DB',
+      'sistem',
+      `Optimasi SQLite selesai. Utama: ${main.before_bytes} → ${main.after_bytes} byte; Antrian: ${queue.before_bytes} → ${queue.after_bytes} byte.`
+    );
+    saveDb();
+    res.json({ ok: true, main, queue });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal mengoptimasi database.' });
+  }
+});
+
+const archiveActionSchema = z.object({
+  id_tahun: z.string().trim().min(2).max(20).regex(/^[A-Za-z0-9_-]+$/),
+  run_vacuum: z.boolean().optional(),
+});
+
+app.post('/api/system/archive', requireAuth, requireRoles('superadmin'), async (req, res) => {
+  const parsed = archiveActionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Kode tahun ajaran tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const idTahun = parsed.data.id_tahun.toUpperCase();
+  const taObj = db.tahun_ajaran.find((t) => t.id.toUpperCase() === idTahun);
+  if (taObj?.is_active) {
+    res.status(400).json({ error: 'Tahun ajaran yang sedang aktif tidak boleh diarsipkan.' });
+    return;
+  }
+
+  const payToArchive = db.pembayaran.filter((p) => p.id_tahun.toUpperCase() === idTahun);
+  const ksToArchive = db.kelas_siswa.filter((k) => k.id_tahun.toUpperCase() === idTahun);
+  if (payToArchive.length === 0 && ksToArchive.length === 0) {
+    res.status(400).json({ error: `Tidak ada data pembayaran atau riwayat kelas untuk TA ${idTahun}.` });
+    return;
+  }
+
+  try {
+    const label = taObj?.label || idTahun;
+    const written = await writeArchiveFile(idTahun, label, payToArchive, ksToArchive);
+    if (!fs.existsSync(written.path) || written.size_bytes === 0) {
+      throw new Error('Verifikasi file arsip gagal. Data aktif tidak diubah.');
+    }
+
+    // Remove archived rows from active DB only after archive file is verified on disk
+    db.pembayaran = db.pembayaran.filter((p) => p.id_tahun.toUpperCase() !== idTahun);
+    db.kelas_siswa = db.kelas_siswa.filter((k) => k.id_tahun.toUpperCase() !== idTahun);
+
+    writeAudit(
+      req.auth!,
+      'ARCHIVE_TA',
+      'arsip',
+      `Mengarsipkan TA ${idTahun} (${label}): ${payToArchive.length} pembayaran, ${ksToArchive.length} riwayat kelas ke ${path.basename(written.path)}.`
+    );
+    saveDb();
+
+    const vacuumResult = parsed.data.run_vacuum !== false ? vacuumAppDb() : null;
+    res.json({
+      ok: true,
+      id_tahun: idTahun,
+      label,
+      archived_pembayaran: payToArchive.length,
+      archived_kelas_siswa: ksToArchive.length,
+      archive_size_bytes: written.size_bytes,
+      vacuum: vacuumResult,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal mengarsipkan tahun ajaran.' });
+  }
+});
+
+app.get('/api/system/archive/:id_tahun/preview', requireAuth, requireRoles('superadmin'), async (req, res) => {
+  const idTahun = req.params.id_tahun.trim().toUpperCase();
+  if (!/^[A-Za-z0-9_-]{2,20}$/.test(idTahun)) {
+    res.status(400).json({ error: 'Kode tahun ajaran tidak valid.' });
+    return;
+  }
+  try {
+    const arch = await readArchiveFile(idTahun);
+    const totalNominal = arch.pembayaran
+      .filter((p) => !p.deleted_at)
+      .reduce((sum, p) => sum + p.nominal, 0);
+    res.json({
+      id_tahun: arch.id_tahun,
+      label: arch.label,
+      archived_at: arch.archived_at,
+      pembayaran_count: arch.pembayaran.length,
+      kelas_siswa_count: arch.kelas_siswa.length,
+      total_nominal: totalNominal,
+      sample_pembayaran: arch.pembayaran.slice(0, 100),
+    });
+  } catch (err) {
+    res.status(404).json({ error: err instanceof Error ? err.message : 'File arsip tidak ditemukan.' });
+  }
+});
+
+app.post('/api/system/archive/restore', requireAuth, requireRoles('superadmin'), async (req, res) => {
+  const parsed = archiveActionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Kode tahun ajaran tidak valid.' });
+    return;
+  }
+  const idTahun = parsed.data.id_tahun.toUpperCase();
+  try {
+    const arch = await readArchiveFile(idTahun);
+    const db = getDb();
+
+    const payIds = new Set(db.pembayaran.map((p) => p.id));
+    let restoredPay = 0;
+    for (const p of arch.pembayaran) {
+      if (!payIds.has(p.id)) {
+        db.pembayaran.push(p);
+        payIds.add(p.id);
+        restoredPay++;
+      }
+    }
+
+    const ksIds = new Set(db.kelas_siswa.map((k) => k.id));
+    let restoredKs = 0;
+    for (const k of arch.kelas_siswa) {
+      if (!ksIds.has(k.id)) {
+        db.kelas_siswa.push(k);
+        ksIds.add(k.id);
+        restoredKs++;
+      }
+    }
+
+    writeAudit(
+      req.auth!,
+      'RESTORE_ARCHIVE',
+      'arsip',
+      `Memulihkan arsip TA ${idTahun} (${arch.label}): ${restoredPay} pembayaran, ${restoredKs} riwayat kelas.`
+    );
+    saveDb();
+    deleteArchiveFile(idTahun);
+
+    res.json({
+      ok: true,
+      id_tahun: idTahun,
+      label: arch.label,
+      restored_pembayaran: restoredPay,
+      restored_kelas_siswa: restoredKs,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memulihkan arsip.' });
   }
 });
 

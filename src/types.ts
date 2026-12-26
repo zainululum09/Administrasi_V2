@@ -59,6 +59,13 @@ export interface Jenjang {
   is_active?: boolean;
 }
 
+export interface Kelas {
+  id: string;
+  nama: string;
+  id_jenjang?: string;
+  is_active?: boolean;
+}
+
 export interface TahunAjaran {
   id: string;
   label: string;
@@ -194,9 +201,51 @@ export interface SyncStatus {
   recent_queue: SyncQueueItem[];
 }
 
+export interface ArchiveInfo {
+  id_tahun: string;
+  label: string;
+  filename: string;
+  size_bytes: number;
+  pembayaran_count: number;
+  kelas_siswa_count: number;
+  archived_at: string;
+}
+
+export interface TahunAjaranSummary {
+  id: string;
+  label: string;
+  is_active: boolean;
+  pembayaran_count: number;
+  kelas_siswa_count: number;
+}
+
+export interface DbStats {
+  db_path: string;
+  file_size_bytes: number;
+  queue_db_size_bytes: number;
+  archive_dir: string;
+  archive_total_bytes: number;
+  page_count: number;
+  page_size: number;
+  freelist_count: number;
+  reclaimable_bytes: number;
+  counts: {
+    siswa: number;
+    kelas: number;
+    kelas_siswa: number;
+    pembayaran: number;
+    pemasukan: number;
+    pengeluaran: number;
+    audit_logs: number;
+  };
+  tahun_ajaran_summary: TahunAjaranSummary[];
+  archives: ArchiveInfo[];
+}
+
 export interface MasterData {
   profile: SchoolProfile;
   jenjang: Jenjang[];
+  kelas: Kelas[];
   tahun_ajaran: TahunAjaran[];
   bulan_akademik: BulanAkademik[];
   jenis_bayar: JenisBayar[];

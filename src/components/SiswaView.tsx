@@ -91,6 +91,11 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
     [master.jenjang]
   );
 
+  const activeKelas = useMemo(
+    () => (master.kelas || []).filter((k) => k.is_active !== false),
+    [master.kelas]
+  );
+
   const pager = usePagination(list, 10);
 
   const load = async () => {
@@ -246,15 +251,38 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
     try {
       const sheetRows = await readSpreadsheetRows(file);
       if (sheetRows.length < 2) throw new Error('File Excel mapping kelas kosong atau hanya berisi header.');
-      const rows = sheetRows.slice(1).map((cols) => ({
-        nis: cols[0] || '',
-        id_tahun: cols[1] || targetTa,
-        nama_kelas_baru: cols[2] || '',
-        id_jenjang_baru: cols[3] || '',
-      })).filter((r) => r.nis && r.nama_kelas_baru);
+
+      const headerJoined = sheetRows[0].map((h) => h.toLowerCase()).join('|');
+      const isNewSixColFormat =
+        headerJoined.includes('kelas saat ini') ||
+        (sheetRows[0].length >= 5 && headerJoined.includes('kelas baru'));
+
+      const rows = sheetRows
+        .slice(1)
+        .map((cols) => {
+          if (isNewSixColFormat) {
+            return {
+              nis: cols[0] || '',
+              nama_kelas_baru: cols[3] || '',
+              id_tahun: cols[4] || targetTa,
+              id_jenjang_baru: cols[5] || '',
+            };
+          }
+          return {
+            nis: cols[0] || '',
+            id_tahun: cols[1] || targetTa,
+            nama_kelas_baru: cols[2] || '',
+            id_jenjang_baru: cols[3] || '',
+          };
+        })
+        .filter((r) => r.nis && r.nama_kelas_baru.trim());
 
       if (rows.length === 0) {
-        throw new Error('Tidak ada baris valid. Unduh Template Excel Kelas untuk format kolom yang benar.');
+        throw new Error(
+          isNewSixColFormat
+            ? 'Kolom "Kelas Baru" belum ada yang diisi. Pilih kelas dari dropdown lalu impor kembali file tersebut.'
+            : 'Tidak ada baris valid. Ekspor Excel Mapping untuk format kolom yang benar.'
+        );
       }
       const res = await apiFetch<{ updated: number; skipped: number }>('/api/siswa/mapping/import', {
         method: 'POST',
@@ -433,58 +461,85 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
 
       {/* Bulk mapping bar */}
       {subTab === 'mapping' && canEdit && (
-        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
-          <div className="text-xs font-semibold text-blue-900">
-            {selectedNis.length} siswa dipilih
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-600">Tahun Ajaran</label>
-            <select
-              value={targetTa}
-              onChange={(e) => setTargetTa(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+        <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/70 pb-3">
+            <p className="text-xs text-blue-950">
+              Ekspor daftar siswa & kelas saat ini ke Excel (dilengkapi dropdown <strong>Kelas Baru</strong> dari Data Master & <strong>TA &gt; aktif</strong>), ubah isinya, lalu klik <strong>Impor Excel Kelas</strong> dengan file yang sama.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                void apiDownload(
+                  '/api/siswa/mapping/export/xlsx',
+                  `mapping-kelas-${new Date().toISOString().slice(0, 10)}.xlsx`
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-indigo-800 shadow-xs transition-colors hover:bg-indigo-50 whitespace-nowrap shrink-0"
             >
-              {master.tahun_ajaran.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}{t.is_active ? ' (Aktif)' : ''}
-                </option>
-              ))}
-            </select>
+              <Download className="h-3.5 w-3.5" />
+              Ekspor Excel Mapping (Dropdown)
+            </button>
           </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-600">Kelas Baru</label>
-            <input
-              type="text"
-              value={targetKelas}
-              onChange={(e) => setTargetKelas(e.target.value)}
-              placeholder="Contoh: 12 BDR 1"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-600">Jenjang (Opsional)</label>
-            <select
-              value={targetJenjang}
-              onChange={(e) => setTargetJenjang(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="text-xs font-semibold text-blue-900">
+              {selectedNis.length} siswa dipilih
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Tahun Ajaran</label>
+              <select
+                value={targetTa}
+                onChange={(e) => setTargetTa(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              >
+                {master.tahun_ajaran.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}{t.is_active ? ' (Aktif)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Kelas Baru</label>
+              <input
+                type="text"
+                list="master-kelas-options"
+                value={targetKelas}
+                onChange={(e) => setTargetKelas(e.target.value)}
+                placeholder="Pilih / ketik kelas"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Jenjang (Opsional)</label>
+              <select
+                value={targetJenjang}
+                onChange={(e) => setTargetJenjang(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              >
+                <option value="">Tetap</option>
+                {activeJenjang.map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleMapping()}
+              className="ks-btn-primary rounded-xl px-4 py-1.5 text-xs font-semibold whitespace-nowrap"
             >
-              <option value="">Tetap</option>
-              {activeJenjang.map((j) => (
-                <option key={j.id} value={j.id}>
-                  {j.nama}
-                </option>
-              ))}
-            </select>
+              Terapkan Kenaikan / Pindah Kelas
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleMapping()}
-            className="ks-btn-primary rounded-xl px-4 py-1.5 text-xs font-semibold whitespace-nowrap"
-          >
-            Terapkan Kenaikan / Pindah Kelas
-          </button>
         </div>
       )}
+
+      <datalist id="master-kelas-options">
+        {activeKelas.map((k) => (
+          <option key={k.id} value={k.nama} />
+        ))}
+      </datalist>
 
       {/* Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -656,6 +711,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                   <label className="mb-1 block text-xs font-medium text-slate-700">Kelas</label>
                   <input
                     required
+                    list="master-kelas-options"
                     value={form.kelas}
                     onChange={(e) => setForm({ ...form, kelas: e.target.value })}
                     placeholder="Contoh: 11 BDR 1"
@@ -776,19 +832,22 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                 </div>
 
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="text-xs font-bold text-slate-900">2. Template Mapping Kelas (.xlsx)</div>
-                  {!IS_PROD && (
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                      Kolom: <span className="font-mono">nis, id_tahun, nama_kelas_baru, id_jenjang_baru</span>
-                    </p>
-                  )}
+                  <div className="text-xs font-bold text-slate-900">2. Mapping Kelas Siswa (.xlsx Dropdown)</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                    Berisi daftar seluruh siswa & kelas saat ini + dropdown <strong>Kelas Baru</strong> & <strong>TA &gt; aktif</strong>. Cukup ubah lalu impor kembali file yang sama.
+                  </p>
                   <button
                     type="button"
-                    onClick={() => void apiDownload('/api/siswa/template/kelas', 'template-mapping-kelas.xlsx')}
+                    onClick={() =>
+                      void apiDownload(
+                        '/api/siswa/mapping/export/xlsx',
+                        `mapping-kelas-${new Date().toISOString().slice(0, 10)}.xlsx`
+                      )
+                    }
                     className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-600 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Unduh Excel Kelas
+                    Ekspor Excel Mapping
                   </button>
                 </div>
               </div>

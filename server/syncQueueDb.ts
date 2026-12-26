@@ -102,6 +102,27 @@ function persistQueueDb(): void {
   fs.renameSync(tmpPath, dbPath);
 }
 
+export function getQueueDbFileSize(): number {
+  if (!activeDir) return 0;
+  const dbPath = path.join(activeDir, QUEUE_DB_FILENAME);
+  try {
+    return fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function vacuumQueueDb(): { before_bytes: number; after_bytes: number; saved_bytes: number } {
+  const before = getQueueDbFileSize();
+  if (!queueDb || !activeDir) {
+    return { before_bytes: before, after_bytes: before, saved_bytes: 0 };
+  }
+  queueDb.run('VACUUM');
+  persistQueueDb();
+  const after = getQueueDbFileSize();
+  return { before_bytes: before, after_bytes: after, saved_bytes: Math.max(0, before - after) };
+}
+
 function requireDb(): SqlJsDatabase {
   if (!queueDb) {
     throw new Error('Database antrean SQLite belum diinisialisasi.');

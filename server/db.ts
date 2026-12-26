@@ -9,6 +9,7 @@ import type {
   JenisBayar,
   JenisKas,
   KasEntry,
+  Kelas,
   KelasSiswa,
   Pembayaran,
   SchoolProfile,
@@ -58,6 +59,7 @@ export interface DatabaseSchema {
   school_profile: SchoolProfile;
   users: StoredUser[];
   jenjang: Jenjang[];
+  kelas: Kelas[];
   tahun_ajaran: TahunAjaran[];
   bulan_akademik: BulanAkademik[];
   jenis_bayar: JenisBayar[];
@@ -143,6 +145,7 @@ function createInitialSchema(): DatabaseSchema {
       { id: 'J05', nama: 'SMK - Akuntansi dan Keuangan', is_active: true },
       { id: 'J06', nama: 'SMK - Farmasi', is_active: true },
     ],
+    kelas: [],
     tahun_ajaran: [
       { id: 'TH2425', label: '2024 - 2025', is_active: false },
       { id: 'TH2526', label: '2025 - 2026', is_active: false },
@@ -249,7 +252,68 @@ function normalizeSchema(parsed: DatabaseSchema): DatabaseSchema {
   if (parsed.school_profile && !parsed.school_profile.app_name?.trim()) {
     parsed.school_profile.app_name = 'KasSekolah';
   }
+  // Ensure kelas master array exists & seed from existing siswa/kelas_siswa if empty
+  if (!Array.isArray(parsed.kelas)) {
+    parsed.kelas = [];
+  } else {
+    parsed.kelas = parsed.kelas.map((k) => ({
+      ...k,
+      id_jenjang: k.id_jenjang || '',
+      is_active: k.is_active !== false,
+    }));
+  }
+  if (parsed.kelas.length === 0) {
+    const seen = new Map<string, string>();
+    for (const s of parsed.siswa || []) {
+      if (s.deleted_at) continue;
+      const nm = (s.kelas || '').trim();
+      if (!nm) continue;
+      const key = nm.toLowerCase();
+      if (!seen.has(key)) seen.set(key, s.id_jenjang || '');
+    }
+    for (const ks of parsed.kelas_siswa || []) {
+      if (ks.deleted_at) continue;
+      const nm = (ks.nama_kelas || '').trim();
+      if (!nm) continue;
+      const key = nm.toLowerCase();
+      if (!seen.has(key)) seen.set(key, '');
+    }
+    const usedIds = new Set<string>();
+    const seeded: Kelas[] = [];
+    const sortedEntries = [...seen.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    for (const [lowerKey, idJenjang] of sortedEntries) {
+      const original =
+        (parsed.siswa || []).find((s) => !s.deleted_at && s.kelas.trim().toLowerCase() === lowerKey)?.kelas.trim() ||
+        (parsed.kelas_siswa || []).find((k) => !k.deleted_at && k.nama_kelas.trim().toLowerCase() === lowerKey)?.nama_kelas.trim() ||
+        lowerKey.toUpperCase();
+      let baseId = buildKelasId(original);
+      let candidate = baseId;
+      let seq = 2;
+      while (usedIds.has(candidate)) {
+        candidate = `${baseId.slice(0, 16)}-${seq}`;
+        seq++;
+      }
+      usedIds.add(candidate);
+      seeded.push({
+        id: candidate,
+        nama: original,
+        id_jenjang: idJenjang,
+        is_active: true,
+      });
+    }
+    parsed.kelas = seeded;
+  }
   return parsed;
+}
+
+export function buildKelasId(nama: string): string {
+  const cleaned = nama
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 16);
+  return cleaned ? `K-${cleaned}` : `K-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
 function persist(): void {
@@ -266,7 +330,12 @@ export async function initMainDb(): Promise<{
   const fallback = createInitialSchema();
 
   if (hasAppDbData()) {
-    dbInstance = normalizeSchema(readSchemaFromSqlite(fallback));
+    const raw = readSchemaFromSqlite(fallback);
+    const hadKelas = raw.kelas.length > 0;
+    dbInstance = normalizeSchema(raw);
+    if (!hadKelas && dbInstance.kelas.length > 0) {
+      persist();
+    }
     return { migratedFromJson: false, dbPath };
   }
 

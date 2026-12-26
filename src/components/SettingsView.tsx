@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import {
   DEFAULT_LOGO_URL,
@@ -9,6 +9,7 @@ import {
   formatWaktu,
   resolveLogoUrl,
 } from '../lib/api';
+import { DbOptimizeArchivePanel } from './DbOptimizeArchivePanel';
 import { LegacyMigrationPanel } from './LegacyMigrationPanel';
 import { TablePagination, usePagination } from './TablePagination';
 import { TruncateTablesPanel } from './TruncateTablesPanel';
@@ -20,7 +21,7 @@ import {
   type UserRole,
 } from '../types';
 
-export type SettingsTab = 'profil' | 'master' | 'users' | 'audit' | 'migrasi' | 'kosongkan' | 'password';
+export type SettingsTab = 'profil' | 'master' | 'users' | 'audit' | 'migrasi' | 'optimasi' | 'kosongkan' | 'password';
 
 interface SettingsViewProps {
   currentUser: UserAccount;
@@ -70,11 +71,13 @@ export function SettingsView({
   );
 
   // Master add
-  const [masterType, setMasterType] = useState<'jenis_bayar' | 'jenis_masuk' | 'jenis_keluar' | 'jenjang' | 'tahun_ajaran'>('jenis_bayar');
+  const [masterType, setMasterType] = useState<'jenis_bayar' | 'jenis_masuk' | 'jenis_keluar' | 'jenjang' | 'kelas' | 'tahun_ajaran'>('jenis_bayar');
   const [mId, setMId] = useState('');
   const [mNama, setMNama] = useState('');
   const [mNom, setMNom] = useState('0');
   const [mKet, setMKet] = useState('');
+  const [mKelasJenjang, setMKelasJenjang] = useState('');
+  const [editingKelasId, setEditingKelasId] = useState<string | null>(null);
   const [mTaActive, setMTaActive] = useState(true);
 
   // Users
@@ -161,9 +164,15 @@ export function SettingsView({
       const body =
         masterType === 'jenjang'
           ? { id: mId, nama: mNama }
-          : masterType === 'tahun_ajaran'
-            ? { id: mId, label: mNama, is_active: mTaActive }
-            : { id: mId, nama: mNama, nominal_default: Number(mNom) || 0, ket: mKet };
+          : masterType === 'kelas'
+            ? {
+                ...(editingKelasId ? { id: editingKelasId } : mId.trim() ? { id: mId.trim() } : {}),
+                nama: mNama.trim(),
+                id_jenjang: mKelasJenjang,
+              }
+            : masterType === 'tahun_ajaran'
+              ? { id: mId, label: mNama, is_active: mTaActive }
+              : { id: mId, nama: mNama, nominal_default: Number(mNom) || 0, ket: mKet };
       await apiFetch(`/api/master/${masterType}`, {
         method: 'POST',
         body: JSON.stringify(body),
@@ -172,13 +181,36 @@ export function SettingsView({
       setMNama('');
       setMNom('0');
       setMKet('');
-      setMsg({ type: 'ok', text: 'Data master berhasil disimpan.' });
+      setMKelasJenjang('');
+      setEditingKelasId(null);
+      setMsg({ type: 'ok', text: masterType === 'kelas' ? 'Data kelas berhasil disimpan.' : 'Data master berhasil disimpan.' });
       onMasterUpdated();
-      notifySuccess('Data master disimpan');
+      notifySuccess(masterType === 'kelas' ? 'Data kelas disimpan' : 'Data master disimpan');
     } catch (err) {
       const text = err instanceof Error ? err.message : 'Gagal menyimpan data master.';
       setMsg({ type: 'err', text });
       notifyError('Gagal menyimpan data master', text);
+    }
+  };
+
+  const toggleKelas = async (id: string, currentActive: boolean) => {
+    setMsg(null);
+    try {
+      const updated = await apiFetch<{ id: string; nama: string; is_active: boolean }>(
+        `/api/master/kelas/${encodeURIComponent(id)}/toggle`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ is_active: !currentActive }),
+        }
+      );
+      const txt = `Kelas ${updated.nama} kini ${updated.is_active ? 'Aktif' : 'Nonaktif'}.`;
+      setMsg({ type: 'ok', text: txt });
+      notifySuccess('Status kelas diperbarui', txt);
+      onMasterUpdated();
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Gagal mengubah status kelas.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal mengubah status kelas', text);
     }
   };
 
@@ -393,6 +425,15 @@ export function SettingsView({
               </button>
               <button
                 type="button"
+                onClick={() => setTab('optimasi')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+                  tab === 'optimasi' ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                Optimasi & Arsip
+              </button>
+              <button
+                type="button"
                 onClick={() => setTab('kosongkan')}
                 className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
                   tab === 'kosongkan' ? 'bg-white text-rose-700 shadow-sm' : 'text-slate-600 hover:text-rose-700'
@@ -537,17 +578,24 @@ export function SettingsView({
                 ['jenis_masuk', 'Jenis Masuk'],
                 ['jenis_keluar', 'Jenis Keluar'],
                 ['jenjang', 'Jenjang'],
+                ['kelas', 'Kelas'],
                 ['tahun_ajaran', 'Tahun Ajaran'],
               ] as const
             ).map(([k, lbl]) => (
               <button
                 key={k}
                 type="button"
-                onClick={() => setMasterType(k)}
+                onClick={() => {
+                  setMasterType(k);
+                  setEditingKelasId(null);
+                  setMId('');
+                  setMNama('');
+                  setMKelasJenjang('');
+                }}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
                   masterType === k
                     ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                    : 'border-slate-200 bg-white text-slate-600'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 {lbl}
@@ -555,15 +603,59 @@ export function SettingsView({
             ))}
           </div>
 
+          {masterType === 'kelas' && (
+            <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 px-4 py-2.5 text-xs text-indigo-900">
+              Master <strong>Kelas</strong> berlaku lintas Tahun Ajaran (tidak terikat TA) dan dipakai otomatis sebagai <strong>dropdown Kelas Baru</strong> pada file Excel Mapping Kelas.
+            </div>
+          )}
+
           <form onSubmit={addMasterItem} className="ks-card grid gap-3 p-4 md:grid-cols-12 md:items-end">
-            <div className="md:col-span-2">
-              <label className="mb-1 block text-[11px] font-medium text-slate-600">Kode</label>
-              <input required value={mId} onChange={(e) => setMId(e.target.value.toUpperCase())} placeholder="EX" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
-            </div>
+            {masterType !== 'kelas' ? (
+              <div className="md:col-span-2">
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">Kode</label>
+                <input required value={mId} onChange={(e) => setMId(e.target.value.toUpperCase())} placeholder="EX" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+              </div>
+            ) : (
+              <div className="md:col-span-2">
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">Kode (Opsional)</label>
+                <input
+                  disabled={Boolean(editingKelasId)}
+                  value={editingKelasId || mId}
+                  onChange={(e) => setMId(e.target.value.toUpperCase())}
+                  placeholder="Otomatis"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs disabled:bg-slate-100"
+                />
+              </div>
+            )}
             <div className="md:col-span-4">
-              <label className="mb-1 block text-[11px] font-medium text-slate-600">{masterType === 'tahun_ajaran' ? 'Label Tahun Ajaran' : 'Nama'}</label>
-              <input required value={mNama} onChange={(e) => setMNama(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                {masterType === 'tahun_ajaran' ? 'Label Tahun Ajaran' : masterType === 'kelas' ? 'Nama Kelas' : 'Nama'}
+              </label>
+              <input
+                required
+                value={mNama}
+                onChange={(e) => setMNama(e.target.value)}
+                placeholder={masterType === 'kelas' ? 'Contoh: 10 BDR 1 atau 7 A' : ''}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
             </div>
+            {masterType === 'kelas' && (
+              <div className="md:col-span-4">
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">Jenjang (Opsional)</label>
+                <select
+                  value={mKelasJenjang}
+                  onChange={(e) => setMKelasJenjang(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">Umum / Tanpa Jenjang</option>
+                  {master.jenjang.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.id} — {j.nama}{j.is_active === false ? ' (Nonaktif)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {masterType === 'tahun_ajaran' && (
               <div className="md:col-span-4 flex items-center pb-2">
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
@@ -577,7 +669,7 @@ export function SettingsView({
                 </label>
               </div>
             )}
-            {masterType !== 'jenjang' && masterType !== 'tahun_ajaran' && (
+            {masterType !== 'jenjang' && masterType !== 'kelas' && masterType !== 'tahun_ajaran' && (
               <>
                 <div className="md:col-span-2">
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">Default (Rp)</label>
@@ -589,10 +681,24 @@ export function SettingsView({
                 </div>
               </>
             )}
-            <div className="md:col-span-2">
-              <button type="submit" className="ks-btn-primary inline-flex w-full items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold">
+            <div className="flex gap-2 md:col-span-2">
+              {editingKelasId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingKelasId(null);
+                    setMId('');
+                    setMNama('');
+                    setMKelasJenjang('');
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+              )}
+              <button type="submit" className="ks-btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold">
                 <Plus className="h-3.5 w-3.5" />
-                Simpan
+                {editingKelasId ? 'Update' : 'Simpan'}
               </button>
             </div>
           </form>
@@ -602,88 +708,152 @@ export function SettingsView({
               <thead className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
                 <tr>
                   <th className="px-4 py-2.5">Kode</th>
-                  <th className="px-4 py-2.5">Nama</th>
-                  <th className="px-4 py-2.5">Info</th>
+                  <th className="px-4 py-2.5">{masterType === 'kelas' ? 'Nama Kelas' : 'Nama'}</th>
+                  <th className="px-4 py-2.5">{masterType === 'kelas' ? 'Jenjang / Status' : 'Info'}</th>
                   <th className="px-4 py-2.5 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {master[masterType].map((item) => {
-                  const isJenjang = masterType === 'jenjang';
-                  const jenjangActive = isJenjang && (!('is_active' in item) || item.is_active !== false);
-                  return (
-                    <tr
-                      key={item.id}
-                      className={`transition-colors hover:bg-indigo-50/30 ${
-                        isJenjang && !jenjangActive ? 'bg-slate-50/60 text-slate-400' : ''
-                      }`}
-                    >
-                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">{item.id}</td>
-                      <td className={`px-4 py-2.5 font-medium ${isJenjang && !jenjangActive ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                        {'nama' in item ? item.nama : item.label}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-500">
-                        {isJenjang ? (
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={jenjangActive}
-                            onClick={() => void toggleJenjang(item.id, jenjangActive)}
-                            className="inline-flex items-center gap-2 rounded-lg py-0.5 text-xs font-medium transition-colors"
-                          >
-                            <span
-                              className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ease-in-out ${
-                                jenjangActive ? 'bg-teal-600' : 'bg-slate-300'
-                              }`}
-                            >
-                              <span
-                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200 ease-in-out ${
-                                  jenjangActive ? 'translate-x-4.5' : 'translate-x-0.5'
-                                } mt-0.5`}
-                              />
-                            </span>
-                            <span className={jenjangActive ? 'text-teal-700 font-semibold' : 'text-slate-500'}>
-                              {jenjangActive ? 'Aktif' : 'Nonaktif'}
-                            </span>
-                          </button>
-                        ) : masterType === 'tahun_ajaran' && 'is_active' in item ? (
-                          item.is_active ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800">
-                              <span className="h-1.5 w-1.5 rounded-full bg-teal-600" />
-                              Aktif (Default Transaksi)
-                            </span>
-                          ) : (
+                {(master[masterType] || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
+                      Belum ada data {masterType === 'kelas' ? 'kelas' : 'master'}. Tambahkan menggunakan form di atas.
+                    </td>
+                  </tr>
+                ) : (
+                  (master[masterType] || []).map((item) => {
+                    const isJenjang = masterType === 'jenjang';
+                    const isKelas = masterType === 'kelas';
+                    const jenjangActive = isJenjang && (!('is_active' in item) || item.is_active !== false);
+                    const kelasActive = isKelas && (!('is_active' in item) || item.is_active !== false);
+                    const jenjangLabel =
+                      isKelas && 'id_jenjang' in item && item.id_jenjang
+                        ? master.jenjang.find((j) => j.id === item.id_jenjang)?.nama || item.id_jenjang
+                        : '';
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`transition-colors hover:bg-indigo-50/30 ${
+                          (isJenjang && !jenjangActive) || (isKelas && !kelasActive) ? 'bg-slate-50/60 text-slate-400' : ''
+                        }`}
+                      >
+                        <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">{item.id}</td>
+                        <td
+                          className={`px-4 py-2.5 font-medium ${
+                            (isJenjang && !jenjangActive) || (isKelas && !kelasActive) ? 'text-slate-400 line-through' : 'text-slate-900'
+                          }`}
+                        >
+                          {'nama' in item ? item.nama : item.label}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-500">
+                          {isJenjang ? (
                             <button
                               type="button"
-                              onClick={() => void activateTahunAjaran(item.id)}
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-800"
+                              role="switch"
+                              aria-checked={jenjangActive}
+                              onClick={() => void toggleJenjang(item.id, jenjangActive)}
+                              className="inline-flex items-center gap-2 rounded-lg py-0.5 text-xs font-medium transition-colors"
                             >
-                              Jadikan Aktif
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ease-in-out ${
+                                  jenjangActive ? 'bg-teal-600' : 'bg-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200 ease-in-out ${
+                                    jenjangActive ? 'translate-x-4.5' : 'translate-x-0.5'
+                                  } mt-0.5`}
+                                />
+                              </span>
+                              <span className={jenjangActive ? 'text-teal-700 font-semibold' : 'text-slate-500'}>
+                                {jenjangActive ? 'Aktif' : 'Nonaktif'}
+                              </span>
                             </button>
-                          )
-                        ) : 'nominal_default' in item ? (
-                          `${formatRupiah(item.nominal_default)}${item.ket ? ` · ${item.ket}` : ''}`
-                        ) : (
-                          '-'
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        {!(masterType === 'jenis_bayar' && item.id === 'SPP') &&
-                          !(masterType === 'tahun_ajaran' && 'is_active' in item && item.is_active) && (
-                          <button
-                            type="button"
-                            onClick={() => void deleteMasterItem(item.id)}
-                            title="Hapus data master"
-                            aria-label="Hapus data master"
-                            className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                          ) : isKelas ? (
+                            <div className="flex flex-wrap items-center gap-3">
+                              {jenjangLabel && (
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                                  {jenjangLabel}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={kelasActive}
+                                onClick={() => void toggleKelas(item.id, kelasActive)}
+                                className="inline-flex items-center gap-1.5 rounded-lg py-0.5 text-xs font-medium transition-colors"
+                              >
+                                <span
+                                  className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ease-in-out ${
+                                    kelasActive ? 'bg-teal-600' : 'bg-slate-300'
+                                  }`}
+                                >
+                                  <span
+                                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200 ease-in-out ${
+                                      kelasActive ? 'translate-x-4.5' : 'translate-x-0.5'
+                                    } mt-0.5`}
+                                  />
+                                </span>
+                                <span className={kelasActive ? 'text-teal-700 font-semibold' : 'text-slate-500'}>
+                                  {kelasActive ? 'Aktif' : 'Nonaktif'}
+                                </span>
+                              </button>
+                            </div>
+                          ) : masterType === 'tahun_ajaran' && 'is_active' in item ? (
+                            item.is_active ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800">
+                                <span className="h-1.5 w-1.5 rounded-full bg-teal-600" />
+                                Aktif (Default Transaksi)
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void activateTahunAjaran(item.id)}
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-800"
+                              >
+                                Jadikan Aktif
+                              </button>
+                            )
+                          ) : 'nominal_default' in item ? (
+                            `${formatRupiah(item.nominal_default)}${item.ket ? ` · ${item.ket}` : ''}`
+                          ) : (
+                            '-'
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          {isKelas && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingKelasId(item.id);
+                                setMId(item.id);
+                                setMNama('nama' in item ? item.nama : '');
+                                setMKelasJenjang('id_jenjang' in item ? item.id_jenjang || '' : '');
+                              }}
+                              title="Edit kelas"
+                              aria-label="Edit kelas"
+                              className="mr-1.5 rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {!(masterType === 'jenis_bayar' && item.id === 'SPP') &&
+                            !(masterType === 'tahun_ajaran' && 'is_active' in item && item.is_active) && (
+                              <button
+                                type="button"
+                                onClick={() => void deleteMasterItem(item.id)}
+                                title="Hapus data master"
+                                aria-label="Hapus data master"
+                                className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -851,6 +1021,10 @@ export function SettingsView({
 
       {tab === 'migrasi' && isSuperAdmin && (
         <LegacyMigrationPanel jenjangList={master.jenjang} onImported={onMasterUpdated} />
+      )}
+
+      {tab === 'optimasi' && isSuperAdmin && (
+        <DbOptimizeArchivePanel onChanged={onMasterUpdated} />
       )}
 
       {tab === 'kosongkan' && isSuperAdmin && (
