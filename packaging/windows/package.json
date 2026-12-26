@@ -1,9 +1,0 @@
-{
-  "name": "kassekolah-windows-installer",
-  "version": "2.0.0",
-  "private": true,
-  "description": "Skrip kemasan Windows Mode Browser + Auto-Start Server (Inno Setup 6) untuk KasSekolah",
-  "scripts": {
-    "prepare:bundle": "node prepare-bundle.cjs"
-  }
-}
