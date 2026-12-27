@@ -1458,18 +1458,10 @@ export function LegacyMigrationPanel({
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <div className="border-t border-slate-100 pt-3">
                   <span className="text-[11px] text-slate-500">
                     Menutup atau me-minimize jendela tidak membatalkan migrasi.
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setModalMinimized(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                    Minimize
-                  </button>
                 </div>
               </div>
             </div>

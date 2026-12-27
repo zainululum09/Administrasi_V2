@@ -1146,30 +1146,20 @@ export default function App() {
                   <span className="text-[11px] text-slate-500">
                     Menutup jendela tidak membatalkan proses.
                   </span>
-                  <div className="flex items-center gap-2">
+                  {canPauseSync && (
                     <button
                       type="button"
-                      onClick={() => setHeavySyncMinimized(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                      onClick={() => void handleToggleSyncPause()}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                        isSyncPaused
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          : 'border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                      }`}
                     >
-                      <Minus className="h-3.5 w-3.5" />
-                      Minimize
+                      {isSyncPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                      {isSyncPaused ? 'Lanjutkan' : 'Jeda'}
                     </button>
-                    {canPauseSync && (
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleSyncPause()}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
-                          isSyncPaused
-                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                            : 'border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                        }`}
-                      >
-                        {isSyncPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                        {isSyncPaused ? 'Lanjutkan' : 'Jeda'}
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
             </div>
