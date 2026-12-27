@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownCircle,
@@ -13,7 +13,9 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  Maximize2,
   Menu,
+  Minus,
   Pause,
   Play,
   RefreshCw,
@@ -118,6 +120,20 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [isMigrating, setIsMigrating] = useState(false);
+  const [heavySyncMinimized, setHeavySyncMinimized] = useState(false);
+  const prevHeavySyncRunningRef = useRef(false);
+  const [legacyBgProgress, setLegacyBgProgress] = useState<{
+    active: boolean;
+    phase?: string;
+    current_table?: string | null;
+    done_rows?: number;
+    total_rows?: number;
+    done_tables?: number;
+    total_tables?: number;
+    percent: number;
+    eta_seconds?: number | null;
+    message?: string;
+  } | null>(null);
 
   // Print mount state
   const [receiptModal, setReceiptModal] = useState<ReceiptData | null>(null);
@@ -251,6 +267,35 @@ export default function App() {
 
   // Continuous background UI sync-status polling (faster while actively syncing)
   const isActivelySyncing = Boolean(syncStatus?.is_syncing);
+  const isHeavySyncRunning = Boolean(
+    user &&
+      ['superadmin', 'admin', 'bendahara', 'kepsek'].includes(user.role) &&
+      isActivelySyncing &&
+      (syncStatus?.sync_mode === 'snapshot' || syncStatus?.sync_mode === 'restore')
+  );
+
+  // Reopen modal automatically when a new heavy sync begins (false -> true)
+  useEffect(() => {
+    if (isHeavySyncRunning && !prevHeavySyncRunningRef.current) {
+      setHeavySyncMinimized(false);
+    } else if (!isHeavySyncRunning && prevHeavySyncRunningRef.current) {
+      setHeavySyncMinimized(false);
+    }
+    prevHeavySyncRunningRef.current = isHeavySyncRunning;
+  }, [isHeavySyncRunning]);
+
+  // Allow Escape key to minimize the heavy sync modal without canceling
+  useEffect(() => {
+    if (!isHeavySyncRunning || heavySyncMinimized) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setHeavySyncMinimized(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHeavySyncRunning, heavySyncMinimized]);
+
   useEffect(() => {
     if (!user || user.role === 'siswa' || user.role === 'ttusaha') return;
     const intervalMs = isActivelySyncing ? 1500 : 4000;
@@ -260,9 +305,53 @@ export default function App() {
     return () => clearInterval(t);
   }, [user, isActivelySyncing, refreshSyncStatus]);
 
+  // Track background legacy migration status for superadmin so floating pill survives menu switches
+  const hasLegacyBgActive = Boolean(legacyBgProgress?.active);
+  useEffect(() => {
+    if (!user || user.role !== 'superadmin') {
+      setLegacyBgProgress(null);
+      return;
+    }
+    let cancelled = false;
+    const checkProgress = async () => {
+      try {
+        const res = await apiFetch<{
+          active: boolean;
+          phase?: string;
+          current_table?: string | null;
+          done_rows?: number;
+          total_rows?: number;
+          done_tables?: number;
+          total_tables?: number;
+          percent: number;
+          eta_seconds?: number | null;
+          message?: string;
+        }>('/api/legacy/progress');
+        if (!cancelled) {
+          setLegacyBgProgress(res.active ? res : null);
+        }
+      } catch {
+        // ignore transient poll hiccups
+      }
+    };
+    void checkProgress();
+    if (!isMigrating && !hasLegacyBgActive) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = window.setInterval(() => {
+      void checkProgress();
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user, isMigrating, hasLegacyBgActive]);
+
   // Warn before closing tab/browser or refreshing during manual/auto sync or migration
   useEffect(() => {
-    if (!isActivelySyncing && !isMigrating) return;
+    if (!isActivelySyncing && !isMigrating && !hasLegacyBgActive) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
@@ -270,7 +359,7 @@ export default function App() {
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isActivelySyncing, isMigrating]);
+  }, [isActivelySyncing, isMigrating, hasLegacyBgActive]);
 
   const handleLogout = async () => {
     try {
@@ -926,6 +1015,16 @@ export default function App() {
                       {isSyncPaused ? 'Lanjutkan' : 'Jeda'}
                     </button>
                   )}
+                  {isHeavySyncMode && heavySyncMinimized && (
+                    <button
+                      type="button"
+                      onClick={() => setHeavySyncMinimized(false)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                    >
+                      <Maximize2 className="h-3 w-3" />
+                      Tampilkan Jendela
+                    </button>
+                  )}
                   {activePage !== 'sync' && (
                     <button
                       type="button"
@@ -1008,10 +1107,11 @@ export default function App() {
         </div>
       </div>
 
-      {/* Non-dismissible warning modal overlay for heavy manual sync (snapshot / restore) */}
+      {/* Minimizable/closable warning modal overlay for heavy manual sync (snapshot / restore) */}
       {canViewSync &&
         isActivelySyncing &&
         isHeavySyncMode &&
+        !heavySyncMinimized &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -1019,24 +1119,50 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="heavy-sync-modal-title"
+            onClick={() => setHeavySyncMinimized(true)}
           >
-            <div className="ks-modal-enter w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div
+              className="ks-modal-enter w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="border-b border-slate-100 bg-amber-50/80 px-5 py-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
-                    {isSyncPaused ? <Pause className="h-5 w-5" /> : <Loader2 className="h-5 w-5 animate-spin" />}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
+                      {isSyncPaused ? <Pause className="h-5 w-5" /> : <Loader2 className="h-5 w-5 animate-spin" />}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 id="heavy-sync-modal-title" className="text-sm font-bold text-slate-900">
+                        {isSyncPaused
+                          ? 'Sinkronisasi Penuh Dijeda'
+                          : syncStatus?.sync_mode === 'snapshot'
+                            ? 'Upload Ulang Snapshot Berjalan'
+                            : 'Pemulihan Data dari Cloud Berjalan'}
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Proses sinkronisasi penuh ke server aaPanel
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <h3 id="heavy-sync-modal-title" className="text-sm font-bold text-slate-900">
-                      {isSyncPaused
-                        ? 'Sinkronisasi Penuh Dijeda'
-                        : syncStatus?.sync_mode === 'snapshot'
-                          ? 'Upload Ulang Snapshot Berjalan'
-                          : 'Pemulihan Data dari Cloud Berjalan'}
-                    </h3>
-                    <p className="text-xs text-slate-600">
-                      Proses sinkronisasi penuh ke server aaPanel
-                    </p>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setHeavySyncMinimized(true)}
+                      title="Minimize jendela (proses tetap berjalan)"
+                      aria-label="Minimize jendela sinkronisasi"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-amber-200/70 hover:text-slate-800"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeavySyncMinimized(true)}
+                      title="Tutup jendela (proses tetap berjalan)"
+                      aria-label="Tutup jendela sinkronisasi"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-amber-200/70 hover:text-slate-800"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1050,7 +1176,7 @@ export default function App() {
                     <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90">
                       {isSyncPaused
                         ? 'Klik tombol Lanjutkan di bawah untuk meneruskan sisa pengiriman dari posisi terakhir.'
-                        : 'Biarkan halaman ini terbuka sampai seluruh proses selesai agar data lokal dan cloud tetap selaras.'}
+                        : 'Anda boleh menutup atau me-minimize jendela ini — sinkronisasi tetap berjalan aman di latar belakang sampai selesai.'}
                     </p>
                   </div>
                 </div>
@@ -1091,22 +1217,188 @@ export default function App() {
                   </div>
                 </div>
 
-                {canPauseSync && (
-                  <div className="flex justify-end pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                  <span className="text-[11px] text-slate-500">
+                    Menutup jendela tidak membatalkan proses.
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHeavySyncMinimized(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                      Minimize
+                    </button>
+                    {canPauseSync && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleSyncPause()}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                          isSyncPaused
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        }`}
+                      >
+                        {isSyncPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                        {isSyncPaused ? 'Lanjutkan' : 'Jeda'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Floating minimized progress widget for heavy manual sync */}
+      {canViewSync &&
+        isActivelySyncing &&
+        isHeavySyncMode &&
+        heavySyncMinimized &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="no-print fixed right-4 bottom-4 z-50 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-amber-300 bg-white shadow-xl"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="space-y-2.5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-white">
+                    {isSyncPaused ? <Pause className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-slate-900">
+                      {isSyncPaused ? 'Sync Dijeda' : syncModeLabel}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-500">
+                      {syncStatus?.progress_message || 'Berjalan di latar belakang...'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {canPauseSync && (
                     <button
                       type="button"
                       onClick={() => void handleToggleSyncPause()}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                      title={isSyncPaused ? 'Lanjutkan sinkronisasi' : 'Jeda sinkronisasi'}
+                      aria-label={isSyncPaused ? 'Lanjutkan sinkronisasi' : 'Jeda sinkronisasi'}
+                      className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                         isSyncPaused
                           ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                          : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
                       }`}
                     >
                       {isSyncPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                      {isSyncPaused ? 'Lanjutkan Sinkronisasi' : 'Jeda Sementara'}
                     </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setHeavySyncMinimized(false)}
+                    title="Perbesar jendela sinkronisasi"
+                    aria-label="Perbesar jendela sinkronisasi"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                  {progressTotal > 0 ? (
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        isSyncPaused ? 'bg-amber-500' : 'bg-gradient-to-r from-amber-500 to-indigo-600'
+                      }`}
+                      style={{ width: `${Math.max(8, progressPct)}%` }}
+                    />
+                  ) : (
+                    <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-amber-500 to-indigo-600" />
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 tabular-nums">
+                  <span>
+                    {progressTotal > 0
+                      ? `${progressDone.toLocaleString('id-ID')}/${progressTotal.toLocaleString('id-ID')} (${progressPct}%)`
+                      : 'Memproses...'}
+                  </span>
+                  <span className="font-medium text-amber-800">
+                    {syncEtaText || `Sisa ${pendingTotal.toLocaleString('id-ID')}`}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Floating background migration widget when superadmin leaves Pengaturan -> Migrasi Data Lama */}
+      {isSuperAdmin &&
+        legacyBgProgress?.active &&
+        !(activePage === 'settings' && settingsTab === 'migrasi') &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className={`no-print fixed right-4 z-[60] w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-indigo-300 bg-white shadow-xl ${
+              canViewSync && isActivelySyncing && isHeavySyncMode && heavySyncMinimized
+                ? 'bottom-32'
+                : 'bottom-4'
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            <div className="space-y-2.5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   </div>
-                )}
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-slate-900">
+                      Migrasi Data Berjalan
+                    </div>
+                    <div className="truncate text-[10px] text-slate-500">
+                      {legacyBgProgress.message || legacyBgProgress.current_table || 'Memproses tabel...'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => selectSettingsSub('migrasi')}
+                  title="Buka jendela migrasi"
+                  aria-label="Buka jendela migrasi"
+                  className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[10px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  Buka
+                </button>
+              </div>
+              <div className="space-y-1">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                  {legacyBgProgress.percent > 0 ? (
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500 transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(4, legacyBgProgress.percent))}%` }}
+                    />
+                  ) : (
+                    <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500" />
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 tabular-nums">
+                  <span>
+                    {typeof legacyBgProgress.total_rows === 'number' && legacyBgProgress.total_rows > 0
+                      ? `${(legacyBgProgress.done_rows ?? 0).toLocaleString('id-ID')}/${legacyBgProgress.total_rows.toLocaleString('id-ID')} (${legacyBgProgress.percent}%)`
+                      : `Tabel ${legacyBgProgress.done_tables ?? 0}/${legacyBgProgress.total_tables ?? 0} (${legacyBgProgress.percent}%)`}
+                  </span>
+                  {legacyBgProgress.eta_seconds != null && (
+                    <span className="font-medium text-indigo-700">
+                      {formatEta(legacyBgProgress.eta_seconds)}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           </div>,

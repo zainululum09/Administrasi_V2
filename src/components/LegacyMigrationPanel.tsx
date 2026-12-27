@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -8,10 +8,13 @@ import {
   FileCode2,
   Filter,
   Loader2,
+  Maximize2,
+  Minus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Upload,
+  X,
 } from 'lucide-react';
 import { IS_PROD, apiFetch, formatEta, getAuthToken } from '../lib/api';
 import { confirmDialog, notifyError, notifySuccess, notifyWarning } from '../lib/alerts';
@@ -167,10 +170,17 @@ export function LegacyMigrationPanel({
 
   const [inspecting, setInspecting] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [modalMinimized, setModalMinimized] = useState(false);
+  const importingRef = useRef(false);
+  const detachedRunRef = useRef(false);
   const [progress, setProgress] = useState<LegacyProgressResponse | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<LegacyImportResult | null>(null);
+
+  useEffect(() => {
+    importingRef.current = importing;
+  }, [importing]);
 
   // Notify parent App when migration/inspection is active
   useEffect(() => {
@@ -195,10 +205,52 @@ export function LegacyMigrationPanel({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [importing, inspecting]);
 
+  // Reattach to an ongoing server-side migration if the user navigated away and returned
+  useEffect(() => {
+    let cancelled = false;
+    const checkOngoing = async () => {
+      try {
+        const res = await apiFetch<LegacyProgressResponse>('/api/legacy/progress');
+        if (!cancelled && res.active) {
+          detachedRunRef.current = true;
+          setProgress(res);
+          setImporting(true);
+          setModalMinimized(false);
+          if (res.started_at) {
+            const startedMs = new Date(res.started_at).getTime();
+            if (Number.isFinite(startedMs)) {
+              setElapsedSec(Math.max(0, Math.floor((Date.now() - startedMs) / 1000)));
+            }
+          }
+        }
+      } catch {
+        // ignore mount probe error
+      }
+    };
+    void checkOngoing();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Allow Escape key to minimize the migration modal without canceling
+  useEffect(() => {
+    if (!importing || modalMinimized) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModalMinimized(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [importing, modalMinimized]);
+
   // Poll real server progress & tick elapsed timer while importing
   useEffect(() => {
     if (!importing) return;
-    setElapsedSec(0);
+    if (!detachedRunRef.current) {
+      setElapsedSec(0);
+    }
     const timer = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
@@ -207,7 +259,21 @@ export function LegacyMigrationPanel({
     const fetchProgress = async () => {
       try {
         const res = await apiFetch<LegacyProgressResponse>('/api/legacy/progress');
-        if (!cancelled) setProgress(res);
+        if (cancelled) return;
+        setProgress(res);
+        if (detachedRunRef.current && !res.active) {
+          detachedRunRef.current = false;
+          setImporting(false);
+          setModalMinimized(false);
+          if (res.phase === 'error') {
+            const msg = res.message || 'Proses migrasi gagal.';
+            setError(msg);
+            notifyError(msg);
+          } else {
+            notifySuccess('Proses migrasi selesai.');
+            onImported();
+          }
+        }
       } catch {
         // ignore transient poll hiccup while server is busy parsing
       }
@@ -222,7 +288,7 @@ export function LegacyMigrationPanel({
       window.clearInterval(timer);
       window.clearInterval(poller);
     };
-  }, [importing]);
+  }, [importing, onImported]);
 
   const applyDiscoveredTables = (tables: DiscoveredTable[]) => {
     setTableRows(
@@ -245,7 +311,7 @@ export function LegacyMigrationPanel({
 
   useEffect(() => {
     return () => {
-      if (dumpId) {
+      if (dumpId && !importingRef.current) {
         releaseTempDump(dumpId);
       }
     };
@@ -562,6 +628,8 @@ export function LegacyMigrationPanel({
         rows: r.row_count ?? undefined,
       })),
     });
+    detachedRunRef.current = false;
+    setModalMinimized(false);
     setImporting(true);
     try {
       const mappings = selectedMappings.map((r) => ({ name: r.name, target: r.target }));
@@ -1223,8 +1291,9 @@ export function LegacyMigrationPanel({
         </div>
       )}
 
-      {/* Non-dismissible Migration Progress Overlay Modal */}
+      {/* Minimizable/closable Migration Progress Overlay Modal */}
       {importing &&
+        !modalMinimized &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -1232,22 +1301,48 @@ export function LegacyMigrationPanel({
             role="dialog"
             aria-modal="true"
             aria-labelledby="migration-modal-title"
+            onClick={() => setModalMinimized(true)}
           >
-            <div className="ks-modal-enter w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div
+              className="ks-modal-enter w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="border-b border-slate-100 bg-indigo-50/70 px-5 py-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-                    <Loader2 className="h-5 w-5 animate-spin" />
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 id="migration-modal-title" className="text-sm font-bold text-slate-900">
+                        Proses Migrasi Sedang Berjalan
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        {(progress?.source || mode) === 'phpmyadmin'
+                          ? 'Menarik & menyesuaikan data langsung dari phpMyAdmin'
+                          : 'Membaca & menyesuaikan data dari file dump'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <h3 id="migration-modal-title" className="text-sm font-bold text-slate-900">
-                      Proses Migrasi Sedang Berjalan
-                    </h3>
-                    <p className="text-xs text-slate-600">
-                      {mode === 'phpmyadmin'
-                        ? 'Menarik & menyesuaikan data langsung dari phpMyAdmin'
-                        : 'Membaca & menyesuaikan data dari file dump'}
-                    </p>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setModalMinimized(true)}
+                      title="Minimize jendela (proses tetap berjalan)"
+                      aria-label="Minimize jendela migrasi"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-indigo-200/70 hover:text-slate-800"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModalMinimized(true)}
+                      title="Tutup jendela (proses tetap berjalan)"
+                      aria-label="Tutup jendela migrasi"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-indigo-200/70 hover:text-slate-800"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1259,8 +1354,8 @@ export function LegacyMigrationPanel({
                   <div>
                     <div className="font-bold">Jangan tutup browser atau matikan komputer!</div>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90">
-                      Biarkan halaman ini tetap terbuka dan jangan di-refresh sampai seluruh proses migrasi selesai
-                      agar data tersimpan dengan utuh.
+                      Anda boleh menutup atau me-minimize jendela ini — proses migrasi tetap berjalan aman di latar
+                      belakang sampai selesai. Jangan refresh halaman atau menutup tab browser.
                     </p>
                   </div>
                 </div>
@@ -1361,6 +1456,87 @@ export function LegacyMigrationPanel({
                       </span>
                     </div>
                   ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                  <span className="text-[11px] text-slate-500">
+                    Menutup atau me-minimize jendela tidak membatalkan migrasi.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setModalMinimized(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                    Minimize
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Floating minimized Migration progress widget */}
+      {importing &&
+        modalMinimized &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="no-print fixed right-4 bottom-4 z-[60] w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-indigo-300 bg-white shadow-xl"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="space-y-2.5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-slate-900">
+                      Migrasi Data Berjalan
+                    </div>
+                    <div className="truncate text-[10px] text-slate-500">
+                      {progress?.message || progress?.current_table || 'Menyiapkan proses...'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalMinimized(false)}
+                  title="Perbesar jendela migrasi"
+                  aria-label="Perbesar jendela migrasi"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 transition-colors hover:bg-indigo-100"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                  {progress && progress.percent > 0 && progress.phase !== 'connecting' && progress.phase !== 'downloading' ? (
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500 transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(4, progress.percent))}%` }}
+                    />
+                  ) : (
+                    <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500" />
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 tabular-nums">
+                  <span>
+                    {typeof progress?.total_rows === 'number' && progress.total_rows > 0
+                      ? `${(progress.done_rows ?? 0).toLocaleString('id-ID')}/${progress.total_rows.toLocaleString('id-ID')} (${progress.percent}%)`
+                      : `Tabel ${progress?.done_tables ?? 0}/${progress?.total_tables || selectedMappings.length} (${progress?.percent ?? 0}%)`}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-mono">
+                    {progress?.eta_seconds != null && (
+                      <span className="font-sans font-medium text-indigo-700">
+                        {formatEta(progress.eta_seconds)}
+                      </span>
+                    )}
+                    <span>{formatElapsed(elapsedSec)}</span>
+                  </span>
                 </div>
               </div>
             </div>
