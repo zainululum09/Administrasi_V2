@@ -170,7 +170,7 @@ export function LegacyMigrationPanel({
 
   const [inspecting, setInspecting] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [modalMinimized, setModalMinimized] = useState(false);
+  const [modalView, setModalView] = useState<'open' | 'minimized' | 'closed'>('open');
   const importingRef = useRef(false);
   const detachedRunRef = useRef(false);
   const [progress, setProgress] = useState<LegacyProgressResponse | null>(null);
@@ -215,7 +215,7 @@ export function LegacyMigrationPanel({
           detachedRunRef.current = true;
           setProgress(res);
           setImporting(true);
-          setModalMinimized(false);
+          setModalView('open');
           if (res.started_at) {
             const startedMs = new Date(res.started_at).getTime();
             if (Number.isFinite(startedMs)) {
@@ -233,17 +233,17 @@ export function LegacyMigrationPanel({
     };
   }, []);
 
-  // Allow Escape key to minimize the migration modal without canceling
+  // Allow Escape key to close the migration modal without canceling
   useEffect(() => {
-    if (!importing || modalMinimized) return;
+    if (!importing || modalView !== 'open') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setModalMinimized(true);
+        setModalView('closed');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [importing, modalMinimized]);
+  }, [importing, modalView]);
 
   // Poll real server progress & tick elapsed timer while importing
   useEffect(() => {
@@ -264,7 +264,7 @@ export function LegacyMigrationPanel({
         if (detachedRunRef.current && !res.active) {
           detachedRunRef.current = false;
           setImporting(false);
-          setModalMinimized(false);
+          setModalView('open');
           if (res.phase === 'error') {
             const msg = res.message || 'Proses migrasi gagal.';
             setError(msg);
@@ -629,7 +629,7 @@ export function LegacyMigrationPanel({
       })),
     });
     detachedRunRef.current = false;
-    setModalMinimized(false);
+    setModalView('open');
     setImporting(true);
     try {
       const mappings = selectedMappings.map((r) => ({ name: r.name, target: r.target }));
@@ -697,6 +697,25 @@ export function LegacyMigrationPanel({
       </div>
 
       {/* Mode Switcher */}
+      {importing && modalView === 'closed' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/80 px-4 py-2.5 text-xs text-indigo-950">
+          <div className="flex min-w-0 items-center gap-2">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
+            <span className="truncate font-medium">
+              Migrasi sedang berjalan di latar belakang ({progress?.percent ?? 0}%).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setModalView('open')}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+          >
+            <Maximize2 className="h-3 w-3" />
+            Lihat Progres
+          </button>
+        </div>
+      )}
+
       <div className="inline-flex flex-wrap rounded-xl bg-slate-200/70 p-1">
         <button
           type="button"
@@ -1293,7 +1312,7 @@ export function LegacyMigrationPanel({
 
       {/* Minimizable/closable Migration Progress Overlay Modal */}
       {importing &&
-        !modalMinimized &&
+        modalView === 'open' &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -1301,7 +1320,7 @@ export function LegacyMigrationPanel({
             role="dialog"
             aria-modal="true"
             aria-labelledby="migration-modal-title"
-            onClick={() => setModalMinimized(true)}
+            onClick={() => setModalView('closed')}
           >
             <div
               className="ks-modal-enter w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
@@ -1327,8 +1346,8 @@ export function LegacyMigrationPanel({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => setModalMinimized(true)}
-                      title="Minimize jendela (proses tetap berjalan)"
+                      onClick={() => setModalView('minimized')}
+                      title="Minimize ke kartu kecil di pojok kanan bawah"
                       aria-label="Minimize jendela migrasi"
                       className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-indigo-200/70 hover:text-slate-800"
                     >
@@ -1336,7 +1355,7 @@ export function LegacyMigrationPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setModalMinimized(true)}
+                      onClick={() => setModalView('closed')}
                       title="Tutup jendela (proses tetap berjalan)"
                       aria-label="Tutup jendela migrasi"
                       className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-indigo-200/70 hover:text-slate-800"
@@ -1471,7 +1490,7 @@ export function LegacyMigrationPanel({
 
       {/* Floating minimized Migration progress widget */}
       {importing &&
-        modalMinimized &&
+        modalView === 'minimized' &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -1494,15 +1513,26 @@ export function LegacyMigrationPanel({
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setModalMinimized(false)}
-                  title="Perbesar jendela migrasi"
-                  aria-label="Perbesar jendela migrasi"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 transition-colors hover:bg-indigo-100"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setModalView('open')}
+                    title="Perbesar jendela migrasi"
+                    aria-label="Perbesar jendela migrasi"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 transition-colors hover:bg-indigo-100"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalView('closed')}
+                    title="Tutup kartu progres (proses tetap berjalan)"
+                    aria-label="Tutup kartu progres migrasi"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="space-y-1">
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">

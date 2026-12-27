@@ -120,8 +120,10 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [isMigrating, setIsMigrating] = useState(false);
-  const [heavySyncMinimized, setHeavySyncMinimized] = useState(false);
+  const [heavySyncModalMode, setHeavySyncModalMode] = useState<'open' | 'minimized' | 'closed'>('open');
   const prevHeavySyncRunningRef = useRef(false);
+  const [legacyBgDismissed, setLegacyBgDismissed] = useState(false);
+  const prevLegacyBgActiveRef = useRef(false);
   const [legacyBgProgress, setLegacyBgProgress] = useState<{
     active: boolean;
     phase?: string;
@@ -277,24 +279,24 @@ export default function App() {
   // Reopen modal automatically when a new heavy sync begins (false -> true)
   useEffect(() => {
     if (isHeavySyncRunning && !prevHeavySyncRunningRef.current) {
-      setHeavySyncMinimized(false);
+      setHeavySyncModalMode('open');
     } else if (!isHeavySyncRunning && prevHeavySyncRunningRef.current) {
-      setHeavySyncMinimized(false);
+      setHeavySyncModalMode('open');
     }
     prevHeavySyncRunningRef.current = isHeavySyncRunning;
   }, [isHeavySyncRunning]);
 
-  // Allow Escape key to minimize the heavy sync modal without canceling
+  // Allow Escape key to close the heavy sync modal without canceling
   useEffect(() => {
-    if (!isHeavySyncRunning || heavySyncMinimized) return;
+    if (!isHeavySyncRunning || heavySyncModalMode !== 'open') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setHeavySyncMinimized(true);
+        setHeavySyncModalMode('closed');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isHeavySyncRunning, heavySyncMinimized]);
+  }, [isHeavySyncRunning, heavySyncModalMode]);
 
   useEffect(() => {
     if (!user || user.role === 'siswa' || user.role === 'ttusaha') return;
@@ -307,6 +309,14 @@ export default function App() {
 
   // Track background legacy migration status for superadmin so floating pill survives menu switches
   const hasLegacyBgActive = Boolean(legacyBgProgress?.active);
+  useEffect(() => {
+    if (hasLegacyBgActive && !prevLegacyBgActiveRef.current) {
+      setLegacyBgDismissed(false);
+    } else if (!hasLegacyBgActive && prevLegacyBgActiveRef.current) {
+      setLegacyBgDismissed(false);
+    }
+    prevLegacyBgActiveRef.current = hasLegacyBgActive;
+  }, [hasLegacyBgActive]);
   useEffect(() => {
     if (!user || user.role !== 'superadmin') {
       setLegacyBgProgress(null);
@@ -1036,7 +1046,7 @@ export default function App() {
       {canViewSync &&
         isActivelySyncing &&
         isHeavySyncMode &&
-        !heavySyncMinimized &&
+        heavySyncModalMode === 'open' &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -1044,7 +1054,7 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="heavy-sync-modal-title"
-            onClick={() => setHeavySyncMinimized(true)}
+            onClick={() => setHeavySyncModalMode('closed')}
           >
             <div
               className="ks-modal-enter w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
@@ -1072,8 +1082,8 @@ export default function App() {
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => setHeavySyncMinimized(true)}
-                      title="Minimize jendela (proses tetap berjalan)"
+                      onClick={() => setHeavySyncModalMode('minimized')}
+                      title="Minimize ke kartu kecil di pojok kanan bawah"
                       aria-label="Minimize jendela sinkronisasi"
                       className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-amber-200/70 hover:text-slate-800"
                     >
@@ -1081,7 +1091,7 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setHeavySyncMinimized(true)}
+                      onClick={() => setHeavySyncModalMode('closed')}
                       title="Tutup jendela (proses tetap berjalan)"
                       aria-label="Tutup jendela sinkronisasi"
                       className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-amber-200/70 hover:text-slate-800"
@@ -1171,7 +1181,7 @@ export default function App() {
       {canViewSync &&
         isActivelySyncing &&
         isHeavySyncMode &&
-        heavySyncMinimized &&
+        heavySyncModalMode === 'minimized' &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -1212,12 +1222,21 @@ export default function App() {
                   )}
                   <button
                     type="button"
-                    onClick={() => setHeavySyncMinimized(false)}
+                    onClick={() => setHeavySyncModalMode('open')}
                     title="Perbesar jendela sinkronisasi"
                     aria-label="Perbesar jendela sinkronisasi"
                     className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50"
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHeavySyncModalMode('closed')}
+                    title="Tutup kartu progres (proses tetap berjalan)"
+                    aria-label="Tutup kartu progres sinkronisasi"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -1253,12 +1272,13 @@ export default function App() {
       {/* Floating background migration widget when superadmin leaves Pengaturan -> Migrasi Data Lama */}
       {isSuperAdmin &&
         legacyBgProgress?.active &&
+        !legacyBgDismissed &&
         !(activePage === 'settings' && settingsTab === 'migrasi') &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
             className={`no-print fixed right-4 z-[60] w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-indigo-300 bg-white shadow-xl ${
-              canViewSync && isActivelySyncing && isHeavySyncMode && heavySyncMinimized
+              canViewSync && isActivelySyncing && isHeavySyncMode && heavySyncModalMode === 'minimized'
                 ? 'bottom-32'
                 : 'bottom-4'
             }`}
@@ -1280,16 +1300,26 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => selectSettingsSub('migrasi')}
-                  title="Buka jendela migrasi"
-                  aria-label="Buka jendela migrasi"
-                  className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[10px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
-                >
-                  <Maximize2 className="h-3 w-3" />
-                  Buka
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => selectSettingsSub('migrasi')}
+                    title="Buka jendela migrasi"
+                    aria-label="Buka jendela migrasi"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 transition-colors hover:bg-indigo-100"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLegacyBgDismissed(true)}
+                    title="Tutup kartu progres (proses tetap berjalan)"
+                    aria-label="Tutup kartu progres migrasi"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="space-y-1">
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
