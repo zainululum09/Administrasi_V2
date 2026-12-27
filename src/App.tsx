@@ -898,10 +898,18 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActivePage('sync')}
-                  title="Buka halaman Sinkronisasi"
+                  title={
+                    isActivelySyncing
+                      ? isSyncPaused
+                        ? 'Sinkronisasi dijeda — klik untuk membuka halaman Sinkronisasi'
+                        : `Sinkronisasi ${syncModeLabel} sedang berjalan — Jangan tutup browser atau matikan komputer`
+                      : 'Buka halaman Sinkronisasi'
+                  }
                   className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-xs transition-all duration-200 ease-in-out whitespace-nowrap ${
                     isActivelySyncing
-                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                      ? isSyncPaused
+                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        : 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
                       : isEffectivelyOffline
                         ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
                         : pendingTotal > 0
@@ -910,7 +918,11 @@ export default function App() {
                   }`}
                 >
                   {isActivelySyncing ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
+                    isSyncPaused ? (
+                      <Pause className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    ) : (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
+                    )
                   ) : isEffectivelyOffline ? (
                     <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                   ) : (
@@ -918,8 +930,8 @@ export default function App() {
                   )}
                   <span>
                     {isActivelySyncing
-                      ? progressTotal > 0
-                        ? `Sync ${progressDone}/${progressTotal}`
+                      ? isSyncPaused
+                        ? 'Dijeda'
                         : 'Menyinkronkan...'
                       : isEffectivelyOffline
                         ? 'Offline'
@@ -929,7 +941,9 @@ export default function App() {
                     <span
                       className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
                         isActivelySyncing
-                          ? 'bg-indigo-600 text-white'
+                          ? isSyncPaused
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-indigo-600 text-white'
                           : 'bg-amber-500 text-white'
                       }`}
                     >
@@ -949,95 +963,6 @@ export default function App() {
               )}
             </div>
           </header>
-
-          {/* Persistent warning banner for manual & automatic background sync */}
-          {canViewSync && isActivelySyncing && (
-            <div
-              role="alert"
-              className="no-print border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-amber-950 lg:px-8"
-            >
-              <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-2.5">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  {isSyncPaused ? (
-                    <Pause className="h-4 w-4 shrink-0 text-amber-700" />
-                  ) : (
-                    <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      <span className="font-bold">
-                        {isSyncPaused
-                          ? `Sinkronisasi ${syncModeLabel} sedang dijeda — Klik Lanjutkan saat siap.`
-                          : `Sinkronisasi ${syncModeLabel} sedang berjalan — Jangan tutup browser atau matikan komputer sampai selesai.`}
-                      </span>
-                      <span className="rounded-md bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-amber-950">
-                        {progressTotal > 0
-                          ? `${progressDone.toLocaleString('id-ID')}/${progressTotal.toLocaleString('id-ID')}`
-                          : `sisa ${pendingTotal.toLocaleString('id-ID')}`}
-                      </span>
-                      {syncEtaText && (
-                        <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 ring-1 ring-amber-300">
-                          {syncEtaText}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1.5 flex items-center gap-3">
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-amber-200/80">
-                        {progressTotal > 0 ? (
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${
-                              isSyncPaused ? 'bg-amber-500' : 'bg-gradient-to-r from-amber-600 to-indigo-600'
-                            }`}
-                            style={{ width: `${Math.max(8, progressPct)}%` }}
-                          />
-                        ) : (
-                          <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-amber-600 to-indigo-600" />
-                        )}
-                      </div>
-                      <span className="hidden max-w-60 truncate text-[11px] text-amber-900/90 sm:inline">
-                        {syncStatus?.progress_message || `Sisa antrean: ${pendingTotal.toLocaleString('id-ID')}`}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {canPauseSync && (
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleSyncPause()}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                        isSyncPaused
-                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'border border-amber-400 bg-white text-amber-900 hover:bg-amber-100'
-                      }`}
-                    >
-                      {isSyncPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                      {isSyncPaused ? 'Lanjutkan' : 'Jeda'}
-                    </button>
-                  )}
-                  {isHeavySyncMode && heavySyncMinimized && (
-                    <button
-                      type="button"
-                      onClick={() => setHeavySyncMinimized(false)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100"
-                    >
-                      <Maximize2 className="h-3 w-3" />
-                      Tampilkan Jendela
-                    </button>
-                  )}
-                  {activePage !== 'sync' && (
-                    <button
-                      type="button"
-                      onClick={() => setActivePage('sync')}
-                      className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100"
-                    >
-                      Lihat Detail
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
 
           <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 md:p-6 lg:p-8">
             <div key={pageKey} className="ks-page-enter">

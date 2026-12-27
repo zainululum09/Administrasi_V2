@@ -356,6 +356,11 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
               <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500" />
             )}
           </div>
+          {!isPaused && (
+            <p className="mt-2 text-[11px] text-indigo-900/80">
+              Jangan tutup browser atau matikan komputer sampai sinkronisasi selesai.
+            </p>
+          )}
         </div>
       )}
 
