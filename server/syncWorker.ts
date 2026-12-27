@@ -2,10 +2,12 @@ import type { IntervalMode, SyncStatus } from '../src/types';
 import { applyRemoteRecords, getDb, saveDb } from './db';
 import { validateSyncEndpointUrl } from './security';
 import {
+  compactQueueIfNeeded,
+  flushQueueDb,
   getQueueCounts,
   getQueueDbDir,
   getQueueDbPath,
-  listAllPendingOrFailedQueue,
+  listPendingOrFailedQueue,
   listRecentQueue,
   markAllActiveQueueSynced,
   markQueueBatchFailed,
@@ -95,7 +97,8 @@ export async function runPushSync(): Promise<{
     return { ok: false, pushed: 0, failed: 0, message: cfg.last_message };
   }
 
-  const targetItems = listAllPendingOrFailedQueue();
+  const counts = getQueueCounts();
+  const initialTotal = counts.pending_count + counts.failed_count;
   if (!cfg.endpoint_url) {
     cfg.last_status = 'idle';
     cfg.last_message = 'URL endpoint PHP aaPanel belum dikonfigurasi.';
@@ -108,7 +111,7 @@ export async function runPushSync(): Promise<{
     cfg.last_status = 'error';
     cfg.last_message = validated.reason;
     saveDb();
-    return { ok: false, pushed: 0, failed: targetItems.length, message: validated.reason };
+    return { ok: false, pushed: 0, failed: initialTotal, message: validated.reason };
   }
 
   const token = getEffectiveToken();
@@ -116,10 +119,10 @@ export async function runPushSync(): Promise<{
     cfg.last_status = 'error';
     cfg.last_message = 'Token sinkronisasi belum diisi.';
     saveDb();
-    return { ok: false, pushed: 0, failed: targetItems.length, message: cfg.last_message };
+    return { ok: false, pushed: 0, failed: initialTotal, message: cfg.last_message };
   }
 
-  if (targetItems.length === 0) {
+  if (initialTotal === 0) {
     cfg.last_status = 'ok';
     cfg.last_sync_at = new Date().toISOString();
     cfg.last_message = 'Semua data lokal sudah tersinkronisasi.';
@@ -127,89 +130,149 @@ export async function runPushSync(): Promise<{
     return { ok: true, pushed: 0, failed: 0, message: cfg.last_message };
   }
 
-  const chunkSize = 20;
+  const fetchBatchSize = 200;
+  const chunkSize = 50;
+  const flushEvery = 500;
   runningSync = true;
   activeSyncMode = 'push';
   progressDone = 0;
-  progressTotal = targetItems.length;
-  progressMessage = `Mengirim 0 dari ${targetItems.length} antrean...`;
+  progressTotal = initialTotal;
+  progressMessage = `Mengirim 0 dari ${initialTotal.toLocaleString('id-ID')} antrean...`;
 
   let pushedCount = 0;
+  let dirtySinceFlush = 0;
+  let currentChunkIds: string[] = [];
+
   try {
     const pushUrl = new URL(validated.url.toString());
     pushUrl.searchParams.set('action', 'push');
 
-    for (let i = 0; i < targetItems.length; i += chunkSize) {
-      const chunk = targetItems.slice(i, i + chunkSize);
-      progressMessage = `Mengirim ${Math.min(i + chunk.length, targetItems.length)} dari ${targetItems.length} antrean...`;
+    while (true) {
+      const batch = listPendingOrFailedQueue(fetchBatchSize);
+      if (batch.length === 0) break;
 
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
-      const res = await fetch(pushUrl.toString(), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-          'X-Sync-Token': token,
-        },
-        body: JSON.stringify({
-          device_id: cfg.device_id,
-          sent_at: new Date().toISOString(),
-          items: chunk.map((q) => ({
-            id: q.id,
-            entity_type: q.entity_type,
-            entity_id: q.entity_id,
-            operation: q.operation,
-            payload: q.payload,
-            created_at: q.created_at,
-          })),
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
+      for (let i = 0; i < batch.length; i += chunkSize) {
+        const chunk = batch.slice(i, i + chunkSize);
+        currentChunkIds = chunk.map((q) => q.id);
+        const displayDone = Math.min(pushedCount + chunk.length, Math.max(progressTotal, pushedCount + chunk.length));
+        if (pushedCount + chunk.length > progressTotal) {
+          progressTotal = pushedCount + chunk.length;
+        }
+        progressMessage = `Mengirim ${displayDone.toLocaleString('id-ID')} dari ${progressTotal.toLocaleString('id-ID')} antrean...`;
 
-      if (!res.ok) {
-        const errText = (await res.text().catch(() => '')).slice(0, 200);
-        const remaining = targetItems.slice(i);
-        markQueueBatchFailed(
-          remaining.map((q) => q.id),
-          `HTTP ${res.status}: ${errText || 'Server menolak permintaan'}`
-        );
-        cfg.last_status = 'error';
-        cfg.last_message = `Sinkronisasi gagal (HTTP ${res.status}). Antrean tetap disimpan di SQLite lokal.`;
-        saveDb();
-        return { ok: false, pushed: pushedCount, failed: remaining.length, message: cfg.last_message };
-      }
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+        const res = await fetch(pushUrl.toString(), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            'X-Sync-Token': token,
+          },
+          body: JSON.stringify({
+            device_id: cfg.device_id,
+            sent_at: new Date().toISOString(),
+            items: chunk.map((q) => ({
+              id: q.id,
+              entity_type: q.entity_type,
+              entity_id: q.entity_id,
+              operation: q.operation,
+              payload: q.payload,
+              created_at: q.created_at,
+            })),
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
 
-      const now = new Date().toISOString();
-      markQueueBatchSynced(
-        chunk.map((q) => q.id),
-        now
-      );
-      pushedCount += chunk.length;
-      progressDone = pushedCount;
-      cfg.last_sync_at = now;
-      if (pushedCount % 100 === 0) {
-        saveDb();
+        if (!res.ok) {
+          const errText = (await res.text().catch(() => '')).slice(0, 200);
+          try {
+            // Only mark the failed chunk to avoid rewriting tens of thousands of rows inside SQLite
+            markQueueBatchFailed(
+              currentChunkIds,
+              `HTTP ${res.status}: ${errText || 'Server menolak permintaan'}`,
+              true
+            );
+            dirtySinceFlush = 0;
+          } catch (writeErr) {
+            console.warn('[syncWorker] Gagal menyimpan status failed ke sync_queue:', writeErr);
+          }
+          const remainingCount = Math.max(currentChunkIds.length, initialTotal - pushedCount);
+          cfg.last_status = 'error';
+          cfg.last_message = `Sinkronisasi gagal (HTTP ${res.status}). Antrean tetap disimpan di SQLite lokal.`;
+          saveDb();
+          return { ok: false, pushed: pushedCount, failed: remainingCount, message: cfg.last_message };
+        }
+
+        const now = new Date().toISOString();
+        markQueueBatchSynced(currentChunkIds, now, false);
+        currentChunkIds = [];
+        pushedCount += chunk.length;
+        dirtySinceFlush += chunk.length;
+        progressDone = pushedCount;
+        cfg.last_sync_at = now;
+
+        if (dirtySinceFlush >= flushEvery) {
+          progressMessage = `Menyimpan progres (${pushedCount.toLocaleString('id-ID')} terkirim)...`;
+          flushQueueDb();
+          saveDb();
+          dirtySinceFlush = 0;
+        }
       }
     }
 
+    if (dirtySinceFlush > 0) {
+      flushQueueDb();
+      dirtySinceFlush = 0;
+    }
+
     cfg.last_status = 'ok';
-    cfg.last_message = `Berhasil mengirim ${pushedCount} perubahan ke server aaPanel.`;
+    cfg.last_message = `Berhasil mengirim ${pushedCount.toLocaleString('id-ID')} perubahan ke server aaPanel.`;
     saveDb();
     return { ok: true, pushed: pushedCount, failed: 0, message: cfg.last_message };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Koneksi gagal';
-    const remaining = targetItems.slice(pushedCount);
-    markQueueBatchFailed(
-      remaining.map((q) => q.id),
-      msg
-    );
+    if (currentChunkIds.length > 0) {
+      try {
+        markQueueBatchFailed(currentChunkIds, msg, false);
+        dirtySinceFlush += currentChunkIds.length;
+      } catch {
+        // ignore secondary error so original network message is preserved
+      }
+    }
+    if (dirtySinceFlush > 0) {
+      try {
+        flushQueueDb();
+        dirtySinceFlush = 0;
+      } catch (flushErr) {
+        console.warn('[syncWorker] Gagal flush sync_queue saat error:', flushErr);
+      }
+    }
+    const remainingCount = Math.max(1, initialTotal - pushedCount);
     cfg.last_status = 'offline';
-    cfg.last_message = `Server tidak terjangkau (${msg}). Transaksi tetap aman di SQLite lokal.`;
-    saveDb();
-    return { ok: false, pushed: pushedCount, failed: remaining.length, message: cfg.last_message };
+    cfg.last_message = `Sinkronisasi terhenti (${msg}). Transaksi tetap aman di SQLite lokal.`;
+    try {
+      saveDb();
+    } catch {
+      // ignore
+    }
+    return { ok: false, pushed: pushedCount, failed: remainingCount, message: cfg.last_message };
   } finally {
+    if (dirtySinceFlush > 0) {
+      try {
+        flushQueueDb();
+      } catch {
+        // ignore
+      }
+    }
+    if (pushedCount >= 200) {
+      try {
+        compactQueueIfNeeded(32);
+      } catch (compactErr) {
+        console.warn('[syncWorker] Compact sync_queue dilewati:', compactErr);
+      }
+    }
     resetProgress();
   }
 }

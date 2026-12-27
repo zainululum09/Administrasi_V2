@@ -92,6 +92,7 @@ function ensureSchema(db: SqlJsDatabase): void {
     );
     CREATE INDEX IF NOT EXISTS idx_sq_status_created ON sync_queue (status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sq_created ON sync_queue (created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sq_entity_status ON sync_queue (entity_type, entity_id, status);
   `);
 }
 
@@ -168,7 +169,31 @@ export async function initSyncQueueDb(dir: string): Promise<void> {
   }
 
   ensureSchema(queueDb);
-  persistQueueDb();
+  const initialSize = getQueueDbFileSize();
+  // Auto-deduplicate & compact bloated queue files (e.g. from repeated migrations)
+  const deduped = deduplicateAndPruneInMemory(queueDb);
+  if (deduped > 0 || initialSize > 5 * 1024 * 1024) {
+    try {
+      queueDb.run('VACUUM');
+    } catch {
+      // continue even if VACUUM fails on constrained memory
+    }
+    const afterBytes = (() => {
+      try {
+        persistQueueDb();
+        return getQueueDbFileSize();
+      } catch {
+        return initialSize;
+      }
+    })();
+    if (deduped > 0 || afterBytes < initialSize) {
+      console.log(
+        `[syncQueueDb] Compacted sync_queue.sqlite: removed ${deduped} duplicate/old rows (${(initialSize / 1024 / 1024).toFixed(1)} MB -> ${(afterBytes / 1024 / 1024).toFixed(1)} MB)`
+      );
+    }
+  } else if (!fs.existsSync(dbPath)) {
+    persistQueueDb();
+  }
 }
 
 export function isQueueDbReady(): boolean {
@@ -228,7 +253,7 @@ export async function reconfigureQueueDbDir(newDir: string): Promise<{
   };
 }
 
-function pruneSyncedHistory(db: SqlJsDatabase, keepSynced = 200): void {
+function pruneSyncedHistory(db: SqlJsDatabase, keepSynced = 200): number {
   db.run(
     `DELETE FROM sync_queue
      WHERE status = 'synced'
@@ -237,28 +262,88 @@ function pruneSyncedHistory(db: SqlJsDatabase, keepSynced = 200): void {
        )`,
     [keepSynced]
   );
+  return db.getRowsModified();
+}
+
+function deduplicateAndPruneInMemory(db: SqlJsDatabase): number {
+  let removed = 0;
+  // Keep only the newest active (pending/failed) row per (entity_type, entity_id)
+  db.run(`
+    DELETE FROM sync_queue
+    WHERE status IN ('pending', 'failed')
+      AND rowid NOT IN (
+        SELECT MAX(rowid)
+        FROM sync_queue
+        WHERE status IN ('pending', 'failed')
+        GROUP BY entity_type, entity_id
+      )
+  `);
+  removed += db.getRowsModified();
+  removed += pruneSyncedHistory(db, 200);
+  return removed;
+}
+
+export function flushQueueDb(): void {
+  persistQueueDb();
+}
+
+export function compactQueueIfNeeded(minFreelistPages = 64): boolean {
+  if (!queueDb) return false;
+  const deduped = deduplicateAndPruneInMemory(queueDb);
+  let freelist = 0;
+  try {
+    const res = queueDb.exec('PRAGMA freelist_count');
+    if (res.length && res[0].values.length) {
+      freelist = Number(res[0].values[0][0] || 0);
+    }
+  } catch {
+    freelist = 0;
+  }
+  if (deduped > 0 || freelist >= minFreelistPages) {
+    try {
+      queueDb.run('VACUUM');
+    } catch {
+      // ignore VACUUM failure if memory-constrained
+    }
+    persistQueueDb();
+    return true;
+  }
+  return false;
 }
 
 export function enqueueQueueItem(item: StoredSyncQueueItem): void {
   if (!queueDb) return;
-  queueDb.run(
-    `INSERT OR REPLACE INTO sync_queue
-      (id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      item.id,
-      item.entity_type,
-      item.entity_id,
-      item.operation,
-      JSON.stringify(item.payload || {}),
-      item.status,
-      item.attempts,
-      item.last_error,
-      item.created_at,
-      item.synced_at,
-    ]
-  );
-  pruneSyncedHistory(queueDb, 200);
+  queueDb.run('BEGIN TRANSACTION');
+  try {
+    // Replace any existing pending/failed row for the same entity to prevent duplicates
+    queueDb.run(
+      `DELETE FROM sync_queue
+       WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')`,
+      [item.entity_type, item.entity_id]
+    );
+    queueDb.run(
+      `INSERT OR REPLACE INTO sync_queue
+        (id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        item.id,
+        item.entity_type,
+        item.entity_id,
+        item.operation,
+        JSON.stringify(item.payload || {}),
+        item.status,
+        item.attempts,
+        item.last_error,
+        item.created_at,
+        item.synced_at,
+      ]
+    );
+    pruneSyncedHistory(queueDb, 200);
+    queueDb.run('COMMIT');
+  } catch (err) {
+    queueDb.run('ROLLBACK');
+    throw err;
+  }
   persistQueueDb();
 }
 
@@ -268,19 +353,30 @@ export function enqueueQueueItemsBatch(
   onBatchFlushed?: (done: number, total: number) => void
 ): number {
   if (!queueDb || items.length === 0) return 0;
+  // Deduplicate incoming array first so only the latest state per entity is stored
+  const dedupedMap = new Map<string, StoredSyncQueueItem>();
+  for (const item of items) {
+    dedupedMap.set(`${item.entity_type}\0${item.entity_id}`, item);
+  }
+  const uniqueItems = [...dedupedMap.values()];
   const size = Math.max(100, Math.min(QUEUE_BATCH_SIZE, Math.floor(batchSize)));
   let processed = 0;
 
-  for (let offset = 0; offset < items.length; offset += size) {
-    const chunk = items.slice(offset, offset + size);
+  for (let offset = 0; offset < uniqueItems.length; offset += size) {
+    const chunk = uniqueItems.slice(offset, offset + size);
     queueDb.run('BEGIN TRANSACTION');
     try {
+      const delStmt = queueDb.prepare(
+        `DELETE FROM sync_queue
+         WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')`
+      );
       const stmt = queueDb.prepare(
         `INSERT OR REPLACE INTO sync_queue
           (id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const item of chunk) {
+        delStmt.run([item.entity_type, item.entity_id]);
         stmt.run([
           item.id,
           item.entity_type,
@@ -294,6 +390,7 @@ export function enqueueQueueItemsBatch(
           item.synced_at,
         ]);
       }
+      delStmt.free();
       stmt.free();
       pruneSyncedHistory(queueDb, 200);
       queueDb.run('COMMIT');
@@ -303,7 +400,7 @@ export function enqueueQueueItemsBatch(
     }
     persistQueueDb();
     processed += chunk.length;
-    onBatchFlushed?.(processed, items.length);
+    onBatchFlushed?.(processed, uniqueItems.length);
   }
 
   return processed;
@@ -444,7 +541,7 @@ export function listAllPendingOrFailedQueue(): StoredSyncQueueItem[] {
   return parseStoredQueueRows(res);
 }
 
-export function markQueueBatchSynced(ids: string[], syncedAt: string): void {
+export function markQueueBatchSynced(ids: string[], syncedAt: string, flush = true): void {
   if (!queueDb || ids.length === 0) return;
   queueDb.run('BEGIN TRANSACTION');
   try {
@@ -463,10 +560,10 @@ export function markQueueBatchSynced(ids: string[], syncedAt: string): void {
     queueDb.run('ROLLBACK');
     throw err;
   }
-  persistQueueDb();
+  if (flush) persistQueueDb();
 }
 
-export function markQueueBatchFailed(ids: string[], errorText: string): void {
+export function markQueueBatchFailed(ids: string[], errorText: string, flush = true): void {
   if (!queueDb || ids.length === 0) return;
   const cleanErr = errorText.slice(0, 240);
   queueDb.run('BEGIN TRANSACTION');
@@ -485,7 +582,7 @@ export function markQueueBatchFailed(ids: string[], errorText: string): void {
     queueDb.run('ROLLBACK');
     throw err;
   }
-  persistQueueDb();
+  if (flush) persistQueueDb();
 }
 
 export function markAllActiveQueueSynced(syncedAt: string): void {
@@ -496,7 +593,14 @@ export function markAllActiveQueueSynced(syncedAt: string): void {
      WHERE status IN ('pending', 'failed')`,
     [syncedAt]
   );
-  pruneSyncedHistory(queueDb, 200);
+  const removed = pruneSyncedHistory(queueDb, 200);
+  if (removed > 0) {
+    try {
+      queueDb.run('VACUUM');
+    } catch {
+      // ignore VACUUM failure
+    }
+  }
   persistQueueDb();
 }
 
@@ -504,6 +608,11 @@ export function clearAllQueue(): number {
   if (!queueDb) return 0;
   const before = getQueueCounts().total_count;
   queueDb.run('DELETE FROM sync_queue');
+  try {
+    queueDb.run('VACUUM');
+  } catch {
+    // ignore VACUUM failure
+  }
   persistQueueDb();
   return before;
 }

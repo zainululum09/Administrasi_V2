@@ -314,6 +314,19 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
         </div>
       )}
 
+      {status && status.pending_count + status.failed_count >= 2000 && canConfigure && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <div className="font-semibold">
+            Antrean sinkronisasi sangat besar ({(status.pending_count + status.failed_count).toLocaleString('id-ID')} baris)
+          </div>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900">
+            Untuk hasil lebih cepat dan langsung mengecilkan ukuran <code>sync_queue.sqlite</code>, disarankan klik{' '}
+            <strong>Backup Penuh ke Cloud</strong> (membaca langsung dari database utama <code>kassekolah.sqlite</code> lalu
+            merapikan &amp; <code>VACUUM</code> file antrean secara otomatis setelah selesai).
+          </p>
+        </div>
+      )}
+
       {/* Action buttons */}
       <div className="flex flex-wrap items-center gap-2.5">
         <button

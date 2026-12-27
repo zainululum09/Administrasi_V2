@@ -918,15 +918,21 @@ export function LegacyMigrationPanel({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={enqueueCloud}
-                onChange={(e) => setEnqueueCloud(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-              />
-              Masukkan hasil migrasi ke antrean sinkronisasi cloud aaPanel
-            </label>
+            <div className="space-y-0.5">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={enqueueCloud}
+                  onChange={(e) => setEnqueueCloud(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                Masukkan hasil migrasi ke antrean sinkronisasi cloud aaPanel
+              </label>
+              <p className="pl-6 text-[11px] text-slate-500">
+                Untuk migrasi awal ribuan baris, disarankan <strong>tidak dicentang</strong> lalu gunakan{' '}
+                <strong>Backup Penuh ke Cloud</strong> agar <code>sync_queue.sqlite</code> tetap ringan.
+              </p>
+            </div>
 
             <button
               type="button"
