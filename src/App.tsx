@@ -1024,6 +1024,11 @@ export default function App() {
                 <SyncView
                   canConfigure={canConfigSync}
                   onStatusChange={(s) => setSyncStatus(s)}
+                  onOpenSyncModal={
+                    isHeavySyncMode && heavySyncModalMode !== 'open'
+                      ? () => setHeavySyncModalMode('open')
+                      : undefined
+                  }
                 />
               )}
               {activePage === 'settings' && (

@@ -9,6 +9,7 @@ import {
   HardDrive,
   KeyRound,
   Loader2,
+  Maximize2,
   Pause,
   Play,
   RefreshCw,
@@ -22,9 +23,10 @@ import { INTERVAL_LABELS, type IntervalMode, type SyncStatus } from '../types';
 interface SyncViewProps {
   canConfigure: boolean;
   onStatusChange: (status: SyncStatus) => void;
+  onOpenSyncModal?: () => void;
 }
 
-export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
+export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: SyncViewProps) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [endpointUrl, setEndpointUrl] = useState('');
   const [apiToken, setApiToken] = useState('');
@@ -340,6 +342,16 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
                 >
                   {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
                   {isPaused ? 'Lanjutkan' : 'Jeda'}
+                </button>
+              )}
+              {onOpenSyncModal && (
+                <button
+                  type="button"
+                  onClick={onOpenSyncModal}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  Tampilkan Jendela
                 </button>
               )}
             </div>
