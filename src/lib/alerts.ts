@@ -77,3 +77,41 @@ export async function confirmDialog(options: {
   });
   return result.isConfirmed;
 }
+
+export async function promptVoidReasonDialog(options: {
+  title: string;
+  text: string;
+  confirmText?: string;
+}): Promise<string | null> {
+  const result = await Swal.fire({
+    icon: 'warning',
+    title: options.title,
+    text: options.text,
+    input: 'textarea',
+    inputLabel: 'Alasan pembatalan (wajib diisi, tercatat di Audit Log)',
+    inputPlaceholder: 'Contoh: Salah nominal, salah pilih bulan SPP, salah siswa, atau dobel input...',
+    inputAttributes: {
+      maxlength: '200',
+      rows: '3',
+    },
+    showCancelButton: true,
+    confirmButtonText: options.confirmText || 'Ya, Batalkan',
+    cancelButtonText: 'Batal',
+    confirmButtonColor: '#e11d48',
+    cancelButtonColor: '#64748b',
+    reverseButtons: true,
+    focusCancel: false,
+    customClass: {
+      popup: 'ks-swal-popup',
+    },
+    inputValidator: (value) => {
+      const trimmed = (value || '').trim();
+      if (trimmed.length < 3) {
+        return 'Alasan pembatalan wajib diisi minimal 3 karakter.';
+      }
+      return null;
+    },
+  });
+  if (!result.isConfirmed) return null;
+  return String(result.value || '').trim();
+}

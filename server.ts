@@ -1915,17 +1915,98 @@ app.get('/api/pembayaran/receipt-item/:id', requireAuth, (req, res) => {
   res.json(receipt);
 });
 
+const voidPaymentReasonSchema = z.object({
+  reason: z.string().trim().min(3, 'Alasan pembatalan minimal 3 karakter.').max(200, 'Alasan maksimal 200 karakter.'),
+});
+
+function getServerTodayYmd(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function canRoleVoidDate(role: UserRole, tanggal: string): boolean {
+  if (role === 'superadmin' || role === 'admin') return true;
+  if (role === 'bendahara') {
+    return tanggal.slice(0, 10) === getServerTodayYmd();
+  }
+  return false;
+}
+
+app.delete('/api/pembayaran/receipt/:kode', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (req, res) => {
+  const rawReason = req.body?.reason ?? req.query?.reason ?? '';
+  const parsedReason = voidPaymentReasonSchema.safeParse({ reason: String(rawReason) });
+  if (!parsedReason.success) {
+    res.status(400).json({ error: parsedReason.error.issues[0]?.message || 'Alasan pembatalan wajib diisi.' });
+    return;
+  }
+  const db = getDb();
+  const kode = String(req.params.kode || '').trim();
+  const rows = db.pembayaran.filter((p) => !p.deleted_at && p.kode_transaksi === kode);
+  if (rows.length === 0) {
+    res.status(404).json({ error: 'Kwitansi tidak ditemukan atau sudah dibatalkan.' });
+    return;
+  }
+  if (rows.some((r) => !canRoleVoidDate(req.auth!.role, r.tanggal))) {
+    res.status(403).json({
+      error: 'Bendahara hanya dapat membatalkan transaksi hari ini. Hubungi Admin atau Super Admin untuk transaksi tanggal sebelumnya.',
+    });
+    return;
+  }
+  const ts = new Date().toISOString();
+  const total = rows.reduce((sum, r) => sum + r.nominal, 0);
+  const entries: SyncBatchEntry[] = [];
+  for (const row of rows) {
+    row.deleted_at = ts;
+    row.updated_at = ts;
+    entries.push({
+      entityType: 'pembayaran',
+      entityId: row.id,
+      operation: 'delete',
+      payload: row as unknown as Record<string, unknown>,
+    });
+  }
+  enqueueSyncBatch(entries, 2000);
+  writeAudit(
+    req.auth!,
+    'DELETE',
+    'pembayaran',
+    `Membatalkan kwitansi ${kode} (${rows.length} item, total Rp ${total.toLocaleString('id-ID')}) · Alasan: ${parsedReason.data.reason}`
+  );
+  saveDb();
+  res.json({ ok: true, voided_count: rows.length });
+});
+
 app.delete('/api/pembayaran/:id', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (req, res) => {
+  const rawReason = req.body?.reason ?? req.query?.reason ?? '';
+  const parsedReason = voidPaymentReasonSchema.safeParse({ reason: String(rawReason) });
+  if (!parsedReason.success) {
+    res.status(400).json({ error: parsedReason.error.issues[0]?.message || 'Alasan pembatalan wajib diisi.' });
+    return;
+  }
   const db = getDb();
   const row = db.pembayaran.find((p) => p.id === req.params.id && !p.deleted_at);
   if (!row) {
     res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
     return;
   }
+  if (!canRoleVoidDate(req.auth!.role, row.tanggal)) {
+    res.status(403).json({
+      error: 'Bendahara hanya dapat membatalkan transaksi hari ini. Hubungi Admin atau Super Admin untuk transaksi tanggal sebelumnya.',
+    });
+    return;
+  }
   row.deleted_at = new Date().toISOString();
   row.updated_at = row.deleted_at;
   enqueueSync('pembayaran', row.id, 'delete', row as unknown as Record<string, unknown>);
-  writeAudit(req.auth!, 'DELETE', 'pembayaran', `Membatalkan ${row.kode_transaksi} (${row.jenis}) Rp ${row.nominal}`);
+  writeAudit(
+    req.auth!,
+    'DELETE',
+    'pembayaran',
+    `Membatalkan ${row.kode_transaksi} (${row.jenis}) Rp ${row.nominal.toLocaleString('id-ID')} · Alasan: ${parsedReason.data.reason}`
+  );
   saveDb();
   res.json({ ok: true });
 });

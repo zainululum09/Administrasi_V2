@@ -956,6 +956,7 @@ export default function App() {
               {activePage === 'kasir' && canPay && (
                 <KasirView
                   master={master}
+                  userRole={user.role}
                   onPaymentComplete={openReceipt}
                   onSyncPendingChanged={() => void refreshSyncStatus()}
                 />

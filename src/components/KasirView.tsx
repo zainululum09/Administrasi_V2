@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Check, Clock, Plus, Printer, Search, Trash2 } from 'lucide-react';
-import { notifyError, notifySuccess } from '../lib/alerts';
+import { notifyError, notifySuccess, promptVoidReasonDialog } from '../lib/alerts';
 import { IS_PROD, apiFetch, formatAngka, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
-import type { LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa } from '../types';
+import type { LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa, UserRole } from '../types';
 
 interface CartItem {
   key: string;
@@ -16,11 +16,12 @@ interface CartItem {
 
 interface KasirViewProps {
   master: MasterData;
+  userRole: UserRole;
   onPaymentComplete: (receipt: ReceiptData) => void;
   onSyncPendingChanged: () => void;
 }
 
-export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: KasirViewProps) {
+export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingChanged }: KasirViewProps) {
   const defaultTa = master.tahun_ajaran.find((t) => t.is_active)?.id || master.tahun_ajaran[0]?.id || 'TH2627';
   const [searchQuery, setSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState<Siswa[]>([]);
@@ -235,6 +236,71 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
       onPaymentComplete(rec);
     } catch (err) {
       setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat detail transaksi.' });
+    }
+  };
+
+  const canVoidDate = (tgl: string): boolean => {
+    if (userRole === 'superadmin' || userRole === 'admin') return true;
+    if (userRole === 'bendahara') {
+      return tgl.slice(0, 10) === todayIsoDate();
+    }
+    return false;
+  };
+
+  const handleVoidItem = async (item: Pembayaran) => {
+    const label = item.jenis === 'SPP' && item.bulan_nama ? `SPP ${item.bulan_nama}` : item.jenis_nama || item.jenis;
+    const reason = await promptVoidReasonDialog({
+      title: 'Batalkan Transaksi?',
+      text: `${item.kode_transaksi} · ${label} (${formatRupiah(item.nominal)}). Data tetap tersimpan sebagai arsip pembatalan (soft-delete).`,
+      confirmText: 'Ya, Batalkan',
+    });
+    if (!reason) return;
+    setMessage(null);
+    try {
+      await apiFetch(`/api/pembayaran/${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ reason }),
+      });
+      notifySuccess('Transaksi dibatalkan', `${item.kode_transaksi} · ${label}`);
+      setMessage({ type: 'ok', text: `Transaksi ${item.kode_transaksi} (${label}) dibatalkan. Alasan: ${reason}` });
+      await Promise.all([
+        selectedSiswa ? loadStudent(selectedSiswa.nis, tahunAjaran) : Promise.resolve(),
+        loadLastTransactions(),
+      ]);
+      onSyncPendingChanged();
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Gagal membatalkan transaksi.';
+      setMessage({ type: 'err', text });
+      notifyError('Gagal membatalkan transaksi', text);
+    }
+  };
+
+  const handleVoidReceipt = async (tx: LastTransactionSummary) => {
+    const reason = await promptVoidReasonDialog({
+      title: 'Batalkan Kwitansi?',
+      text: `${tx.kode_transaksi} · ${tx.siswa_nama} (${formatRupiah(tx.total)}, ${tx.item_count} item). Data tetap tersimpan sebagai arsip pembatalan dan nomor struk tidak dipakai ulang.`,
+      confirmText: 'Ya, Batalkan Kwitansi',
+    });
+    if (!reason) return;
+    setMessage(null);
+    try {
+      await apiFetch(`/api/pembayaran/receipt/${encodeURIComponent(tx.kode_transaksi)}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ reason }),
+      });
+      notifySuccess('Kwitansi dibatalkan', tx.kode_transaksi);
+      setMessage({ type: 'ok', text: `Kwitansi ${tx.kode_transaksi} dibatalkan. Alasan: ${reason}` });
+      await Promise.all([
+        selectedSiswa && selectedSiswa.nis === tx.nis
+          ? loadStudent(selectedSiswa.nis, tahunAjaran)
+          : Promise.resolve(),
+        loadLastTransactions(),
+      ]);
+      onSyncPendingChanged();
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Gagal membatalkan kwitansi.';
+      setMessage({ type: 'err', text });
+      notifyError('Gagal membatalkan kwitansi', text);
     }
   };
 
@@ -502,7 +568,7 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                         <th className="px-4 py-2.5">No. Struk</th>
                         <th className="px-4 py-2.5">Pos</th>
                         <th className="px-4 py-2.5 text-right">Nominal</th>
-                        <th className="px-4 py-2.5 text-right">Cetak</th>
+                        <th className="px-4 py-2.5 text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -546,6 +612,20 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                                 >
                                   <Printer className="h-3 w-3" />
                                   Detail
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canVoidDate(h.tanggal)}
+                                  title={
+                                    canVoidDate(h.tanggal)
+                                      ? 'Batalkan transaksi ini (soft-delete + alasan wajib)'
+                                      : 'Bendahara hanya dapat membatalkan transaksi hari ini. Hubungi Admin/Super Admin.'
+                                  }
+                                  onClick={() => void handleVoidItem(h)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50/70 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  Batalkan
                                 </button>
                               </div>
                             </td>
@@ -645,7 +725,7 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                 <th className="px-4 py-2.5">Siswa</th>
                 <th className="px-4 py-2.5">Rincian</th>
                 <th className="px-4 py-2.5 text-right">Total</th>
-                <th className="px-5 py-2.5 text-right">Cetak</th>
+                <th className="px-5 py-2.5 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -687,14 +767,30 @@ export function KasirView({ master, onPaymentComplete, onSyncPendingChanged }: K
                       {formatRupiah(tx.total)}
                     </td>
                     <td className="whitespace-nowrap px-5 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => void handleReprint(tx.kode_transaksi)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-semibold text-indigo-700 shadow-xs transition-colors duration-150 hover:border-indigo-300 hover:bg-indigo-100"
-                      >
-                        <Printer className="h-3.5 w-3.5" />
-                        80mm
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleReprint(tx.kode_transaksi)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-semibold text-indigo-700 shadow-xs transition-colors duration-150 hover:border-indigo-300 hover:bg-indigo-100"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          80mm
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canVoidDate(tx.tanggal)}
+                          title={
+                            canVoidDate(tx.tanggal)
+                              ? 'Batalkan seluruh item dalam kwitansi ini (wajib alasan)'
+                              : 'Bendahara hanya dapat membatalkan transaksi hari ini. Hubungi Admin/Super Admin.'
+                          }
+                          onClick={() => void handleVoidReceipt(tx)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-semibold text-rose-700 shadow-xs transition-colors duration-150 hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Batalkan
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
