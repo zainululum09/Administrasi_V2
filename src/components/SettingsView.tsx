@@ -30,6 +30,7 @@ interface SettingsViewProps {
   onTabChange?: (tab: SettingsTab) => void;
   hideTabs?: boolean;
   onMasterUpdated: () => void;
+  onMigratingChange?: (busy: boolean) => void;
 }
 
 export function SettingsView({
@@ -39,6 +40,7 @@ export function SettingsView({
   onTabChange,
   hideTabs = false,
   onMasterUpdated,
+  onMigratingChange,
 }: SettingsViewProps) {
   const isSuperAdmin = currentUser.role === 'superadmin';
   const canManageUsers = currentUser.role === 'superadmin' || currentUser.role === 'admin';
@@ -1020,7 +1022,11 @@ export function SettingsView({
       )}
 
       {tab === 'migrasi' && isSuperAdmin && (
-        <LegacyMigrationPanel jenjangList={master.jenjang} onImported={onMasterUpdated} />
+        <LegacyMigrationPanel
+          jenjangList={master.jenjang}
+          onImported={onMasterUpdated}
+          onImportingChange={onMigratingChange}
+        />
       )}
 
       {tab === 'optimasi' && isSuperAdmin && (

@@ -42,9 +42,11 @@ Jalankan `Hentikan Server KasSekolah` dari Start Menu (atau `packaging\windows\s
 - Sidebar tetap (fixed) berwarna dengan submenu lipat untuk **Arus Kas**, **Laporan**, dan **Pengaturan**.
 - Nama aplikasi dapat diubah dari **Pengaturan → Profil & Logo**.
 - Sesi login bertahan saat reload (`F5`) menggunakan cookie `HttpOnly`.
-- Tombol **Impor Excel Siswa** dan **Impor Excel Kelas** terpisah jelas beserta **Template Excel (.xlsx)** dan **Ekspor Excel**.
-- Sinkronisasi cloud dengan **live update antrean, progress bar, dan indikator spinner**.
-- Dukungan migrasi data lama (`id_kelas | kelas`) & filter jenjang/angkatan.
+- Tombol **Impor Excel Siswa** dan **Impor Excel Kelas** terpisah jelas beserta **Template Excel (.xlsx)**, **Export Mapping Kelas dengan dropdown asli (Kelas & TA >= aktif)**, dan **Ekspor Excel**.
+- Tab **Kelas** di **Data Master** (CRUD nama kelas independen dari Tahun Ajaran).
+- Menu **Optimasi & Arsip** (khusus Super Admin): statistik SQLite, `VACUUM`, dan arsip/pulihkan per Tahun Ajaran (`data/archives/`).
+- Sinkronisasi cloud dengan **banner peringatan tetap, modal overlay untuk snapshot/restore, konfirmasi tutup tab (`beforeunload`), live update antrean, dan progress bar**.
+- Migrasi data lama (`id_kelas | kelas`), filter jenjang/angkatan, serta **modal overlay progres *real-time* + checklist tabel** yang tidak bisa ditutup selama berjalan.
 
 ## Catatan Printer Thermal 80mm
 - Pasang driver printer thermal 80mm di Windows dan atur ukuran kertas ke `80mm x 297mm` (atau roll).

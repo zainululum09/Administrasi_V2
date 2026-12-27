@@ -1,12 +1,15 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Database,
   FileCode2,
   Filter,
   Loader2,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Upload,
 } from 'lucide-react';
@@ -83,12 +86,44 @@ const TARGET_OPTIONS: Array<{ value: LegacyTargetTable; label: string; note: str
 const TARGET_LABEL_MAP = new Map<string, string>(TARGET_OPTIONS.map((t) => [t.value, t.label]));
 const TARGET_NOTE_MAP = new Map<string, string>(TARGET_OPTIONS.map((t) => [t.value, t.note]));
 
+interface LegacyProgressTableItem {
+  name: string;
+  target: string;
+  status: 'pending' | 'active' | 'done';
+  rows?: number;
+}
+
+interface LegacyProgressResponse {
+  active: boolean;
+  phase: 'idle' | 'connecting' | 'downloading' | 'parsing' | 'importing' | 'saving' | 'done' | 'error';
+  source: 'phpmyadmin' | 'dump' | null;
+  current_table: string | null;
+  current_target: string | null;
+  done_tables: number;
+  total_tables: number;
+  percent: number;
+  started_at: string | null;
+  message: string;
+  tables: LegacyProgressTableItem[];
+}
+
+function formatElapsed(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 interface LegacyMigrationPanelProps {
   onImported: () => void;
   jenjangList?: Jenjang[];
+  onImportingChange?: (busy: boolean) => void;
 }
 
-export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMigrationPanelProps) {
+export function LegacyMigrationPanel({
+  onImported,
+  jenjangList = [],
+  onImportingChange,
+}: LegacyMigrationPanelProps) {
   const [mode, setMode] = useState<'phpmyadmin' | 'dump'>('phpmyadmin');
 
   // Transient phpMyAdmin credentials (held only in React state, never persisted!)
@@ -118,8 +153,62 @@ export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMig
 
   const [inspecting, setInspecting] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState<LegacyProgressResponse | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<LegacyImportResult | null>(null);
+
+  // Notify parent App when migration/inspection is active
+  useEffect(() => {
+    onImportingChange?.(importing || inspecting);
+  }, [importing, inspecting, onImportingChange]);
+
+  useEffect(() => {
+    return () => {
+      onImportingChange?.(false);
+    };
+  }, [onImportingChange]);
+
+  // Warn user before closing/refreshing tab during inspection or migration
+  useEffect(() => {
+    if (!importing && !inspecting) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [importing, inspecting]);
+
+  // Poll real server progress & tick elapsed timer while importing
+  useEffect(() => {
+    if (!importing) return;
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+
+    let cancelled = false;
+    const fetchProgress = async () => {
+      try {
+        const res = await apiFetch<LegacyProgressResponse>('/api/legacy/progress');
+        if (!cancelled) setProgress(res);
+      } catch {
+        // ignore transient poll hiccup while server is busy parsing
+      }
+    };
+    void fetchProgress();
+    const poller = window.setInterval(() => {
+      void fetchProgress();
+    }, 700);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.clearInterval(poller);
+    };
+  }, [importing]);
 
   const applyDiscoveredTables = (tables: DiscoveredTable[]) => {
     setTableRows(
@@ -350,6 +439,27 @@ export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMig
 
     setError(null);
     setResult(null);
+    setProgress({
+      active: true,
+      phase: mode === 'phpmyadmin' ? 'connecting' : 'parsing',
+      source: mode,
+      current_table: null,
+      current_target: null,
+      done_tables: 0,
+      total_tables: selectedMappings.length,
+      percent: mode === 'phpmyadmin' ? 5 : 10,
+      started_at: new Date().toISOString(),
+      message:
+        mode === 'phpmyadmin'
+          ? 'Menghubungkan ke server phpMyAdmin...'
+          : 'Mengirim & membaca file dump...',
+      tables: selectedMappings.map((r) => ({
+        name: r.name,
+        target: r.target,
+        status: 'pending',
+        rows: r.row_count ?? undefined,
+      })),
+    });
     setImporting(true);
     try {
       const mappings = selectedMappings.map((r) => ({ name: r.name, target: r.target }));
@@ -894,6 +1004,134 @@ export function LegacyMigrationPanel({ onImported, jenjangList = [] }: LegacyMig
           )}
         </div>
       )}
+
+      {/* Non-dismissible Migration Progress Overlay Modal */}
+      {importing &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="no-print ks-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="migration-modal-title"
+          >
+            <div className="ks-modal-enter w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+              <div className="border-b border-slate-100 bg-indigo-50/70 px-5 py-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="migration-modal-title" className="text-sm font-bold text-slate-900">
+                      Proses Migrasi Sedang Berjalan
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      {mode === 'phpmyadmin'
+                        ? 'Menarik & menyesuaikan data langsung dari phpMyAdmin'
+                        : 'Membaca & menyesuaikan data dari file dump'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4 p-5">
+                {/* Warning Alert */}
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-950">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div>
+                    <div className="font-bold">Jangan tutup browser atau matikan komputer!</div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90">
+                      Biarkan halaman ini tetap terbuka dan jangan di-refresh sampai seluruh proses migrasi selesai
+                      agar data tersimpan dengan utuh.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Progress Bar & Stats */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-medium text-slate-700">
+                      {progress?.message || 'Menyiapkan proses migrasi...'}
+                    </span>
+                    <span className="shrink-0 font-mono font-bold tabular-nums text-indigo-700">
+                      {progress && progress.percent > 0 ? `${progress.percent}%` : '...'}
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    {progress && progress.percent > 0 && progress.phase !== 'connecting' && progress.phase !== 'downloading' ? (
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500 transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.max(4, progress.percent))}%` }}
+                      />
+                    ) : (
+                      <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500" />
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span className="tabular-nums">
+                      Tabel selesai:{' '}
+                      <strong className="text-slate-800">
+                        {progress?.done_tables ?? 0} / {progress?.total_tables || selectedMappings.length}
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                      <Clock className="h-3 w-3" />
+                      {formatElapsed(elapsedSec)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Table Checklist */}
+                <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                  {(progress?.tables && progress.tables.length > 0
+                    ? progress.tables
+                    : selectedMappings.map((r) => ({
+                        name: r.name,
+                        target: r.target,
+                        status: 'pending' as const,
+                        rows: r.row_count ?? undefined,
+                      }))
+                  ).map((tbl) => (
+                    <div
+                      key={tbl.name}
+                      className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
+                        tbl.status === 'active'
+                          ? 'bg-indigo-100/80 font-semibold text-indigo-950'
+                          : tbl.status === 'done'
+                            ? 'bg-white text-slate-700'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        {tbl.status === 'done' ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        ) : tbl.status === 'active' ? (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
+                        ) : (
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300 bg-white" />
+                        )}
+                        <span className="truncate font-mono">{tbl.name}</span>
+                        <span className="hidden truncate text-[10px] text-slate-400 sm:inline">
+                          → {TARGET_LABEL_MAP.get(tbl.target) || tbl.target}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-medium tabular-nums">
+                        {tbl.status === 'done'
+                          ? 'Selesai'
+                          : tbl.status === 'active'
+                            ? 'Diproses...'
+                            : typeof tbl.rows === 'number'
+                              ? `${tbl.rows.toLocaleString('id-ID')} baris`
+                              : 'Menunggu'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -501,13 +501,15 @@ export async function inspectPhpMyAdminTables(creds: PmaCredentials): Promise<{
 
 export async function exportTablesFromPhpMyAdmin(
   creds: PmaCredentials,
-  tableNames: string[]
+  tableNames: string[],
+  onPhase?: (message: string) => void
 ): Promise<{ format: 'sql' | 'json'; content: string }> {
   const validTables = tableNames.filter((t) => SAFE_IDENT_RE.test(t));
   if (validTables.length === 0) {
     throw new Error('Tidak ada nama tabel valid yang dipilih.');
   }
 
+  onPhase?.('Menghubungkan ke server phpMyAdmin...');
   const ctx = await openPmaSession(creds);
   const dbName = creds.db_name.trim();
   const dbEnc = encodeURIComponent(dbName);
@@ -546,6 +548,7 @@ export async function exportTablesFromPhpMyAdmin(
     ? `${ctx.baseUrl}/index.php?route=/export`
     : `${ctx.baseUrl}/export.php`;
 
+  onPhase?.(`Mengunduh ${validTables.length} tabel dari phpMyAdmin (format SQL)...`);
   const expResp = await pmaFetch(postUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -561,6 +564,7 @@ export async function exportTablesFromPhpMyAdmin(
   }
 
   // Fallback: try JSON export format
+  onPhase?.('Format SQL kosong, mencoba unduh dalam format JSON...');
   params.set('what', 'json');
   const jsonResp = await pmaFetch(postUrl, {
     method: 'POST',
@@ -1073,14 +1077,28 @@ export function extractSiswaFilterOptions(
 }
 
 // ---------- Normalization & Import Engine ----------
-export function normalizeAndImportTables(
+export interface LegacyImportProgressEvent {
+  phase: 'importing' | 'saving';
+  table?: string;
+  target?: Exclude<LegacyTargetTable, 'skip'>;
+  status?: 'active' | 'done';
+  rows?: number;
+  done_tables: number;
+  total_tables: number;
+  message: string;
+}
+
+const yieldEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+export async function normalizeAndImportTables(
   parsedMap: ParsedDumpMap,
   mappings: LegacyImportMappingItem[],
   source: 'phpmyadmin' | 'dump',
   actor: { userId: string; username: string; namaLengkap: string; role: UserRole },
   enqueueForCloud = false,
-  siswaFilter?: SiswaImportFilter
-): LegacyImportResult {
+  siswaFilter?: SiswaImportFilter,
+  onProgress?: (event: LegacyImportProgressEvent) => void
+): Promise<LegacyImportResult> {
   const db = getDb();
   const ts = new Date().toISOString();
   const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || 'TH2627';
@@ -1218,13 +1236,40 @@ export function normalizeAndImportTables(
     return rank(a.target) - rank(b.target);
   });
 
+  const totalTables = orderedMappings.filter((m) => m.target !== 'skip').length;
+  let doneTables = 0;
+
   for (const item of orderedMappings) {
     if (item.target === 'skip') continue;
     const rows = getTableRows(parsedMap, item.name);
     if (!rows) {
       warnings.push(`Tabel "${item.name}" tidak ditemukan dalam hasil ekspor.`);
+      doneTables++;
+      onProgress?.({
+        phase: 'importing',
+        table: item.name,
+        target: item.target,
+        status: 'done',
+        rows: 0,
+        done_tables: doneTables,
+        total_tables: totalTables,
+        message: `Tabel ${item.name} dilewati (tidak ditemukan dalam ekspor)`,
+      });
+      await yieldEventLoop();
       continue;
     }
+
+    onProgress?.({
+      phase: 'importing',
+      table: item.name,
+      target: item.target,
+      status: 'active',
+      rows: rows.length,
+      done_tables: doneTables,
+      total_tables: totalTables,
+      message: `Memproses tabel ${item.name} (${rows.length.toLocaleString('id-ID')} baris)...`,
+    });
+    await yieldEventLoop();
 
     const summary: LegacyImportTableSummary = {
       source_table: item.name,
@@ -1626,7 +1671,27 @@ export function normalizeAndImportTables(
     totalUpdated += summary.updated;
     totalSkipped += summary.skipped;
     summaries.push(summary);
+    doneTables++;
+    onProgress?.({
+      phase: 'importing',
+      table: item.name,
+      target: item.target,
+      status: 'done',
+      rows: rows.length,
+      done_tables: doneTables,
+      total_tables: totalTables,
+      message: `Selesai ${item.name} (+${summary.inserted} baru, ~${summary.updated} perbarui)`,
+    });
+    await yieldEventLoop();
   }
+
+  onProgress?.({
+    phase: 'saving',
+    done_tables: totalTables,
+    total_tables: totalTables,
+    message: 'Menyimpan perubahan ke database SQLite...',
+  });
+  await yieldEventLoop();
 
   // Record audit log WITHOUT storing any URL/username/password!
   const tableSummaryTxt = summaries

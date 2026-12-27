@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -15,6 +16,7 @@ import {
   Menu,
   RefreshCw,
   Settings,
+  ShieldAlert,
   SlidersHorizontal,
   Trash2,
   UserCog,
@@ -113,6 +115,7 @@ export default function App() {
   const [browserOnline, setBrowserOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [isMigrating, setIsMigrating] = useState(false);
 
   // Print mount state
   const [receiptModal, setReceiptModal] = useState<ReceiptData | null>(null);
@@ -255,6 +258,18 @@ export default function App() {
     return () => clearInterval(t);
   }, [user, isActivelySyncing, refreshSyncStatus]);
 
+  // Warn before closing tab/browser or refreshing during manual/auto sync or migration
+  useEffect(() => {
+    if (!isActivelySyncing && !isMigrating) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isActivelySyncing, isMigrating]);
+
   const handleLogout = async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
@@ -368,6 +383,18 @@ export default function App() {
   const progressDone = syncStatus?.progress_done || 0;
   const progressTotal = syncStatus?.progress_total || 0;
   const progressPct = progressTotal > 0 ? Math.min(100, Math.round((progressDone / progressTotal) * 100)) : 0;
+  const isHeavySyncMode =
+    syncStatus?.sync_mode === 'snapshot' || syncStatus?.sync_mode === 'restore';
+  const syncModeLabel =
+    syncStatus?.sync_mode === 'snapshot'
+      ? 'Upload Ulang Snapshot'
+      : syncStatus?.sync_mode === 'restore'
+        ? 'Pemulihan dari Cloud'
+        : syncStatus?.sync_mode === 'pull'
+          ? 'Tarik Data Cloud'
+          : syncStatus?.auto_sync_enabled
+            ? 'Otomatis / Manual'
+            : 'Manual';
 
   const openReceipt = (receipt: ReceiptData) => {
     setPrintTarget({ kind: 'receipt', receipt });
@@ -819,6 +846,54 @@ export default function App() {
             </div>
           </header>
 
+          {/* Persistent warning banner for manual & automatic background sync */}
+          {canViewSync && isActivelySyncing && (
+            <div
+              role="alert"
+              className="no-print border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-amber-950 lg:px-8"
+            >
+              <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                      <span className="font-bold">
+                        Sinkronisasi {syncModeLabel} sedang berjalan — Jangan tutup browser atau matikan komputer sampai selesai.
+                      </span>
+                      <span className="rounded-md bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-amber-950">
+                        {progressTotal > 0 ? `${progressDone}/${progressTotal}` : `sisa ${pendingTotal}`}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-3">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-amber-200/80">
+                        {progressTotal > 0 ? (
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-amber-600 to-indigo-600 transition-all duration-300"
+                            style={{ width: `${Math.max(8, progressPct)}%` }}
+                          />
+                        ) : (
+                          <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-amber-600 to-indigo-600" />
+                        )}
+                      </div>
+                      <span className="hidden max-w-60 truncate text-[11px] text-amber-900/90 sm:inline">
+                        {syncStatus?.progress_message || `Sisa antrean: ${pendingTotal.toLocaleString('id-ID')}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                {activePage !== 'sync' && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('sync')}
+                    className="shrink-0 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                  >
+                    Lihat Detail
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 md:p-6 lg:p-8">
             <div key={pageKey} className="ks-page-enter">
               {activePage === 'dashboard' && user.role === 'siswa' && (
@@ -878,6 +953,7 @@ export default function App() {
                   onTabChange={setSettingsTab}
                   hideTabs
                   onMasterUpdated={() => void refreshMaster()}
+                  onMigratingChange={setIsMigrating}
                 />
               )}
             </div>
@@ -885,41 +961,81 @@ export default function App() {
         </div>
       </div>
 
-      {/* Global floating live background sync indicator (visible outside Sinkronisasi page) */}
-      {canViewSync && activePage !== 'sync' && isActivelySyncing && (
-        <button
-          type="button"
-          onClick={() => setActivePage('sync')}
-          className="no-print ks-modal-enter fixed bottom-5 right-5 z-30 w-72 rounded-2xl border border-indigo-200 bg-white/95 p-3.5 text-left shadow-xl backdrop-blur-md transition-all hover:border-indigo-300 hover:shadow-2xl"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-xs font-semibold text-indigo-900">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
-              Sinkronisasi Berjalan
-            </span>
-            <span className="rounded-md bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-800 tabular-nums">
-              {progressTotal > 0 ? `${progressDone}/${progressTotal}` : `sisa ${pendingTotal}`}
-            </span>
-          </div>
-          <div className="mt-1 truncate text-[11px] text-slate-600">
-            {syncStatus?.progress_message || 'Mengirim antrean ke server aaPanel...'}
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
-            {progressTotal > 0 ? (
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500 transition-all duration-300"
-                style={{ width: `${Math.max(8, progressPct)}%` }}
-              />
-            ) : (
-              <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500" />
-            )}
-          </div>
-          <div className="mt-1.5 flex items-center justify-between text-[10px] font-medium text-slate-500">
-            <span>Sisa antrean: {pendingTotal.toLocaleString('id-ID')}</span>
-            <span className="text-indigo-700">Lihat detail →</span>
-          </div>
-        </button>
-      )}
+      {/* Non-dismissible warning modal overlay for heavy manual sync (snapshot / restore) */}
+      {canViewSync &&
+        isActivelySyncing &&
+        isHeavySyncMode &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="no-print ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="heavy-sync-modal-title"
+          >
+            <div className="ks-modal-enter w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+              <div className="border-b border-slate-100 bg-amber-50/80 px-5 py-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="heavy-sync-modal-title" className="text-sm font-bold text-slate-900">
+                      {syncStatus?.sync_mode === 'snapshot'
+                        ? 'Upload Ulang Snapshot Berjalan'
+                        : 'Pemulihan Data dari Cloud Berjalan'}
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      Proses sinkronisasi penuh ke server aaPanel
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-4 p-5">
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-950">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div>
+                    <div className="font-bold">Jangan tutup browser atau matikan komputer!</div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90">
+                      Biarkan halaman ini terbuka sampai seluruh proses selesai agar data lokal dan cloud tetap selaras.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-medium text-slate-700">
+                      {syncStatus?.progress_message || 'Menyinkronkan seluruh data...'}
+                    </span>
+                    <span className="shrink-0 font-mono font-bold tabular-nums text-indigo-700">
+                      {progressTotal > 0 ? `${progressPct}%` : '...'}
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    {progressTotal > 0 ? (
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-amber-500 to-indigo-600 transition-all duration-300"
+                        style={{ width: `${Math.max(8, progressPct)}%` }}
+                      />
+                    ) : (
+                      <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-amber-500 to-indigo-600" />
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                    <span>
+                      Progres:{' '}
+                      <strong className="text-slate-800">
+                        {progressTotal > 0 ? `${progressDone}/${progressTotal}` : 'Memproses...'}
+                      </strong>
+                    </span>
+                    <span>Sisa antrean: {pendingTotal.toLocaleString('id-ID')}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Receipt Preview Modal */}
       {receiptModal && (

@@ -2823,6 +2823,115 @@ const siswaFilterSchema = z
   .nullable()
   .optional();
 
+type LegacyTableProgressStatus = 'pending' | 'active' | 'done';
+
+interface LegacyProgressState {
+  active: boolean;
+  phase: 'idle' | 'connecting' | 'downloading' | 'parsing' | 'importing' | 'saving' | 'done' | 'error';
+  source: 'phpmyadmin' | 'dump' | null;
+  current_table: string | null;
+  current_target: string | null;
+  done_tables: number;
+  total_tables: number;
+  percent: number;
+  started_at: string | null;
+  message: string;
+  tables: Array<{ name: string; target: string; status: LegacyTableProgressStatus; rows?: number }>;
+}
+
+const createIdleLegacyProgress = (): LegacyProgressState => ({
+  active: false,
+  phase: 'idle',
+  source: null,
+  current_table: null,
+  current_target: null,
+  done_tables: 0,
+  total_tables: 0,
+  percent: 0,
+  started_at: null,
+  message: '',
+  tables: [],
+});
+
+let legacyProgress: LegacyProgressState = createIdleLegacyProgress();
+
+function initLegacyProgress(
+  source: 'phpmyadmin' | 'dump',
+  activeMappings: Array<{ name: string; target: string }>
+) {
+  legacyProgress = {
+    active: true,
+    phase: source === 'phpmyadmin' ? 'connecting' : 'parsing',
+    source,
+    current_table: null,
+    current_target: null,
+    done_tables: 0,
+    total_tables: activeMappings.length,
+    percent: source === 'phpmyadmin' ? 5 : 10,
+    started_at: new Date().toISOString(),
+    message:
+      source === 'phpmyadmin'
+        ? 'Menghubungkan ke server phpMyAdmin...'
+        : 'Membaca & menganalisis file dump...',
+    tables: activeMappings.map((m) => ({
+      name: m.name,
+      target: m.target,
+      status: 'pending',
+    })),
+  };
+}
+
+function updateLegacyProgressFromImporter(evt: {
+  phase: 'importing' | 'saving';
+  table?: string;
+  target?: string;
+  status?: 'active' | 'done';
+  rows?: number;
+  done_tables: number;
+  total_tables: number;
+  message: string;
+}) {
+  const total = Math.max(1, evt.total_tables);
+  if (evt.phase === 'saving') {
+    legacyProgress = {
+      ...legacyProgress,
+      phase: 'saving',
+      current_table: null,
+      current_target: null,
+      done_tables: evt.total_tables,
+      total_tables: evt.total_tables,
+      percent: 94,
+      message: evt.message,
+    };
+    return;
+  }
+  const importRatio = evt.done_tables / total;
+  const pct = Math.min(92, Math.max(25, Math.round(25 + importRatio * 67)));
+  legacyProgress = {
+    ...legacyProgress,
+    phase: 'importing',
+    current_table: evt.status === 'active' ? evt.table || null : legacyProgress.current_table,
+    current_target: evt.status === 'active' ? evt.target || null : legacyProgress.current_target,
+    done_tables: evt.done_tables,
+    total_tables: evt.total_tables,
+    percent: pct,
+    message: evt.message,
+    tables: legacyProgress.tables.map((t) =>
+      t.name === evt.table
+        ? {
+            ...t,
+            status: evt.status === 'done' ? 'done' : 'active',
+            rows: typeof evt.rows === 'number' ? evt.rows : t.rows,
+          }
+        : t
+    ),
+  };
+}
+
+app.get('/api/legacy/progress', requireAuth, requireRoles('superadmin'), (_req, res) => {
+  res.json(legacyProgress);
+});
+
 const legacyPullSchema = legacyCredsSchema.extend({
   mappings: z.array(legacyMappingItemSchema).min(1),
   enqueue_cloud: z.boolean().optional().default(false),
@@ -2830,6 +2939,10 @@ const legacyPullSchema = legacyCredsSchema.extend({
 });
 
 app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req, res) => {
+  if (legacyProgress.active) {
+    res.status(409).json({ error: 'Proses migrasi lain masih berjalan. Tunggu hingga selesai.' });
+    return;
+  }
   const parsed = legacyPullSchema.safeParse(req.body);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -2842,6 +2955,7 @@ app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req
     res.status(400).json({ error: 'Pilih minimal satu tabel untuk ditarik.' });
     return;
   }
+  initLegacyProgress('phpmyadmin', activeMappings);
   try {
     const exported = await exportTablesFromPhpMyAdmin(
       {
@@ -2850,22 +2964,59 @@ app.post('/api/legacy/pull', requireAuth, requireRoles('superadmin'), async (req
         password: parsed.data.password || '',
         db_name: parsed.data.db_name,
       },
-      activeMappings.map((m) => m.name)
+      activeMappings.map((m) => m.name),
+      (phaseMsg) => {
+        legacyProgress = {
+          ...legacyProgress,
+          phase: phaseMsg.toLowerCase().includes('unduh') ? 'downloading' : 'connecting',
+          percent: phaseMsg.toLowerCase().includes('unduh') ? 14 : 6,
+          message: phaseMsg,
+        };
+      }
     );
+    legacyProgress = {
+      ...legacyProgress,
+      phase: 'parsing',
+      percent: 22,
+      message: 'Membaca & memetakan struktur tabel hasil unduhan...',
+    };
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const { tables } = parseAnyDump(exported.content);
-    const result = normalizeAndImportTables(
+    const result = await normalizeAndImportTables(
       tables,
       activeMappings.map((m) => ({ name: m.name, target: m.target as LegacyTargetTable })),
       'phpmyadmin',
       req.auth!,
       parsed.data.enqueue_cloud,
-      (parsed.data.siswa_filter as SiswaImportFilter | null | undefined) ?? undefined
+      (parsed.data.siswa_filter as SiswaImportFilter | null | undefined) ?? undefined,
+      updateLegacyProgressFromImporter
     );
+    legacyProgress = {
+      ...legacyProgress,
+      active: false,
+      phase: 'done',
+      current_table: null,
+      current_target: null,
+      done_tables: activeMappings.length,
+      total_tables: activeMappings.length,
+      percent: 100,
+      message: `Migrasi selesai: ${result.total_inserted} baru, ${result.total_updated} diperbarui.`,
+      tables: legacyProgress.tables.map((t) => ({ ...t, status: 'done' })),
+    };
     res.json(result);
   } catch (err) {
-    res.status(400).json({
-      error: err instanceof Error ? err.message : 'Gagal menarik data dari phpMyAdmin.',
-    });
+    const msg = err instanceof Error ? err.message : 'Gagal menarik data dari phpMyAdmin.';
+    legacyProgress = {
+      ...legacyProgress,
+      active: false,
+      phase: 'error',
+      current_table: null,
+      current_target: null,
+      message: msg,
+    };
+    res.status(400).json({ error: msg });
+  } finally {
+    legacyProgress.active = false;
   }
 });
 
@@ -2924,7 +3075,11 @@ app.post(
   express.json({ limit: '25mb' }),
   requireAuth,
   requireRoles('superadmin'),
-  (req, res) => {
+  async (req, res) => {
+    if (legacyProgress.active) {
+      res.status(409).json({ error: 'Proses migrasi lain masih berjalan. Tunggu hingga selesai.' });
+      return;
+    }
     const parsed = legacyDumpImportSchema.safeParse(req.body);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
@@ -2937,21 +3092,45 @@ app.post(
       res.status(400).json({ error: 'Pilih minimal satu tabel untuk diimpor.' });
       return;
     }
+    initLegacyProgress('dump', activeMappings);
     try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
       const { tables } = parseAnyDump(parsed.data.content);
-      const result = normalizeAndImportTables(
+      const result = await normalizeAndImportTables(
         tables,
         activeMappings.map((m) => ({ name: m.name, target: m.target as LegacyTargetTable })),
         'dump',
         req.auth!,
         parsed.data.enqueue_cloud,
-        (parsed.data.siswa_filter as SiswaImportFilter | null | undefined) ?? undefined
+        (parsed.data.siswa_filter as SiswaImportFilter | null | undefined) ?? undefined,
+        updateLegacyProgressFromImporter
       );
+      legacyProgress = {
+        ...legacyProgress,
+        active: false,
+        phase: 'done',
+        current_table: null,
+        current_target: null,
+        done_tables: activeMappings.length,
+        total_tables: activeMappings.length,
+        percent: 100,
+        message: `Migrasi selesai: ${result.total_inserted} baru, ${result.total_updated} diperbarui.`,
+        tables: legacyProgress.tables.map((t) => ({ ...t, status: 'done' })),
+      };
       res.json(result);
     } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Gagal mengimpor file dump.',
-      });
+      const msg = err instanceof Error ? err.message : 'Gagal mengimpor file dump.';
+      legacyProgress = {
+        ...legacyProgress,
+        active: false,
+        phase: 'error',
+        current_table: null,
+        current_target: null,
+        message: msg,
+      };
+      res.status(400).json({ error: msg });
+    } finally {
+      legacyProgress.active = false;
     }
   }
 );
