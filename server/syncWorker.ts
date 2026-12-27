@@ -29,13 +29,93 @@ const INTERVAL_MS: Record<IntervalMode, number | null> = {
 
 let timerHandle: NodeJS.Timeout | null = null;
 let runningSync = false;
+let pausedSync = false;
+let pausedAccumMs = 0;
+let pauseStartedAtMs = 0;
+let syncStartedAtMs = 0;
+let etaSeconds: number | null = null;
 let activeSyncMode: 'push' | 'snapshot' | 'pull' | 'restore' | null = null;
 let progressDone = 0;
 let progressTotal = 0;
 let progressMessage = '';
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function updateEta(): void {
+  if (!runningSync || pausedSync || progressDone < 10 || progressTotal <= progressDone || syncStartedAtMs === 0) {
+    if (progressTotal > 0 && progressDone >= progressTotal) {
+      etaSeconds = 0;
+    } else if (!pausedSync) {
+      etaSeconds = null;
+    }
+    return;
+  }
+  const activeElapsedSec = (Date.now() - syncStartedAtMs - pausedAccumMs) / 1000;
+  if (activeElapsedSec <= 0.25) return;
+  const rate = progressDone / activeElapsedSec;
+  if (rate <= 0) return;
+  const remaining = progressTotal - progressDone;
+  etaSeconds = Math.max(1, Math.round(remaining / rate));
+}
+
+async function waitWhilePaused(onBeforePause?: () => void): Promise<void> {
+  if (!pausedSync) return;
+  pauseStartedAtMs = Date.now();
+  const prevMessage = progressMessage;
+  progressMessage = 'Sinkronisasi dijeda — klik Lanjutkan untuk meneruskan...';
+  onBeforePause?.();
+  while (pausedSync && runningSync) {
+    await sleep(250);
+  }
+  if (pauseStartedAtMs > 0) {
+    pausedAccumMs += Date.now() - pauseStartedAtMs;
+    pauseStartedAtMs = 0;
+  }
+  progressMessage = prevMessage;
+}
+
+export function pauseSync(): { ok: boolean; is_paused: boolean; message: string } {
+  if (!runningSync) {
+    return { ok: false, is_paused: false, message: 'Tidak ada proses sinkronisasi yang sedang berjalan.' };
+  }
+  if (activeSyncMode === 'pull' || activeSyncMode === 'restore') {
+    return { ok: false, is_paused: false, message: 'Mode tarik/restore satu permintaan tidak dapat dijeda di tengah proses.' };
+  }
+  pausedSync = true;
+  progressMessage = 'Menjeda proses setelah paket saat ini selesai...';
+  return { ok: true, is_paused: true, message: 'Sinkronisasi dijeda.' };
+}
+
+export function resumeSync(): { ok: boolean; is_paused: boolean; message: string } {
+  if (!runningSync) {
+    pausedSync = false;
+    return { ok: false, is_paused: false, message: 'Tidak ada proses sinkronisasi yang sedang dijeda.' };
+  }
+  pausedSync = false;
+  progressMessage = 'Melanjutkan sinkronisasi...';
+  return { ok: true, is_paused: false, message: 'Sinkronisasi dilanjutkan.' };
+}
+
+function startProgress(mode: 'push' | 'snapshot' | 'pull' | 'restore', total: number, message: string): void {
+  runningSync = true;
+  pausedSync = false;
+  pausedAccumMs = 0;
+  pauseStartedAtMs = 0;
+  syncStartedAtMs = Date.now();
+  etaSeconds = null;
+  activeSyncMode = mode;
+  progressDone = 0;
+  progressTotal = total;
+  progressMessage = message;
+}
+
 function resetProgress(): void {
   runningSync = false;
+  pausedSync = false;
+  pausedAccumMs = 0;
+  pauseStartedAtMs = 0;
+  syncStartedAtMs = 0;
+  etaSeconds = null;
   activeSyncMode = null;
   progressDone = 0;
   progressTotal = 0;
@@ -62,10 +142,12 @@ export function getSyncStatusPublic(): SyncStatus {
     failed_count: counts.failed_count,
     synced_count: counts.synced_count,
     is_syncing: runningSync,
+    is_paused: runningSync && pausedSync,
     sync_mode: activeSyncMode,
     progress_done: progressDone,
     progress_total: progressTotal,
     progress_message: progressMessage,
+    eta_seconds: etaSeconds,
     queue_engine: 'sqlite',
     queue_db_dir: getQueueDbDir(),
     queue_db_path: getQueueDbPath(),
@@ -130,14 +212,10 @@ export async function runPushSync(): Promise<{
     return { ok: true, pushed: 0, failed: 0, message: cfg.last_message };
   }
 
-  const fetchBatchSize = 200;
-  const chunkSize = 50;
-  const flushEvery = 500;
-  runningSync = true;
-  activeSyncMode = 'push';
-  progressDone = 0;
-  progressTotal = initialTotal;
-  progressMessage = `Mengirim 0 dari ${initialTotal.toLocaleString('id-ID')} antrean...`;
+  const fetchBatchSize = 500;
+  const chunkSize = 150;
+  const flushEvery = 1000;
+  startProgress('push', initialTotal, `Mengirim 0 dari ${initialTotal.toLocaleString('id-ID')} antrean...`);
 
   let pushedCount = 0;
   let dirtySinceFlush = 0;
@@ -148,10 +226,24 @@ export async function runPushSync(): Promise<{
     pushUrl.searchParams.set('action', 'push');
 
     while (true) {
+      await waitWhilePaused(() => {
+        if (dirtySinceFlush > 0) {
+          flushQueueDb();
+          saveDb();
+          dirtySinceFlush = 0;
+        }
+      });
       const batch = listPendingOrFailedQueue(fetchBatchSize);
       if (batch.length === 0) break;
 
       for (let i = 0; i < batch.length; i += chunkSize) {
+        await waitWhilePaused(() => {
+          if (dirtySinceFlush > 0) {
+            flushQueueDb();
+            saveDb();
+            dirtySinceFlush = 0;
+          }
+        });
         const chunk = batch.slice(i, i + chunkSize);
         currentChunkIds = chunk.map((q) => q.id);
         const displayDone = Math.min(pushedCount + chunk.length, Math.max(progressTotal, pushedCount + chunk.length));
@@ -211,6 +303,7 @@ export async function runPushSync(): Promise<{
         pushedCount += chunk.length;
         dirtySinceFlush += chunk.length;
         progressDone = pushedCount;
+        updateEta();
         cfg.last_sync_at = now;
 
         if (dirtySinceFlush >= flushEvery) {
@@ -300,14 +393,13 @@ export async function runPullOrRestore(mode: 'pull' | 'restore'): Promise<{
     return { ok: false, merged: 0, message: 'Token sinkronisasi belum diisi.' };
   }
 
-  runningSync = true;
-  activeSyncMode = mode;
-  progressDone = 0;
-  progressTotal = 0;
-  progressMessage =
+  startProgress(
+    mode,
+    0,
     mode === 'restore'
       ? 'Mengunduh seluruh data backup dari server...'
-      : 'Mengambil pembaruan terbaru dari server...';
+      : 'Mengambil pembaruan terbaru dari server...'
+  );
 
   try {
     const pullUrl = new URL(validated.url.toString());
@@ -390,23 +482,20 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
   for (const r of db.pemasukan) items.push({ id: `snap-in-${r.id}`, entity_type: 'pemasukan', entity_id: r.id, operation: 'upsert', payload: r });
   for (const r of db.pengeluaran) items.push({ id: `snap-out-${r.id}`, entity_type: 'pengeluaran', entity_id: r.id, operation: 'upsert', payload: r });
 
-  runningSync = true;
-  activeSyncMode = 'snapshot';
-  progressDone = 0;
-  progressTotal = items.length;
-  progressMessage = `Menyiapkan backup penuh (${items.length} data)...`;
+  startProgress('snapshot', items.length, `Menyiapkan backup penuh (${items.length.toLocaleString('id-ID')} data)...`);
 
   try {
     const pushUrl = new URL(validated.url.toString());
     pushUrl.searchParams.set('action', 'push');
 
-    const chunkSize = 50;
+    const chunkSize = 250;
     for (let i = 0; i < items.length; i += chunkSize) {
+      await waitWhilePaused();
       const chunk = items.slice(i, i + chunkSize);
-      progressMessage = `Mengirim backup ${Math.min(i + chunk.length, items.length)} dari ${items.length} data...`;
+      progressMessage = `Mengirim backup ${Math.min(i + chunk.length, items.length).toLocaleString('id-ID')} dari ${items.length.toLocaleString('id-ID')} data...`;
 
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 20000);
+      const timeout = setTimeout(() => controller.abort(), 30000);
       const res = await fetch(pushUrl.toString(), {
         method: 'POST',
         headers: {
@@ -432,6 +521,7 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
         };
       }
       progressDone = Math.min(i + chunk.length, items.length);
+      updateEta();
     }
 
     const now = new Date().toISOString();

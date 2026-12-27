@@ -182,7 +182,7 @@ export function LoginView({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                      Direktori Database Antrean SQLite
+                      Direktori Database Data &amp; Sync (SQLite)
                     </label>
                     <input
                       type="text"
@@ -191,6 +191,9 @@ export function LoginView({
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs text-slate-900 outline-none transition-all duration-200 ease-in-out focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
                       placeholder={defaultQueueDir || 'C:\\KasSekolah\\data'}
                     />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Satu folder untuk menyimpan <code>kassekolah.sqlite</code> dan <code>sync_queue.sqlite</code>.
+                    </p>
                   </div>
                 </>
               )}

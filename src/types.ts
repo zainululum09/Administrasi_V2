@@ -191,10 +191,12 @@ export interface SyncStatus {
   failed_count: number;
   synced_count: number;
   is_syncing?: boolean;
+  is_paused?: boolean;
   sync_mode?: 'push' | 'snapshot' | 'pull' | 'restore' | null;
   progress_done?: number;
   progress_total?: number;
   progress_message?: string;
+  eta_seconds?: number | null;
   queue_engine?: 'sqlite';
   queue_db_dir?: string;
   queue_db_path?: string;

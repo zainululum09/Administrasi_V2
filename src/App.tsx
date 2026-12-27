@@ -14,6 +14,8 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Pause,
+  Play,
   RefreshCw,
   Settings,
   ShieldAlert,
@@ -42,7 +44,7 @@ import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { SiswaPortalView } from './components/SiswaPortalView';
 import { SiswaView } from './components/SiswaView';
 import { SyncView } from './components/SyncView';
-import { apiFetch, resolveLogoUrl, setAuthToken, setDocumentFavicon } from './lib/api';
+import { apiFetch, formatEta, resolveLogoUrl, setAuthToken, setDocumentFavicon } from './lib/api';
 import {
   ROLE_LABELS,
   type MasterData,
@@ -383,6 +385,9 @@ export default function App() {
   const progressDone = syncStatus?.progress_done || 0;
   const progressTotal = syncStatus?.progress_total || 0;
   const progressPct = progressTotal > 0 ? Math.min(100, Math.round((progressDone / progressTotal) * 100)) : 0;
+  const isSyncPaused = Boolean(syncStatus?.is_paused);
+  const canPauseSync = syncStatus?.sync_mode === 'push' || syncStatus?.sync_mode === 'snapshot';
+  const syncEtaText = isSyncPaused ? 'Dijeda' : formatEta(syncStatus?.eta_seconds);
   const isHeavySyncMode =
     syncStatus?.sync_mode === 'snapshot' || syncStatus?.sync_mode === 'restore';
   const syncModeLabel =
@@ -395,6 +400,16 @@ export default function App() {
           : syncStatus?.auto_sync_enabled
             ? 'Otomatis / Manual'
             : 'Manual';
+
+  const handleToggleSyncPause = async () => {
+    try {
+      const endpoint = isSyncPaused ? '/api/sync/resume' : '/api/sync/pause';
+      const res = await apiFetch<{ ok: boolean; status: SyncStatus }>(endpoint, { method: 'POST' });
+      if (res.status) setSyncStatus(res.status);
+    } catch {
+      void refreshSyncStatus();
+    }
+  };
 
   const openReceipt = (receipt: ReceiptData) => {
     setPrintTarget({ kind: 'receipt', receipt });
@@ -854,21 +869,36 @@ export default function App() {
             >
               <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-2.5">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
+                  {isSyncPaused ? (
+                    <Pause className="h-4 w-4 shrink-0 text-amber-700" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       <span className="font-bold">
-                        Sinkronisasi {syncModeLabel} sedang berjalan — Jangan tutup browser atau matikan komputer sampai selesai.
+                        {isSyncPaused
+                          ? `Sinkronisasi ${syncModeLabel} sedang dijeda — Klik Lanjutkan saat siap.`
+                          : `Sinkronisasi ${syncModeLabel} sedang berjalan — Jangan tutup browser atau matikan komputer sampai selesai.`}
                       </span>
                       <span className="rounded-md bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-amber-950">
-                        {progressTotal > 0 ? `${progressDone}/${progressTotal}` : `sisa ${pendingTotal}`}
+                        {progressTotal > 0
+                          ? `${progressDone.toLocaleString('id-ID')}/${progressTotal.toLocaleString('id-ID')}`
+                          : `sisa ${pendingTotal.toLocaleString('id-ID')}`}
                       </span>
+                      {syncEtaText && (
+                        <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 ring-1 ring-amber-300">
+                          {syncEtaText}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1.5 flex items-center gap-3">
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-amber-200/80">
                         {progressTotal > 0 ? (
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-amber-600 to-indigo-600 transition-all duration-300"
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              isSyncPaused ? 'bg-amber-500' : 'bg-gradient-to-r from-amber-600 to-indigo-600'
+                            }`}
                             style={{ width: `${Math.max(8, progressPct)}%` }}
                           />
                         ) : (
@@ -881,15 +911,31 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-                {activePage !== 'sync' && (
-                  <button
-                    type="button"
-                    onClick={() => setActivePage('sync')}
-                    className="shrink-0 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100"
-                  >
-                    Lihat Detail
-                  </button>
-                )}
+                <div className="flex shrink-0 items-center gap-2">
+                  {canPauseSync && (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleSyncPause()}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        isSyncPaused
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          : 'border border-amber-400 bg-white text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {isSyncPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                      {isSyncPaused ? 'Lanjutkan' : 'Jeda'}
+                    </button>
+                  )}
+                  {activePage !== 'sync' && (
+                    <button
+                      type="button"
+                      onClick={() => setActivePage('sync')}
+                      className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                    >
+                      Lihat Detail
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -977,13 +1023,15 @@ export default function App() {
               <div className="border-b border-slate-100 bg-amber-50/80 px-5 py-4">
                 <div className="flex items-center gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
-                    <Loader2 className="h-5 w-5 animate-spin" />
+                    {isSyncPaused ? <Pause className="h-5 w-5" /> : <Loader2 className="h-5 w-5 animate-spin" />}
                   </div>
                   <div className="min-w-0">
                     <h3 id="heavy-sync-modal-title" className="text-sm font-bold text-slate-900">
-                      {syncStatus?.sync_mode === 'snapshot'
-                        ? 'Upload Ulang Snapshot Berjalan'
-                        : 'Pemulihan Data dari Cloud Berjalan'}
+                      {isSyncPaused
+                        ? 'Sinkronisasi Penuh Dijeda'
+                        : syncStatus?.sync_mode === 'snapshot'
+                          ? 'Upload Ulang Snapshot Berjalan'
+                          : 'Pemulihan Data dari Cloud Berjalan'}
                     </h3>
                     <p className="text-xs text-slate-600">
                       Proses sinkronisasi penuh ke server aaPanel
@@ -995,9 +1043,13 @@ export default function App() {
                 <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-950">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                   <div>
-                    <div className="font-bold">Jangan tutup browser atau matikan komputer!</div>
+                    <div className="font-bold">
+                      {isSyncPaused ? 'Proses sedang dijeda sementara' : 'Jangan tutup browser atau matikan komputer!'}
+                    </div>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90">
-                      Biarkan halaman ini terbuka sampai seluruh proses selesai agar data lokal dan cloud tetap selaras.
+                      {isSyncPaused
+                        ? 'Klik tombol Lanjutkan di bawah untuk meneruskan sisa pengiriman dari posisi terakhir.'
+                        : 'Biarkan halaman ini terbuka sampai seluruh proses selesai agar data lokal dan cloud tetap selaras.'}
                     </p>
                   </div>
                 </div>
@@ -1014,23 +1066,46 @@ export default function App() {
                   <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
                     {progressTotal > 0 ? (
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-500 to-indigo-600 transition-all duration-300"
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isSyncPaused ? 'bg-amber-500' : 'bg-gradient-to-r from-amber-500 to-indigo-600'
+                        }`}
                         style={{ width: `${Math.max(8, progressPct)}%` }}
                       />
                     ) : (
                       <div className="ks-progress-indeterminate h-full rounded-full bg-gradient-to-r from-amber-500 to-indigo-600" />
                     )}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
                     <span>
                       Progres:{' '}
                       <strong className="text-slate-800">
-                        {progressTotal > 0 ? `${progressDone}/${progressTotal}` : 'Memproses...'}
+                        {progressTotal > 0
+                          ? `${progressDone.toLocaleString('id-ID')}/${progressTotal.toLocaleString('id-ID')}`
+                          : 'Memproses...'}
                       </strong>
                     </span>
-                    <span>Sisa antrean: {pendingTotal.toLocaleString('id-ID')}</span>
+                    <span>
+                      {syncEtaText ? `${syncEtaText} · ` : ''}Sisa antrean: {pendingTotal.toLocaleString('id-ID')}
+                    </span>
                   </div>
                 </div>
+
+                {canPauseSync && (
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleSyncPause()}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                        isSyncPaused
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          : 'border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {isSyncPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                      {isSyncPaused ? 'Lanjutkan Sinkronisasi' : 'Jeda Sementara'}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>,

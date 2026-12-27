@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
@@ -21,6 +22,7 @@ import {
   getPublicUser,
   initMainDb,
   nextReceiptCode,
+  reconfigureMainDbDir,
   removeLegacyJsonDbFile,
   saveDb,
   seedSyntheticDemoData,
@@ -60,7 +62,9 @@ import {
 } from './server/security';
 import {
   getSyncStatusPublic,
+  pauseSync,
   restartSyncScheduler,
+  resumeSync,
   runFullSnapshotPush,
   runPullOrRestore,
   runPushSync,
@@ -93,7 +97,11 @@ const isProduction = process.env.NODE_ENV === 'production';
 const app = express();
 const defaultJsonParser = express.json({ limit: '10mb' });
 app.use((req, res, next) => {
-  if (req.path === '/api/legacy/parse-dump' || req.path === '/api/legacy/import-dump') {
+  if (
+    req.path === '/api/legacy/parse-dump' ||
+    req.path === '/api/legacy/import-dump' ||
+    req.path === '/api/legacy/upload-dump'
+  ) {
     next();
     return;
   }
@@ -313,12 +321,18 @@ app.post('/api/auth/setup', async (req, res) => {
   const { nama_sekolah, username, nama_lengkap, password, sqlite_dir, load_demo_data } = parsed.data;
 
   if (sqlite_dir && sqlite_dir.trim()) {
-    const moved = await reconfigureQueueDbDir(sqlite_dir.trim());
-    if (!moved.ok) {
-      res.status(400).json({ error: moved.error || 'Direktori SQLite tidak valid.' });
+    const targetDir = sqlite_dir.trim();
+    const movedQueue = await reconfigureQueueDbDir(targetDir);
+    if (!movedQueue.ok) {
+      res.status(400).json({ error: movedQueue.error || 'Direktori SQLite tidak valid.' });
       return;
     }
-    db.sync_config.queue_db_dir = moved.dir;
+    const movedMain = await reconfigureMainDbDir(movedQueue.dir);
+    if (!movedMain.ok) {
+      res.status(400).json({ error: movedMain.error || 'Direktori database utama tidak valid.' });
+      return;
+    }
+    db.sync_config.queue_db_dir = movedQueue.dir;
   } else {
     db.sync_config.queue_db_dir = getDefaultQueueDir();
   }
@@ -344,7 +358,7 @@ app.post('/api/auth/setup', async (req, res) => {
     actor,
     'SETUP_AWAL',
     'sistem',
-    `Inisialisasi sekolah "${nama_sekolah.trim()}" oleh ${username} (SQLite queue: ${db.sync_config.queue_db_dir}).`
+    `Inisialisasi sekolah "${nama_sekolah.trim()}" oleh ${username} (Direktori SQLite: ${db.sync_config.queue_db_dir}).`
   );
 
   if (load_demo_data) {
@@ -2730,6 +2744,16 @@ app.post('/api/sync/snapshot', requireAuth, requireRoles('superadmin', 'admin'),
   res.json({ ...result, status: getSyncStatusPublic() });
 });
 
+app.post('/api/sync/pause', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (_req, res) => {
+  const result = pauseSync();
+  res.json({ ...result, status: getSyncStatusPublic() });
+});
+
+app.post('/api/sync/resume', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), (_req, res) => {
+  const result = resumeSync();
+  res.json({ ...result, status: getSyncStatusPublic() });
+});
+
 app.post('/api/sync/pull', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
   const mode = req.body?.mode === 'restore' ? 'restore' : 'pull';
   const result = await runPullOrRestore(mode);
@@ -2856,9 +2880,49 @@ const siswaFilterSchema = z
     angkatan_min: z.coerce.number().int().min(1990).max(2100).nullable().optional(),
     angkatan_max: z.coerce.number().int().min(1990).max(2100).nullable().optional(),
     filter_related: z.boolean().optional(),
+    id_tahun: z.array(z.string().trim().max(20)).max(50).nullable().optional(),
+    pembayaran_years: z.array(z.coerce.number().int().min(1990).max(2100)).max(50).nullable().optional(),
+    only_existing_siswa: z.boolean().optional(),
   })
   .nullable()
   .optional();
+
+// Temporary SQL/JSON dump storage (streams files up to 250 MB directly to OS temp dir)
+const MAX_DUMP_UPLOAD_BYTES = 250 * 1024 * 1024;
+const TEMP_DUMP_TTL_MS = 30 * 60 * 1000;
+const TEMP_DUMP_DIR = path.join(os.tmpdir(), 'kassekolah_dumps');
+
+interface TempDumpEntry {
+  id: string;
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  expiresAt: number;
+}
+
+const tempDumpStore = new Map<string, TempDumpEntry>();
+
+function removeTempDump(id: string): void {
+  const entry = tempDumpStore.get(id);
+  if (!entry) return;
+  tempDumpStore.delete(id);
+  try {
+    if (fs.existsSync(entry.filePath)) fs.unlinkSync(entry.filePath);
+  } catch {
+    // ignore cleanup error
+  }
+}
+
+function cleanupExpiredTempDumps(): void {
+  const now = Date.now();
+  for (const [id, entry] of tempDumpStore.entries()) {
+    if (entry.expiresAt <= now) {
+      removeTempDump(id);
+    }
+  }
+}
+
+setInterval(cleanupExpiredTempDumps, 5 * 60 * 1000).unref?.();
 
 type LegacyTableProgressStatus = 'pending' | 'active' | 'done';
 
@@ -2868,10 +2932,13 @@ interface LegacyProgressState {
   source: 'phpmyadmin' | 'dump' | null;
   current_table: string | null;
   current_target: string | null;
+  done_rows: number;
+  total_rows: number;
   done_tables: number;
   total_tables: number;
   percent: number;
   started_at: string | null;
+  eta_seconds: number | null;
   message: string;
   tables: Array<{ name: string; target: string; status: LegacyTableProgressStatus; rows?: number }>;
 }
@@ -2882,30 +2949,38 @@ const createIdleLegacyProgress = (): LegacyProgressState => ({
   source: null,
   current_table: null,
   current_target: null,
+  done_rows: 0,
+  total_rows: 0,
   done_tables: 0,
   total_tables: 0,
   percent: 0,
   started_at: null,
+  eta_seconds: null,
   message: '',
   tables: [],
 });
 
 let legacyProgress: LegacyProgressState = createIdleLegacyProgress();
+let legacyImportStartedMs = 0;
 
 function initLegacyProgress(
   source: 'phpmyadmin' | 'dump',
   activeMappings: Array<{ name: string; target: string }>
 ) {
+  legacyImportStartedMs = 0;
   legacyProgress = {
     active: true,
     phase: source === 'phpmyadmin' ? 'connecting' : 'parsing',
     source,
     current_table: null,
     current_target: null,
+    done_rows: 0,
+    total_rows: 0,
     done_tables: 0,
     total_tables: activeMappings.length,
-    percent: source === 'phpmyadmin' ? 5 : 10,
+    percent: source === 'phpmyadmin' ? 4 : 8,
     started_at: new Date().toISOString(),
+    eta_seconds: null,
     message:
       source === 'phpmyadmin'
         ? 'Menghubungkan ke server phpMyAdmin...'
@@ -2924,34 +2999,60 @@ function updateLegacyProgressFromImporter(evt: {
   target?: string;
   status?: 'active' | 'done';
   rows?: number;
+  done_rows: number;
+  total_rows: number;
   done_tables: number;
   total_tables: number;
   message: string;
 }) {
-  const total = Math.max(1, evt.total_tables);
+  if (evt.phase === 'importing' && legacyImportStartedMs === 0) {
+    legacyImportStartedMs = Date.now();
+  }
+  const totalTables = Math.max(1, evt.total_tables);
+  const totalRows = Math.max(0, evt.total_rows);
+  const doneRows = Math.min(totalRows || evt.done_rows, Math.max(0, evt.done_rows));
+
+  let etaSec: number | null = null;
+  if (evt.phase === 'importing' && legacyImportStartedMs > 0 && doneRows >= 100 && totalRows > doneRows) {
+    const elapsedSec = (Date.now() - legacyImportStartedMs) / 1000;
+    if (elapsedSec > 0.3) {
+      const rate = doneRows / elapsedSec;
+      if (rate > 0) etaSec = Math.max(1, Math.round((totalRows - doneRows) / rate));
+    }
+  } else if (evt.phase === 'saving') {
+    etaSec = 1;
+  }
+
   if (evt.phase === 'saving') {
     legacyProgress = {
       ...legacyProgress,
       phase: 'saving',
       current_table: null,
       current_target: null,
+      done_rows: totalRows,
+      total_rows: totalRows,
       done_tables: evt.total_tables,
       total_tables: evt.total_tables,
-      percent: 94,
+      percent: 96,
+      eta_seconds: etaSec,
       message: evt.message,
     };
     return;
   }
-  const importRatio = evt.done_tables / total;
-  const pct = Math.min(92, Math.max(25, Math.round(25 + importRatio * 67)));
+
+  const ratio = totalRows > 0 ? doneRows / totalRows : evt.done_tables / totalTables;
+  const pct = Math.min(94, Math.max(18, Math.round(18 + ratio * 76)));
   legacyProgress = {
     ...legacyProgress,
     phase: 'importing',
     current_table: evt.status === 'active' ? evt.table || null : legacyProgress.current_table,
     current_target: evt.status === 'active' ? evt.target || null : legacyProgress.current_target,
+    done_rows: doneRows,
+    total_rows: totalRows,
     done_tables: evt.done_tables,
     total_tables: evt.total_tables,
     percent: pct,
+    eta_seconds: etaSec,
     message: evt.message,
     tables: legacyProgress.tables.map((t) =>
       t.name === evt.table
@@ -3061,6 +3162,112 @@ const legacyDumpParseSchema = z.object({
   content: z.string().min(10),
 });
 
+// Streaming raw file upload for large SQL/JSON dumps (up to 250 MB)
+app.post('/api/legacy/upload-dump', requireAuth, requireRoles('superadmin'), (req, res) => {
+  cleanupExpiredTempDumps();
+  const rawName = String(req.headers['x-file-name'] || 'dump.sql');
+  const safeName = path.basename(decodeURIComponent(rawName)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'dump.sql';
+  const ext = path.extname(safeName).toLowerCase();
+  if (ext && ext !== '.sql' && ext !== '.json' && ext !== '.txt') {
+    res.status(400).json({ error: 'Format file harus .sql atau .json.' });
+    return;
+  }
+
+  fs.mkdirSync(TEMP_DUMP_DIR, { recursive: true });
+  const dumpId = crypto.randomUUID();
+  const filePath = path.join(TEMP_DUMP_DIR, `${dumpId}.dump`);
+  const writeStream = fs.createWriteStream(filePath);
+  let received = 0;
+  let aborted = false;
+
+  const fail = (status: number, error: string) => {
+    if (aborted) return;
+    aborted = true;
+    writeStream.destroy();
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // ignore
+    }
+    if (!res.headersSent) res.status(status).json({ error });
+  };
+
+  req.on('data', (chunk: Buffer) => {
+    if (aborted) return;
+    received += chunk.length;
+    if (received > MAX_DUMP_UPLOAD_BYTES) {
+      fail(413, 'Ukuran file dump maksimal 250 MB.');
+      req.destroy();
+      return;
+    }
+    if (!writeStream.write(chunk)) {
+      req.pause();
+      writeStream.once('drain', () => req.resume());
+    }
+  });
+
+  req.on('error', (err) => {
+    fail(400, err instanceof Error ? err.message : 'Gagal menerima file dump.');
+  });
+
+  req.on('end', () => {
+    if (aborted) return;
+    writeStream.end(() => {
+      if (received < 10) {
+        fail(400, 'File dump kosong atau terlalu kecil.');
+        return;
+      }
+      try {
+        const content = fs.readFileSync(filePath, 'utf8');
+        const { format, tables } = parseAnyDump(content);
+        const discovered = [...tables.entries()].map(([name, rows]) => {
+          const target = suggestTargetForTable(name);
+          return {
+            name,
+            row_count: rows.length,
+            suggested_target: target,
+            selected_default: target !== 'skip',
+            adjustment_note: getAdjustmentNote(target),
+          };
+        });
+        if (discovered.length === 0) {
+          fail(
+            400,
+            'Tidak ada perintah INSERT / data tabel yang ditemukan di file tersebut. Pastikan Anda mengekspor Data dari phpMyAdmin.'
+          );
+          return;
+        }
+        tempDumpStore.set(dumpId, {
+          id: dumpId,
+          filePath,
+          fileName: safeName,
+          sizeBytes: received,
+          expiresAt: Date.now() + TEMP_DUMP_TTL_MS,
+        });
+        const siswaFilterOptions = extractSiswaFilterOptions(tables);
+        res.json({
+          dump_id: dumpId,
+          file_name: safeName,
+          size_bytes: received,
+          format,
+          tables: discovered,
+          siswa_filter_options: siswaFilterOptions,
+        });
+      } catch (err) {
+        fail(400, err instanceof Error ? err.message : 'Gagal membaca file dump.');
+      }
+    });
+  });
+});
+
+app.delete('/api/legacy/dump/:id', requireAuth, requireRoles('superadmin'), (req, res) => {
+  const id = String(req.params.id || '');
+  if (/^[a-f0-9-]{36}$/i.test(id)) {
+    removeTempDump(id);
+  }
+  res.json({ ok: true });
+});
+
 app.post(
   '/api/legacy/parse-dump',
   express.json({ limit: '25mb' }),
@@ -3100,12 +3307,17 @@ app.post(
   }
 );
 
-const legacyDumpImportSchema = z.object({
-  content: z.string().min(10),
-  mappings: z.array(legacyMappingItemSchema).min(1),
-  enqueue_cloud: z.boolean().optional().default(false),
-  siswa_filter: siswaFilterSchema,
-});
+const legacyDumpImportSchema = z
+  .object({
+    dump_id: z.string().uuid().optional(),
+    content: z.string().min(10).optional(),
+    mappings: z.array(legacyMappingItemSchema).min(1),
+    enqueue_cloud: z.boolean().optional().default(false),
+    siswa_filter: siswaFilterSchema,
+  })
+  .refine((v) => Boolean(v.dump_id || v.content), {
+    message: 'Harus menyertakan dump_id atau content.',
+  });
 
 app.post(
   '/api/legacy/import-dump',
@@ -3117,12 +3329,25 @@ app.post(
       res.status(409).json({ error: 'Proses migrasi lain masih berjalan. Tunggu hingga selesai.' });
       return;
     }
+    cleanupExpiredTempDumps();
     const parsed = legacyDumpImportSchema.safeParse(req.body);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const hint = issue ? ` (${issue.path.join('.') || 'input'}: ${issue.message})` : '';
       res.status(400).json({ error: `Parameter impor dump tidak valid.${hint}` });
       return;
+    }
+    let rawContent = parsed.data.content || '';
+    if (parsed.data.dump_id) {
+      const entry = tempDumpStore.get(parsed.data.dump_id);
+      if (!entry || !fs.existsSync(entry.filePath)) {
+        res.status(404).json({
+          error: 'File dump sementara tidak ditemukan atau sudah kedaluwarsa. Silakan pilih ulang file dump.',
+        });
+        return;
+      }
+      entry.expiresAt = Date.now() + TEMP_DUMP_TTL_MS;
+      rawContent = fs.readFileSync(entry.filePath, 'utf8');
     }
     const activeMappings = parsed.data.mappings.filter((m) => m.target !== 'skip');
     if (activeMappings.length === 0) {
@@ -3132,7 +3357,8 @@ app.post(
     initLegacyProgress('dump', activeMappings);
     try {
       await new Promise<void>((resolve) => setImmediate(resolve));
-      const { tables } = parseAnyDump(parsed.data.content);
+      const { tables } = parseAnyDump(rawContent);
+      rawContent = '';
       const result = await normalizeAndImportTables(
         tables,
         activeMappings.map((m) => ({ name: m.name, target: m.target as LegacyTargetTable })),
@@ -3148,9 +3374,11 @@ app.post(
         phase: 'done',
         current_table: null,
         current_target: null,
+        done_rows: legacyProgress.total_rows,
         done_tables: activeMappings.length,
         total_tables: activeMappings.length,
         percent: 100,
+        eta_seconds: 0,
         message: `Migrasi selesai: ${result.total_inserted} baru, ${result.total_updated} diperbarui.`,
         tables: legacyProgress.tables.map((t) => ({ ...t, status: 'done' })),
       };
@@ -3163,6 +3391,7 @@ app.post(
         phase: 'error',
         current_table: null,
         current_target: null,
+        eta_seconds: null,
         message: msg,
       };
       res.status(400).json({ error: msg });

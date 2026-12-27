@@ -81,14 +81,33 @@ const DEFAULT_DATA_DIR = process.env.DATA_DIR?.trim()
   ? path.resolve(process.env.DATA_DIR.trim())
   : path.resolve(process.cwd(), 'data');
 
+const DATA_DIR_POINTER_FILE = path.join(DEFAULT_DATA_DIR, '.active_data_dir');
 const LEGACY_JSON_DB_FILE = path.join(DEFAULT_DATA_DIR, 'kassekolah.db.json');
 
+let activeDataDir = DEFAULT_DATA_DIR;
+
+function readSavedDataDirPointer(): string | null {
+  if (process.env.DATA_DIR?.trim()) return null;
+  try {
+    if (!fs.existsSync(DATA_DIR_POINTER_FILE)) return null;
+    const raw = fs.readFileSync(DATA_DIR_POINTER_FILE, 'utf8').trim();
+    if (!raw || raw.includes('\0')) return null;
+    const resolved = path.resolve(raw);
+    if (fs.existsSync(path.join(resolved, 'kassekolah.sqlite'))) {
+      return resolved;
+    }
+  } catch {
+    // ignore pointer read errors and fall back to default
+  }
+  return null;
+}
+
 export function getDataDir(): string {
-  return DEFAULT_DATA_DIR;
+  return activeDataDir;
 }
 
 export function getMainDbPath(): string {
-  return getAppDbPath() || path.join(DEFAULT_DATA_DIR, 'kassekolah.sqlite');
+  return getAppDbPath() || path.join(activeDataDir, 'kassekolah.sqlite');
 }
 
 export function getDefaultQueueDir(): string {
@@ -98,7 +117,7 @@ export function getDefaultQueueDir(): string {
   if (process.env.SQLITE_QUEUE_DIR?.trim()) {
     return path.resolve(process.env.SQLITE_QUEUE_DIR.trim());
   }
-  return DEFAULT_DATA_DIR;
+  return activeDataDir;
 }
 
 function nowIso(): string {
@@ -323,12 +342,48 @@ function persist(): void {
   writeSchemaToSqlite(dbInstance);
 }
 
+export async function reconfigureMainDbDir(newDir: string): Promise<{ ok: true; dir: string; path: string } | { ok: false; error: string }> {
+  const trimmed = String(newDir || '').trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return { ok: false, error: 'Direktori database SQLite tidak valid.' };
+  }
+  const resolved = path.resolve(trimmed);
+  try {
+    fs.mkdirSync(resolved, { recursive: true });
+    const probe = path.join(resolved, `.ks_main_probe_${Date.now()}`);
+    fs.writeFileSync(probe, 'ok', 'utf8');
+    fs.unlinkSync(probe);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Izin ditolak';
+    return { ok: false, error: `Direktori "${resolved}" tidak dapat ditulis (${msg}).` };
+  }
+
+  const { path: newPath } = await openAppDb(resolved);
+  activeDataDir = resolved;
+  if (dbInstance) {
+    dbInstance.sync_config.queue_db_dir = resolved;
+    persist();
+  }
+  if (!process.env.DATA_DIR?.trim()) {
+    fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
+    if (resolved !== DEFAULT_DATA_DIR) {
+      fs.writeFileSync(DATA_DIR_POINTER_FILE, resolved, 'utf8');
+    } else if (fs.existsSync(DATA_DIR_POINTER_FILE)) {
+      fs.unlinkSync(DATA_DIR_POINTER_FILE);
+    }
+  }
+  return { ok: true, dir: resolved, path: newPath };
+}
+
 export async function initMainDb(): Promise<{
   migratedFromJson: boolean;
   dbPath: string;
 }> {
   fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
-  const { path: dbPath } = await openAppDb(DEFAULT_DATA_DIR);
+  const savedDir = readSavedDataDirPointer();
+  activeDataDir = savedDir || DEFAULT_DATA_DIR;
+  fs.mkdirSync(activeDataDir, { recursive: true });
+  const { path: dbPath } = await openAppDb(activeDataDir);
   const fallback = createInitialSchema();
 
   if (hasAppDbData()) {

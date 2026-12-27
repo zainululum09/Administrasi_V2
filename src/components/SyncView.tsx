@@ -9,12 +9,14 @@ import {
   HardDrive,
   KeyRound,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
-import { IS_PROD, apiDownload, apiFetch, formatWaktu } from '../lib/api';
+import { IS_PROD, apiDownload, apiFetch, formatEta, formatWaktu } from '../lib/api';
 import { INTERVAL_LABELS, type IntervalMode, type SyncStatus } from '../types';
 
 interface SyncViewProps {
@@ -183,9 +185,32 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
     { file: 'README_AAPANEL.md', label: 'README_AAPANEL.md', desc: 'Panduan instalasi localhost & aaPanel' },
   ];
 
+  const canPauseMode = status?.sync_mode === 'push' || status?.sync_mode === 'snapshot';
+  const isPaused = Boolean(status?.is_paused);
+  const [pauseBusy, setPauseBusy] = useState(false);
+
+  const handleTogglePause = async () => {
+    setPauseBusy(true);
+    try {
+      const endpoint = isPaused ? '/api/sync/resume' : '/api/sync/pause';
+      const res = await apiFetch<{ ok: boolean; message: string; status: SyncStatus }>(endpoint, {
+        method: 'POST',
+      });
+      setStatus(res.status);
+      onStatusChange(res.status);
+      if (res.ok) notifySuccess(isPaused ? 'Sinkronisasi dilanjutkan' : 'Sinkronisasi dijeda');
+      else notifyError(res.message);
+    } catch (err) {
+      notifyError('Gagal mengubah status jeda', err instanceof Error ? err.message : undefined);
+    } finally {
+      setPauseBusy(false);
+    }
+  };
+
   const progressDone = status?.progress_done ?? 0;
   const progressTotal = status?.progress_total ?? 0;
   const progressPct = progressTotal > 0 ? Math.min(100, Math.round((progressDone / progressTotal) * 100)) : 0;
+  const etaText = isPaused ? 'Dijeda' : formatEta(status?.eta_seconds);
   const syncModeLabel =
     status?.sync_mode === 'snapshot'
       ? 'Backup penuh ke cloud'
@@ -277,22 +302,54 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
 
       {/* Live Progress Bar */}
       {isSyncingLive && (
-        <div className="ks-page-enter rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-indigo-900">
-            <div className="flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+        <div
+          className={`ks-page-enter rounded-xl border p-4 ${
+            isPaused ? 'border-amber-300 bg-amber-50/80' : 'border-indigo-200 bg-indigo-50/70'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+            <div className={`flex items-center gap-2 ${isPaused ? 'text-amber-900' : 'text-indigo-900'}`}>
+              {isPaused ? (
+                <Pause className="h-4 w-4 text-amber-600" />
+              ) : (
+                <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+              )}
               <span>{status?.progress_message || `${syncModeLabel}...`}</span>
             </div>
-            {progressTotal > 0 && (
-              <span className="font-mono tabular-nums text-indigo-700">
-                {progressDone} / {progressTotal} ({progressPct}%)
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {progressTotal > 0 && (
+                <span className={`font-mono tabular-nums ${isPaused ? 'text-amber-800' : 'text-indigo-700'}`}>
+                  {progressDone.toLocaleString('id-ID')} / {progressTotal.toLocaleString('id-ID')} ({progressPct}%)
+                </span>
+              )}
+              {etaText && (
+                <span className="rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200">
+                  {etaText}
+                </span>
+              )}
+              {canPauseMode && (
+                <button
+                  type="button"
+                  disabled={pauseBusy}
+                  onClick={() => void handleTogglePause()}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+                    isPaused
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'border border-amber-400 bg-white text-amber-900 hover:bg-amber-100'
+                  }`}
+                >
+                  {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                  {isPaused ? 'Lanjutkan' : 'Jeda'}
+                </button>
+              )}
+            </div>
           </div>
           <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-indigo-100">
             {progressTotal > 0 ? (
               <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-teal-500 transition-all duration-300 ease-out"
+                className={`h-full rounded-full transition-all duration-300 ease-out ${
+                  isPaused ? 'bg-amber-500' : 'bg-gradient-to-r from-indigo-600 to-teal-500'
+                }`}
                 style={{ width: `${Math.max(4, progressPct)}%` }}
               />
             ) : (

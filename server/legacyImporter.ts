@@ -92,6 +92,9 @@ export interface SiswaImportFilter {
   angkatan_min?: number | null;
   angkatan_max?: number | null;
   filter_related?: boolean;
+  id_tahun?: string[];
+  pembayaran_years?: number[];
+  only_existing_siswa?: boolean;
 }
 
 export function isSiswaFilterActive(filter?: SiswaImportFilter): boolean {
@@ -1051,15 +1054,22 @@ function normalizeTahunId(raw: string, fallbackId: string): string {
 export function extractSiswaFilterOptions(
   parsedMap: ParsedDumpMap,
   mappings?: LegacyImportMappingItem[]
-): { jenjang: string[]; angkatan: number[] } {
+): {
+  jenjang: string[];
+  angkatan: number[];
+  tahun_ajaran: string[];
+  pembayaran_years: number[];
+} {
   const jenjangSet = new Set<string>();
   const angkatanSet = new Set<number>();
+  const tahunAjaranSet = new Set<string>();
+  const payYearSet = new Set<number>();
 
-  const targetNames = mappings
+  const targetSiswaNames = mappings
     ? mappings.filter((m) => m.target === 'siswa').map((m) => m.name)
     : [...parsedMap.keys()].filter((name) => suggestTargetForTable(name) === 'siswa');
 
-  for (const name of targetNames) {
+  for (const name of targetSiswaNames) {
     const rows = getTableRows(parsedMap, name);
     if (!rows) continue;
     for (const r of rows) {
@@ -1070,9 +1080,54 @@ export function extractSiswaFilterOptions(
     }
   }
 
+  const targetTaNames = mappings
+    ? mappings.filter((m) => m.target === 'tahun_ajaran').map((m) => m.name)
+    : [...parsedMap.keys()].filter((name) => suggestTargetForTable(name) === 'tahun_ajaran');
+
+  for (const name of targetTaNames) {
+    const rows = getTableRows(parsedMap, name);
+    if (!rows) continue;
+    for (const r of rows) {
+      const rawId = pickStr(r, ['id_tahun', 'kode_tahun', 'id', 'kode']);
+      const label = pickStr(r, ['tahun', 'label', 'nama_tahun', 'tahun_ajaran', 'nama']) || rawId;
+      const id = normalizeTahunId(rawId || label, '');
+      if (id) tahunAjaranSet.add(id);
+    }
+  }
+
+  const targetPayNames = mappings
+    ? mappings.filter((m) => m.target === 'pembayaran' || m.target === 'kelas_siswa').map((m) => m.name)
+    : [...parsedMap.keys()].filter((name) => {
+        const t = suggestTargetForTable(name);
+        return t === 'pembayaran' || t === 'kelas_siswa';
+      });
+
+  for (const name of targetPayNames) {
+    const rows = getTableRows(parsedMap, name);
+    if (!rows) continue;
+    const isStorTable = name.toLowerCase().includes('stor');
+    const dateKeys = isStorTable
+      ? ['tglupdate', 'tgl_update', 'tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'created_at']
+      : ['tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at'];
+    for (const r of rows) {
+      const rawTa = pickStr(r, ['id_tahun', 'tahun', 'tapel', 'tahun_ajaran']);
+      if (rawTa) {
+        const idTa = normalizeTahunId(rawTa, '');
+        if (idTa) tahunAjaranSet.add(idTa);
+      }
+      const parsedDate = tryParseDate(pickStr(r, dateKeys));
+      if (parsedDate) {
+        const yr = Number(parsedDate.slice(0, 4));
+        if (Number.isInteger(yr) && yr > 1990 && yr < 2100) payYearSet.add(yr);
+      }
+    }
+  }
+
   return {
     jenjang: [...jenjangSet].sort((a, b) => a.localeCompare(b, 'id')),
     angkatan: [...angkatanSet].sort((a, b) => b - a),
+    tahun_ajaran: [...tahunAjaranSet].sort((a, b) => b.localeCompare(a, 'id')),
+    pembayaran_years: [...payYearSet].sort((a, b) => b - a),
   };
 }
 
@@ -1083,6 +1138,8 @@ export interface LegacyImportProgressEvent {
   target?: Exclude<LegacyTargetTable, 'skip'>;
   status?: 'active' | 'done';
   rows?: number;
+  done_rows: number;
+  total_rows: number;
   done_tables: number;
   total_tables: number;
   message: string;
@@ -1183,17 +1240,25 @@ export async function normalizeAndImportTables(
       ? siswaFilter.angkatan_max
       : null;
   const filterRelated = Boolean(filterActive && siswaFilter?.filter_related);
+  const onlyExistingSiswa = Boolean(siswaFilter?.only_existing_siswa);
+  const filterIdTahunSet = new Set(
+    (siswaFilter?.id_tahun || []).map((t) => normalizeTahunId(t, '').toUpperCase()).filter(Boolean)
+  );
+  const filterPayYearsSet = new Set(
+    (siswaFilter?.pembayaran_years || []).filter((y) => Number.isInteger(y) && y > 1990 && y < 2100)
+  );
   const hasSiswaTableSelected = mappings.some((m) => m.target === 'siswa');
   const existingSiswaNis = new Set(db.siswa.map((s) => normalizeNisKey(s.nis)));
   const keptSiswaNis = new Set<string>();
   const filteredOutSiswaNis = new Set<string>();
+  const jenjangNameByIdLower = new Map(db.jenjang.map((j) => [j.id.toLowerCase(), j.nama.trim().toLowerCase()]));
 
   const matchesSiswaFilter = (rawJenjang: string, resolvedId: string, angkatan: number): boolean => {
     if (!filterActive) return true;
     if (filterJenjangSet.size > 0) {
       const rawLower = rawJenjang.trim().toLowerCase();
       const idLower = resolvedId.trim().toLowerCase();
-      const resolvedName = (db.jenjang.find((j) => j.id.toLowerCase() === idLower)?.nama || '').trim().toLowerCase();
+      const resolvedName = jenjangNameByIdLower.get(idLower) || '';
       const rawNum = jenjangNumericKey(rawLower);
       const idNum = jenjangNumericKey(idLower);
 
@@ -1209,8 +1274,7 @@ export async function normalizeAndImportTables(
             const esc = rawLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`, 'i').test(fn);
           })) ||
-        (resolvedName !== '' &&
-          [...filterJenjangResolvedNames].some((fn) => fn === resolvedName));
+        (resolvedName !== '' && filterJenjangResolvedNames.has(resolvedName));
       if (!jenjangMatched) return false;
     }
     if (filterAngkatanSet.size > 0 && !filterAngkatanSet.has(angkatan)) {
@@ -1236,13 +1300,22 @@ export async function normalizeAndImportTables(
     return rank(a.target) - rank(b.target);
   });
 
-  const totalTables = orderedMappings.filter((m) => m.target !== 'skip').length;
+  const activeMappings = orderedMappings.filter((m) => m.target !== 'skip');
+  const totalTables = activeMappings.length;
+  let totalRowsAll = 0;
+  for (const m of activeMappings) {
+    const tblRows = getTableRows(parsedMap, m.name);
+    if (tblRows) totalRowsAll += tblRows.length;
+  }
   let doneTables = 0;
+  let doneRows = 0;
 
   // Buffer sync queue writes and flush in chunks of 2,000 rows to avoid Windows EPERM rename storms
+  const ROW_YIELD_CHUNK = 2000;
   const SYNC_FLUSH_CHUNK = 2000;
   const pendingSyncBatch: SyncBatchEntry[] = [];
   let queuedTotal = 0;
+  let skippedQueueUnchanged = 0;
   const queueForCloud = (entityType: string, entityId: string, payload: Record<string, unknown>) => {
     if (!enqueueForCloud) return;
     pendingSyncBatch.push({ entityType, entityId, operation: 'upsert', payload });
@@ -1257,6 +1330,8 @@ export async function normalizeAndImportTables(
       queuedTotal += slice.length;
       onProgress?.({
         phase: force ? 'saving' : 'importing',
+        done_rows: doneRows,
+        total_rows: totalRowsAll,
         done_tables: doneTables,
         total_tables: totalTables,
         message: `Menyimpan antrean sinkronisasi (${queuedTotal.toLocaleString('id-ID')} baris diproses)...`,
@@ -1264,6 +1339,14 @@ export async function normalizeAndImportTables(
       await yieldEventLoop();
     }
   };
+
+  // Pre-build O(1) lookup maps for fast bulk upsert across large datasets
+  const jenjangIdxMap = new Map<string, number>();
+  db.jenjang.forEach((j, i) => jenjangIdxMap.set(j.id.toUpperCase(), i));
+  const tahunIdxMap = new Map<string, number>();
+  db.tahun_ajaran.forEach((t, i) => tahunIdxMap.set(t.id, i));
+  const jenisBayarIdxMap = new Map<string, number>();
+  db.jenis_bayar.forEach((j, i) => jenisBayarIdxMap.set(j.id, i));
 
   for (const item of orderedMappings) {
     if (item.target === 'skip') continue;
@@ -1277,6 +1360,8 @@ export async function normalizeAndImportTables(
         target: item.target,
         status: 'done',
         rows: 0,
+        done_rows: doneRows,
+        total_rows: totalRowsAll,
         done_tables: doneTables,
         total_tables: totalTables,
         message: `Tabel ${item.name} dilewati (tidak ditemukan dalam ekspor)`,
@@ -1291,9 +1376,11 @@ export async function normalizeAndImportTables(
       target: item.target,
       status: 'active',
       rows: rows.length,
+      done_rows: doneRows,
+      total_rows: totalRowsAll,
       done_tables: doneTables,
       total_tables: totalTables,
-      message: `Memproses tabel ${item.name} (${rows.length.toLocaleString('id-ID')} baris)...`,
+      message: `Memproses tabel ${item.name} (0/${rows.length.toLocaleString('id-ID')} baris)...`,
     });
     await yieldEventLoop();
 
@@ -1311,6 +1398,7 @@ export async function normalizeAndImportTables(
 
     totalRead += rows.length;
 
+    const tableStartDoneRows = doneRows;
     if (item.target === 'jenjang') {
       for (const r of rows) {
         const usedLegacyKelasCols = !pickStr(r, ['id_jenjang', 'kode_jenjang']) && Boolean(pickStr(r, ['id_kelas']));
@@ -1324,19 +1412,29 @@ export async function normalizeAndImportTables(
         const activeRaw = pickStr(r, ['is_active', 'aktif', 'status']);
         const isActive = activeRaw ? !['0', 'false', 'nonaktif', 'tidak'].includes(activeRaw.toLowerCase()) : true;
         if (!activeRaw) addAdj('Menambahkan status is_active = aktif otomatis');
-        const idx = db.jenjang.findIndex((j) => j.id.toUpperCase() === id);
+        const idx = jenjangIdxMap.get(id) ?? -1;
         const rec: Jenjang = { id, nama, is_active: isActive };
+        let changed = true;
         if (idx >= 0) {
+          const prev = db.jenjang[idx];
+          changed = prev.nama !== rec.nama || prev.is_active !== rec.is_active;
           db.jenjang[idx] = rec;
           summary.updated++;
         } else {
+          jenjangIdxMap.set(id, db.jenjang.length);
           db.jenjang.push(rec);
           summary.inserted++;
         }
         jenjangIdMap.set(id, id);
         jenjangNameMap.set(nama.toLowerCase(), id);
-        queueForCloud('jenjang', rec.id, rec as unknown as Record<string, unknown>);
+        jenjangNameByIdLower.set(id.toLowerCase(), nama.trim().toLowerCase());
+        if (changed) {
+          queueForCloud('jenjang', rec.id, rec as unknown as Record<string, unknown>);
+        } else if (enqueueForCloud) {
+          skippedQueueUnchanged++;
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
     } else if (item.target === 'tahun_ajaran') {
       for (const r of rows) {
         const rawId = pickStr(r, ['id_tahun', 'kode_tahun', 'id', 'kode']);
@@ -1348,17 +1446,26 @@ export async function normalizeAndImportTables(
         }
         const statusRaw = pickStr(r, ['is_active', 'aktif', 'status']);
         const isActive = ['1', 'true', 'aktif', 'y', 'ya'].includes(statusRaw.toLowerCase());
-        const idx = db.tahun_ajaran.findIndex((t) => t.id === id);
+        const idx = tahunIdxMap.get(id) ?? -1;
         const rec: TahunAjaran = { id, label, is_active: isActive };
+        let changed = true;
         if (idx >= 0) {
+          const prev = db.tahun_ajaran[idx];
+          changed = prev.label !== rec.label || prev.is_active !== rec.is_active;
           db.tahun_ajaran[idx] = rec;
           summary.updated++;
         } else {
+          tahunIdxMap.set(id, db.tahun_ajaran.length);
           db.tahun_ajaran.push(rec);
           summary.inserted++;
         }
-        queueForCloud('tahun_ajaran', rec.id, rec as unknown as Record<string, unknown>);
+        if (changed) {
+          queueForCloud('tahun_ajaran', rec.id, rec as unknown as Record<string, unknown>);
+        } else if (enqueueForCloud) {
+          skippedQueueUnchanged++;
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
     } else if (item.target === 'jenis_bayar') {
       for (const r of rows) {
         let id = pickStr(r, ['id_jenis', 'kode', 'id', 'jenis', 'kd_bayar']).toUpperCase().slice(0, 10);
@@ -1374,18 +1481,33 @@ export async function normalizeAndImportTables(
         const nominal = pickNum(r, ['nominal_default', 'nominal', 'biaya', 'tarif'], 0);
         const ket = pickStr(r, ['ket', 'keterangan', 'deskripsi']);
         const rec: JenisBayar = { id, nama, nominal_default: nominal, ket, is_spp: id === 'SPP' };
-        const idx = db.jenis_bayar.findIndex((j) => j.id === id);
+        const idx = jenisBayarIdxMap.get(id) ?? -1;
+        let changed = true;
         if (idx >= 0) {
-          db.jenis_bayar[idx] = { ...db.jenis_bayar[idx], ...rec, is_spp: id === 'SPP' };
+          const prev = db.jenis_bayar[idx];
+          changed =
+            prev.nama !== rec.nama ||
+            prev.nominal_default !== rec.nominal_default ||
+            prev.ket !== rec.ket ||
+            prev.is_spp !== rec.is_spp;
+          db.jenis_bayar[idx] = { ...prev, ...rec, is_spp: id === 'SPP' };
           summary.updated++;
         } else {
+          jenisBayarIdxMap.set(id, db.jenis_bayar.length);
           db.jenis_bayar.push(rec);
           summary.inserted++;
         }
-        queueForCloud('jenis_bayar', rec.id, rec as unknown as Record<string, unknown>);
+        if (changed) {
+          queueForCloud('jenis_bayar', rec.id, rec as unknown as Record<string, unknown>);
+        } else if (enqueueForCloud) {
+          skippedQueueUnchanged++;
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
     } else if (item.target === 'jenis_masuk' || item.target === 'jenis_keluar') {
       const targetList = item.target === 'jenis_masuk' ? db.jenis_masuk : db.jenis_keluar;
+      const jenisKasIdxMap = new Map<string, number>();
+      targetList.forEach((j, i) => jenisKasIdxMap.set(j.id, i));
       for (const r of rows) {
         const id = pickStr(r, ['id_jenis', 'kode', 'id', 'kd_jenis']).toUpperCase().slice(0, 10);
         if (!id) {
@@ -1396,80 +1518,124 @@ export async function normalizeAndImportTables(
         const nominal = pickNum(r, ['nominal_default', 'nominal', 'jumlah'], 0);
         const ket = pickStr(r, ['ket', 'keterangan']);
         const rec: JenisKas = { id, nama, nominal_default: nominal, ket };
-        const idx = targetList.findIndex((j) => j.id === id);
+        const idx = jenisKasIdxMap.get(id) ?? -1;
+        let changed = true;
         if (idx >= 0) {
+          const prev = targetList[idx];
+          changed = prev.nama !== rec.nama || prev.nominal_default !== rec.nominal_default || prev.ket !== rec.ket;
           targetList[idx] = rec;
           summary.updated++;
         } else {
+          jenisKasIdxMap.set(id, targetList.length);
           targetList.push(rec);
           summary.inserted++;
         }
-        queueForCloud(item.target, rec.id, rec as unknown as Record<string, unknown>);
+        if (changed) {
+          queueForCloud(item.target, rec.id, rec as unknown as Record<string, unknown>);
+        } else if (enqueueForCloud) {
+          skippedQueueUnchanged++;
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
     } else if (item.target === 'siswa') {
       addAdj('Kolom orang tua/alamat/foto lama yang tidak digunakan otomatis dirampingkan');
+      const siswaIdxMap = new Map<string, number>();
+      db.siswa.forEach((s, i) => siswaIdxMap.set(s.nis, i));
       let filteredOutCount = 0;
       let missingKeyCount = 0;
       const seenJenjangSample = new Set<string>();
       const seenAngkatanSample = new Set<string>();
-      for (const r of rows) {
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const r = rows[rIdx];
         const nis = pickStr(r, SISWA_NIS_KEYS);
         const nama = pickStr(r, SISWA_NAMA_KEYS);
         if (!nis || !nama) {
           missingKeyCount++;
           summary.skipped++;
-          continue;
-        }
-        const rawJenjang = pickStr(r, SISWA_JENJANG_KEYS);
-        const idJenjang = resolveJenjangId(rawJenjang);
-        const kelas = pickStr(r, SISWA_KELAS_KEYS) || '-';
-        const sppNominal = pickNum(r, ['spp_nominal', 'spp', 'nominal_spp', 'biaya_spp', 'iuran'], 0);
-        const rawAngkatanVal = pickStr(r, SISWA_ANGKATAN_KEYS);
-        const angkatanParsed = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
-        const angkatan = angkatanParsed > 1990 && angkatanParsed < 2100 ? angkatanParsed : new Date().getFullYear();
-
-        if (seenJenjangSample.size < 8) seenJenjangSample.add(rawJenjang || '(kosong)');
-        if (seenAngkatanSample.size < 8) seenAngkatanSample.add(rawAngkatanVal || '(kosong)');
-
-        const trimmedNis = normalizeNisKey(nis);
-        if (filterActive && !matchesSiswaFilter(rawJenjang, idJenjang, angkatan)) {
-          filteredOutSiswaNis.add(trimmedNis);
-          filteredOutCount++;
-          summary.skipped++;
-          continue;
-        }
-        keptSiswaNis.add(trimmedNis);
-
-        const ttl = pickStr(r, ['ttl', 'tempat_tgl_lahir', 'tgl_lahir']);
-        const kelRaw = pickStr(r, ['kelamin', 'jk', 'jenis_kelamin', 'gender']).toUpperCase();
-        const kelamin: '' | 'L' | 'P' =
-          kelRaw.startsWith('L') ? 'L' : kelRaw.startsWith('P') || kelRaw.startsWith('W') ? 'P' : '';
-        const createdAt = normalizeDate(pickStr(r, ['created_at', 'tgl_daftar', 'tgl_input']));
-
-        const rec: Siswa = {
-          nis: trimmedNis,
-          nama: nama.slice(0, 120),
-          id_jenjang: idJenjang,
-          kelas: kelas.slice(0, 40),
-          spp_nominal: sppNominal,
-          angkatan,
-          ttl: ttl.slice(0, 100),
-          kelamin,
-          created_at: createdAt,
-          updated_at: ts,
-          deleted_at: null,
-        };
-        const idx = db.siswa.findIndex((s) => s.nis === rec.nis);
-        if (idx >= 0) {
-          db.siswa[idx] = rec;
-          summary.updated++;
         } else {
-          db.siswa.push(rec);
-          summary.inserted++;
+          const rawJenjang = pickStr(r, SISWA_JENJANG_KEYS);
+          const idJenjang = resolveJenjangId(rawJenjang);
+          const kelas = pickStr(r, SISWA_KELAS_KEYS) || '-';
+          const sppNominal = pickNum(r, ['spp_nominal', 'spp', 'nominal_spp', 'biaya_spp', 'iuran'], 0);
+          const rawAngkatanVal = pickStr(r, SISWA_ANGKATAN_KEYS);
+          const angkatanParsed = pickYear(r, SISWA_ANGKATAN_KEYS, 0);
+          const angkatan = angkatanParsed > 1990 && angkatanParsed < 2100 ? angkatanParsed : new Date().getFullYear();
+
+          if (seenJenjangSample.size < 8) seenJenjangSample.add(rawJenjang || '(kosong)');
+          if (seenAngkatanSample.size < 8) seenAngkatanSample.add(rawAngkatanVal || '(kosong)');
+
+          const trimmedNis = normalizeNisKey(nis);
+          if (filterActive && !matchesSiswaFilter(rawJenjang, idJenjang, angkatan)) {
+            filteredOutSiswaNis.add(trimmedNis);
+            filteredOutCount++;
+            summary.skipped++;
+          } else {
+            keptSiswaNis.add(trimmedNis);
+            const ttl = pickStr(r, ['ttl', 'tempat_tgl_lahir', 'tgl_lahir']);
+            const kelRaw = pickStr(r, ['kelamin', 'jk', 'jenis_kelamin', 'gender']).toUpperCase();
+            const kelamin: '' | 'L' | 'P' =
+              kelRaw.startsWith('L') ? 'L' : kelRaw.startsWith('P') || kelRaw.startsWith('W') ? 'P' : '';
+            const createdAt = normalizeDate(pickStr(r, ['created_at', 'tgl_daftar', 'tgl_input']));
+
+            const rec: Siswa = {
+              nis: trimmedNis,
+              nama: nama.slice(0, 120),
+              id_jenjang: idJenjang,
+              kelas: kelas.slice(0, 40),
+              spp_nominal: sppNominal,
+              angkatan,
+              ttl: ttl.slice(0, 100),
+              kelamin,
+              created_at: createdAt,
+              updated_at: ts,
+              deleted_at: null,
+            };
+            const idx = siswaIdxMap.get(rec.nis) ?? -1;
+            let changed = true;
+            if (idx >= 0) {
+              const prev = db.siswa[idx];
+              changed =
+                prev.nama !== rec.nama ||
+                prev.id_jenjang !== rec.id_jenjang ||
+                prev.kelas !== rec.kelas ||
+                prev.spp_nominal !== rec.spp_nominal ||
+                prev.angkatan !== rec.angkatan ||
+                prev.ttl !== rec.ttl ||
+                prev.kelamin !== rec.kelamin ||
+                prev.deleted_at !== null;
+              db.siswa[idx] = changed ? rec : prev;
+              summary.updated++;
+            } else {
+              siswaIdxMap.set(rec.nis, db.siswa.length);
+              db.siswa.push(rec);
+              summary.inserted++;
+            }
+            if (changed) {
+              queueForCloud('siswa', rec.nis, rec as unknown as Record<string, unknown>);
+              if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+            } else if (enqueueForCloud) {
+              skippedQueueUnchanged++;
+            }
+          }
         }
-        queueForCloud('siswa', rec.nis, rec as unknown as Record<string, unknown>);
-        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+        if ((rIdx + 1) % ROW_YIELD_CHUNK === 0) {
+          doneRows = tableStartDoneRows + rIdx + 1;
+          onProgress?.({
+            phase: 'importing',
+            table: item.name,
+            target: item.target,
+            status: 'active',
+            rows: rows.length,
+            done_rows: doneRows,
+            total_rows: totalRowsAll,
+            done_tables: doneTables,
+            total_tables: totalTables,
+            message: `Memproses ${item.name} (${(rIdx + 1).toLocaleString('id-ID')}/${rows.length.toLocaleString('id-ID')} baris)...`,
+          });
+          await yieldEventLoop();
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
       if (missingKeyCount > 0) {
         addAdj(`${missingKeyCount} baris siswa dilewati karena kolom NIS/nama kosong`);
       }
@@ -1485,54 +1651,110 @@ export async function normalizeAndImportTables(
         );
       }
     } else if (item.target === 'kelas_siswa') {
+      const ksIdxById = new Map<string, number>();
+      const ksIdxByNisTa = new Map<string, number>();
+      db.kelas_siswa.forEach((k, i) => {
+        ksIdxById.set(k.id, i);
+        if (!k.deleted_at) {
+          ksIdxByNisTa.set(`${k.nis}\0${k.id_tahun}`, i);
+        }
+      });
       let relatedSkipped = 0;
       let missingKeyCount = 0;
-      for (const r of rows) {
+      let yearSkipped = 0;
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const r = rows[rIdx];
         const nis = pickStr(r, SISWA_NIS_KEYS);
         const namaKelas = pickStr(r, KELAS_NAMA_KEYS);
         if (!nis || !namaKelas) {
           missingKeyCount++;
           summary.skipped++;
-          continue;
-        }
-        const trimmedNis = normalizeNisKey(nis);
-        if (
-          filterRelated &&
-          (filteredOutSiswaNis.has(trimmedNis) ||
-            (hasSiswaTableSelected && !keptSiswaNis.has(trimmedNis) && !existingSiswaNis.has(trimmedNis)))
-        ) {
-          relatedSkipped++;
-          summary.skipped++;
-          continue;
-        }
-        const idTahun = normalizeTahunId(pickStr(r, ['id_tahun', 'tahun', 'tapel', 'tahun_ajaran']), activeTa);
-        const tglUpload = normalizeDate(pickStr(r, ['tgl_upload', 'tanggal', 'created_at']));
-        const id = pickStr(r, ['id']) || stableId('ks', `${trimmedNis}|${idTahun}`);
-        const rec: KelasSiswa = {
-          id,
-          nis: trimmedNis,
-          id_tahun: idTahun,
-          nama_kelas: namaKelas.slice(0, 40),
-          tgl_upload: tglUpload,
-          updated_at: ts,
-          deleted_at: null,
-        };
-        const idx = db.kelas_siswa.findIndex((k) => k.id === rec.id || (k.nis === rec.nis && k.id_tahun === rec.id_tahun && !k.deleted_at));
-        if (idx >= 0) {
-          db.kelas_siswa[idx] = { ...rec, id: db.kelas_siswa[idx].id };
-          summary.updated++;
         } else {
-          db.kelas_siswa.push(rec);
-          summary.inserted++;
+          const trimmedNis = normalizeNisKey(nis);
+          const blockedByFilterRelated =
+            filterRelated &&
+            (filteredOutSiswaNis.has(trimmedNis) ||
+              (hasSiswaTableSelected && !keptSiswaNis.has(trimmedNis) && !existingSiswaNis.has(trimmedNis)));
+          const blockedByExistingOnly =
+            onlyExistingSiswa && !existingSiswaNis.has(trimmedNis) && !keptSiswaNis.has(trimmedNis);
+          if (blockedByFilterRelated || blockedByExistingOnly) {
+            relatedSkipped++;
+            summary.skipped++;
+          } else {
+            const idTahun = normalizeTahunId(pickStr(r, ['id_tahun', 'tahun', 'tapel', 'tahun_ajaran']), activeTa);
+            if (filterIdTahunSet.size > 0 && !filterIdTahunSet.has(idTahun.toUpperCase())) {
+              yearSkipped++;
+              summary.skipped++;
+            } else {
+              const tglUpload = normalizeDate(pickStr(r, ['tgl_upload', 'tanggal', 'created_at']));
+              const id = pickStr(r, ['id']) || stableId('ks', `${trimmedNis}|${idTahun}`);
+              const rec: KelasSiswa = {
+                id,
+                nis: trimmedNis,
+                id_tahun: idTahun,
+                nama_kelas: namaKelas.slice(0, 40),
+                tgl_upload: tglUpload,
+                updated_at: ts,
+                deleted_at: null,
+              };
+              const nisTaKey = `${rec.nis}\0${rec.id_tahun}`;
+              const idx = ksIdxById.get(rec.id) ?? ksIdxByNisTa.get(nisTaKey) ?? -1;
+              let changed = true;
+              let finalRec = rec;
+              if (idx >= 0) {
+                const prev = db.kelas_siswa[idx];
+                finalRec = { ...rec, id: prev.id };
+                changed =
+                  prev.nis !== finalRec.nis ||
+                  prev.id_tahun !== finalRec.id_tahun ||
+                  prev.nama_kelas !== finalRec.nama_kelas ||
+                  prev.tgl_upload !== finalRec.tgl_upload ||
+                  prev.deleted_at !== null;
+                db.kelas_siswa[idx] = changed ? finalRec : prev;
+                ksIdxByNisTa.set(nisTaKey, idx);
+                summary.updated++;
+              } else {
+                const newIdx = db.kelas_siswa.length;
+                ksIdxById.set(rec.id, newIdx);
+                ksIdxByNisTa.set(nisTaKey, newIdx);
+                db.kelas_siswa.push(rec);
+                summary.inserted++;
+              }
+              if (changed) {
+                queueForCloud('kelas_siswa', finalRec.id, finalRec as unknown as Record<string, unknown>);
+                if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+              } else if (enqueueForCloud) {
+                skippedQueueUnchanged++;
+              }
+            }
+          }
         }
-        queueForCloud('kelas_siswa', rec.id, rec as unknown as Record<string, unknown>);
-        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+        if ((rIdx + 1) % ROW_YIELD_CHUNK === 0) {
+          doneRows = tableStartDoneRows + rIdx + 1;
+          onProgress?.({
+            phase: 'importing',
+            table: item.name,
+            target: item.target,
+            status: 'active',
+            rows: rows.length,
+            done_rows: doneRows,
+            total_rows: totalRowsAll,
+            done_tables: doneTables,
+            total_tables: totalTables,
+            message: `Memproses ${item.name} (${(rIdx + 1).toLocaleString('id-ID')}/${rows.length.toLocaleString('id-ID')} baris)...`,
+          });
+          await yieldEventLoop();
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
       if (missingKeyCount > 0) {
         addAdj(`${missingKeyCount} baris mapping dilewati karena kolom NIS/kelas kosong`);
       }
       if (relatedSkipped > 0) {
         addAdj(`${relatedSkipped} mapping kelas dilewati mengikuti filter siswa`);
+      }
+      if (yearSkipped > 0) {
+        addAdj(`${yearSkipped} mapping kelas dilewati karena di luar filter Tahun Ajaran`);
       }
       if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
         const sampleCols = [...rows[0].keys()].slice(0, 12).join(', ');
@@ -1541,139 +1763,245 @@ export async function normalizeAndImportTables(
         );
       }
     } else if (item.target === 'pembayaran') {
-      const siswaByNis = new Map(db.siswa.map((s) => [s.nis, s]));
+      const siswaByNis = new Map<string, Siswa>();
+      for (const s of db.siswa) {
+        siswaByNis.set(s.nis, s);
+        siswaByNis.set(normalizeNisKey(s.nis), s);
+      }
+      const payIdxById = new Map<string, number>();
+      const paySppIdxByKey = new Map<string, number>();
+      db.pembayaran.forEach((p, i) => {
+        payIdxById.set(p.id, i);
+        if (!p.deleted_at && p.jenis === 'SPP' && p.id_bulan) {
+          paySppIdxByKey.set(`${normalizeNisKey(p.nis)}\0${p.id_tahun}\0${p.id_bulan}`, i);
+        }
+      });
+
+      const isStorTable = item.name.toLowerCase().includes('stor');
+      const dateKeys = isStorTable
+        ? ['tglupdate', 'tgl_update', 'tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'created_at']
+        : ['tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at'];
       let unifiedSpCount = 0;
       let relatedSkipped = 0;
+      let yearSkipped = 0;
+      let usedTglUpdate = false;
+      let convertedBulan = false;
+
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
         const nis = pickStr(r, SISWA_NIS_KEYS);
         const nominal = pickNum(r, ['nominal', 'jumlah', 'bayar', 'total'], 0);
         if (!nis || nominal <= 0) {
           summary.skipped++;
-          continue;
-        }
-        const trimmedNis = normalizeNisKey(nis);
-        if (
-          filterRelated &&
-          (filteredOutSiswaNis.has(trimmedNis) ||
-            (hasSiswaTableSelected && !keptSiswaNis.has(trimmedNis) && !existingSiswaNis.has(trimmedNis)))
-        ) {
-          relatedSkipped++;
-          summary.skipped++;
-          continue;
-        }
-        const siswa = siswaByNis.get(trimmedNis) || siswaByNis.get(nis);
-        const rawJenis = pickStr(r, ['jenis', 'id_jenis', 'kd_bayar', 'jenis_bayar', 'kode_bayar']) || (item.name.toLowerCase().includes('spp') ? 'SPP' : 'LAIN');
-        let jenis = rawJenis.trim().toUpperCase();
-        if (jenis === 'SP') {
-          jenis = 'SPP';
-          unifiedSpCount++;
-        }
-        const isStorTable = item.name.toLowerCase().includes('stor');
-        const dateKeys = isStorTable
-          ? ['tglupdate', 'tgl_update', 'tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'created_at']
-          : ['tanggal', 'tgl_bayar', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at'];
-        const tanggal = pickDate(r, dateKeys);
-        if (isStorTable && tryParseDate(pickStr(r, ['tglupdate', 'tgl_update']))) {
-          addAdj('Tanggal transaksi diambil dari kolom tglupdate');
-        }
-        const idTahun = normalizeTahunId(pickStr(r, ['id_tahun', 'tahun', 'tapel', 'tahun_ajaran']), activeTa);
-        const rawBulan = pickStr(r, ['id_bulan', 'bulan', 'bln']);
-        const idBulan = jenis === 'SPP' ? normalizeBulanId(rawBulan) : null;
-        if (rawBulan && idBulan) addAdj('Nama/angka bulan SPP dikonversi ke kode akademik 001A–012L');
-
-        const idJenjang = resolveJenjangId(
-          pickStr(r, ['id_jenjang', 'jenjang', 'unit', 'id_kelas']) || siswa?.id_jenjang || db.jenjang[0]?.id || 'J01'
-        );
-        const ketKelas = pickStr(r, ['ket_kelas', 'kelas', 'nama_kelas']) || siswa?.kelas || '-';
-        const rawIdBayar = pickStr(r, ['id_bayar', 'id_pembayaran', 'id', 'id_transaksi']);
-        const idBayar =
-          idBulan && jenis === 'SPP'
-            ? `${nis}-${idBulan}-${idTahun}`
-            : rawIdBayar || `${nis}-${jenis}-${tanggal}-${rIdx}`;
-        const kodeTransaksi =
-          pickStr(r, ['kode_transaksi', 'no_kwitansi', 'no_struk', 'kode', 'no_transaksi']) ||
-          `LEG-${tanggal.replace(/-/g, '')}-${nis}`;
-        const keterangan = pickStr(r, ['keterangan', 'ket', 'catatan', 'uraian']);
-
-        const id = stableId('pay', `${item.name}|${rawIdBayar || idBayar}|${tanggal}|${nominal}|${rIdx}`);
-        const rec: Pembayaran = {
-          id,
-          kode_transaksi: kodeTransaksi.slice(0, 40),
-          id_bayar: idBayar.slice(0, 80),
-          nis: nis.slice(0, 30),
-          id_jenjang: idJenjang,
-          ket_kelas: ketKelas.slice(0, 40),
-          id_tahun: idTahun,
-          jenis: jenis.slice(0, 10),
-          id_bulan: idBulan,
-          nominal,
-          tanggal,
-          keterangan: keterangan.slice(0, 160),
-          user_id: actor.userId,
-          updated_at: ts,
-          deleted_at: null,
-        };
-
-        const existingIdx = db.pembayaran.findIndex(
-          (p) =>
-            p.id === rec.id ||
-            (idBulan && jenis === 'SPP' && !p.deleted_at && p.nis === rec.nis && p.id_tahun === rec.id_tahun && p.jenis === 'SPP' && p.id_bulan === rec.id_bulan)
-        );
-        if (existingIdx >= 0) {
-          db.pembayaran[existingIdx] = { ...rec, id: db.pembayaran[existingIdx].id };
-          summary.updated++;
         } else {
-          db.pembayaran.push(rec);
-          summary.inserted++;
+          const trimmedNis = normalizeNisKey(nis);
+          const blockedByFilterRelated =
+            filterRelated &&
+            (filteredOutSiswaNis.has(trimmedNis) ||
+              (hasSiswaTableSelected && !keptSiswaNis.has(trimmedNis) && !existingSiswaNis.has(trimmedNis)));
+          const blockedByExistingOnly =
+            onlyExistingSiswa && !existingSiswaNis.has(trimmedNis) && !keptSiswaNis.has(trimmedNis);
+
+          if (blockedByFilterRelated || blockedByExistingOnly) {
+            relatedSkipped++;
+            summary.skipped++;
+          } else {
+            const rawTanggalStr = pickStr(r, ['tglupdate', 'tgl_update']);
+            if (isStorTable && !usedTglUpdate && rawTanggalStr && tryParseDate(rawTanggalStr)) {
+              usedTglUpdate = true;
+            }
+            const tanggal = pickDate(r, dateKeys);
+            const idTahun = normalizeTahunId(pickStr(r, ['id_tahun', 'tahun', 'tapel', 'tahun_ajaran']), activeTa);
+            const txYear = Number(tanggal.slice(0, 4));
+            const outOfTaFilter = filterIdTahunSet.size > 0 && !filterIdTahunSet.has(idTahun.toUpperCase());
+            const outOfYearFilter = filterPayYearsSet.size > 0 && !filterPayYearsSet.has(txYear);
+
+            if (outOfTaFilter || outOfYearFilter) {
+              yearSkipped++;
+              summary.skipped++;
+            } else {
+              const siswa = siswaByNis.get(trimmedNis) || siswaByNis.get(nis);
+              const rawJenis =
+                pickStr(r, ['jenis', 'id_jenis', 'kd_bayar', 'jenis_bayar', 'kode_bayar']) ||
+                (item.name.toLowerCase().includes('spp') ? 'SPP' : 'LAIN');
+              let jenis = rawJenis.trim().toUpperCase();
+              if (jenis === 'SP') {
+                jenis = 'SPP';
+                unifiedSpCount++;
+              }
+              const rawBulan = pickStr(r, ['id_bulan', 'bulan', 'bln']);
+              const idBulan = jenis === 'SPP' ? normalizeBulanId(rawBulan) : null;
+              if (!convertedBulan && rawBulan && idBulan) convertedBulan = true;
+
+              const idJenjang = resolveJenjangId(
+                pickStr(r, ['id_jenjang', 'jenjang', 'unit', 'id_kelas']) || siswa?.id_jenjang || db.jenjang[0]?.id || 'J01'
+              );
+              const ketKelas = pickStr(r, ['ket_kelas', 'kelas', 'nama_kelas']) || siswa?.kelas || '-';
+              const rawIdBayar = pickStr(r, ['id_bayar', 'id_pembayaran', 'id', 'id_transaksi']);
+              const idBayar =
+                idBulan && jenis === 'SPP'
+                  ? `${nis}-${idBulan}-${idTahun}`
+                  : rawIdBayar || `${nis}-${jenis}-${tanggal}-${rIdx}`;
+              const kodeTransaksi =
+                pickStr(r, ['kode_transaksi', 'no_kwitansi', 'no_struk', 'kode', 'no_transaksi']) ||
+                `LEG-${tanggal.replace(/-/g, '')}-${nis}`;
+              const keterangan = pickStr(r, ['keterangan', 'ket', 'catatan', 'uraian']);
+
+              const id = stableId('pay', `${item.name}|${rawIdBayar || idBayar}|${tanggal}|${nominal}|${rIdx}`);
+              const rec: Pembayaran = {
+                id,
+                kode_transaksi: kodeTransaksi.slice(0, 40),
+                id_bayar: idBayar.slice(0, 80),
+                nis: nis.slice(0, 30),
+                id_jenjang: idJenjang,
+                ket_kelas: ketKelas.slice(0, 40),
+                id_tahun: idTahun,
+                jenis: jenis.slice(0, 10),
+                id_bulan: idBulan,
+                nominal,
+                tanggal,
+                keterangan: keterangan.slice(0, 160),
+                user_id: actor.userId,
+                updated_at: ts,
+                deleted_at: null,
+              };
+
+              const sppKey = idBulan && jenis === 'SPP' ? `${trimmedNis}\0${rec.id_tahun}\0${idBulan}` : null;
+              const existingIdx = payIdxById.get(rec.id) ?? (sppKey ? paySppIdxByKey.get(sppKey) : undefined) ?? -1;
+              let changed = true;
+              let finalRec = rec;
+              if (existingIdx >= 0) {
+                const prev = db.pembayaran[existingIdx];
+                finalRec = { ...rec, id: prev.id };
+                changed =
+                  prev.kode_transaksi !== finalRec.kode_transaksi ||
+                  prev.id_jenjang !== finalRec.id_jenjang ||
+                  prev.ket_kelas !== finalRec.ket_kelas ||
+                  prev.id_tahun !== finalRec.id_tahun ||
+                  prev.jenis !== finalRec.jenis ||
+                  prev.id_bulan !== finalRec.id_bulan ||
+                  prev.nominal !== finalRec.nominal ||
+                  prev.tanggal !== finalRec.tanggal ||
+                  prev.keterangan !== finalRec.keterangan ||
+                  prev.deleted_at !== null;
+                db.pembayaran[existingIdx] = changed ? finalRec : prev;
+                if (sppKey) paySppIdxByKey.set(sppKey, existingIdx);
+                summary.updated++;
+              } else {
+                const newIdx = db.pembayaran.length;
+                payIdxById.set(rec.id, newIdx);
+                if (sppKey) paySppIdxByKey.set(sppKey, newIdx);
+                db.pembayaran.push(rec);
+                summary.inserted++;
+              }
+              if (changed) {
+                queueForCloud('pembayaran', finalRec.id, finalRec as unknown as Record<string, unknown>);
+                if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+              } else if (enqueueForCloud) {
+                skippedQueueUnchanged++;
+              }
+            }
+          }
         }
-        queueForCloud('pembayaran', rec.id, rec as unknown as Record<string, unknown>);
-        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+        if ((rIdx + 1) % ROW_YIELD_CHUNK === 0) {
+          doneRows = tableStartDoneRows + rIdx + 1;
+          onProgress?.({
+            phase: 'importing',
+            table: item.name,
+            target: item.target,
+            status: 'active',
+            rows: rows.length,
+            done_rows: doneRows,
+            total_rows: totalRowsAll,
+            done_tables: doneTables,
+            total_tables: totalTables,
+            message: `Memproses ${item.name} (${(rIdx + 1).toLocaleString('id-ID')}/${rows.length.toLocaleString('id-ID')} baris)...`,
+          });
+          await yieldEventLoop();
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
+      if (usedTglUpdate) addAdj('Tanggal transaksi diambil dari kolom tglupdate');
+      if (convertedBulan) addAdj('Nama/angka bulan SPP dikonversi ke kode akademik 001A–012L');
       if (unifiedSpCount > 0) {
         addAdj(`${unifiedSpCount} transaksi berkode SP lama disatukan ke kode SPP`);
       }
       if (relatedSkipped > 0) {
-        addAdj(`${relatedSkipped} transaksi pembayaran dilewati mengikuti filter siswa`);
+        addAdj(`${relatedSkipped} transaksi pembayaran dilewati (tidak cocok data siswa)`);
+      }
+      if (yearSkipped > 0) {
+        addAdj(`${yearSkipped} transaksi pembayaran dilewati (di luar filter Tahun Ajaran / Tahun)`);
       }
     } else if (item.target === 'pemasukan' || item.target === 'pengeluaran') {
       const list = item.target === 'pemasukan' ? db.pemasukan : db.pengeluaran;
+      const kasIdxMap = new Map<string, number>();
+      list.forEach((x, i) => kasIdxMap.set(x.id, i));
       const defaultKode = item.target === 'pemasukan' ? 'LL' : 'PU';
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
         const nominal = pickNum(r, ['nominal', 'jumlah', 'nilai', 'biaya'], 0);
         if (nominal <= 0) {
           summary.skipped++;
-          continue;
-        }
-        const idJenis = (pickStr(r, ['id_jenis', 'jenis', 'kode', 'kategori', 'kd_jenis']) || defaultKode)
-          .toUpperCase()
-          .slice(0, 10);
-        const tanggal = pickDate(r, ['tanggal', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at']);
-        const keterangan = pickStr(r, ['keterangan', 'ket', 'uraian', 'deskripsi', 'catatan']) || idJenis;
-        const rawId = pickStr(r, ['id', 'id_pemasukan', 'id_pengeluaran', 'id_kas', 'no']);
-        const id = stableId(item.target === 'pemasukan' ? 'in' : 'out', `${item.name}|${rawId || rIdx}|${tanggal}|${nominal}|${keterangan}`);
-        const rec: KasEntry = {
-          id,
-          id_jenis: idJenis,
-          nominal,
-          tanggal,
-          keterangan: keterangan.slice(0, 160),
-          user_id: actor.userId,
-          updated_at: ts,
-          deleted_at: null,
-        };
-        const idx = list.findIndex((x) => x.id === rec.id);
-        if (idx >= 0) {
-          list[idx] = rec;
-          summary.updated++;
         } else {
-          list.push(rec);
-          summary.inserted++;
+          const idJenis = (pickStr(r, ['id_jenis', 'jenis', 'kode', 'kategori', 'kd_jenis']) || defaultKode)
+            .toUpperCase()
+            .slice(0, 10);
+          const tanggal = pickDate(r, ['tanggal', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at']);
+          const keterangan = pickStr(r, ['keterangan', 'ket', 'uraian', 'deskripsi', 'catatan']) || idJenis;
+          const rawId = pickStr(r, ['id', 'id_pemasukan', 'id_pengeluaran', 'id_kas', 'no']);
+          const id = stableId(item.target === 'pemasukan' ? 'in' : 'out', `${item.name}|${rawId || rIdx}|${tanggal}|${nominal}|${keterangan}`);
+          const rec: KasEntry = {
+            id,
+            id_jenis: idJenis,
+            nominal,
+            tanggal,
+            keterangan: keterangan.slice(0, 160),
+            user_id: actor.userId,
+            updated_at: ts,
+            deleted_at: null,
+          };
+          const idx = kasIdxMap.get(rec.id) ?? -1;
+          let changed = true;
+          if (idx >= 0) {
+            const prev = list[idx];
+            changed =
+              prev.id_jenis !== rec.id_jenis ||
+              prev.nominal !== rec.nominal ||
+              prev.tanggal !== rec.tanggal ||
+              prev.keterangan !== rec.keterangan ||
+              prev.deleted_at !== null;
+            list[idx] = changed ? rec : prev;
+            summary.updated++;
+          } else {
+            kasIdxMap.set(rec.id, list.length);
+            list.push(rec);
+            summary.inserted++;
+          }
+          if (changed) {
+            queueForCloud(item.target, rec.id, rec as unknown as Record<string, unknown>);
+            if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+          } else if (enqueueForCloud) {
+            skippedQueueUnchanged++;
+          }
         }
-        queueForCloud(item.target, rec.id, rec as unknown as Record<string, unknown>);
-        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
+        if ((rIdx + 1) % ROW_YIELD_CHUNK === 0) {
+          doneRows = tableStartDoneRows + rIdx + 1;
+          onProgress?.({
+            phase: 'importing',
+            table: item.name,
+            target: item.target,
+            status: 'active',
+            rows: rows.length,
+            done_rows: doneRows,
+            total_rows: totalRowsAll,
+            done_tables: doneTables,
+            total_tables: totalTables,
+            message: `Memproses ${item.name} (${(rIdx + 1).toLocaleString('id-ID')}/${rows.length.toLocaleString('id-ID')} baris)...`,
+          });
+          await yieldEventLoop();
+        }
       }
+      doneRows = tableStartDoneRows + rows.length;
       addAdj('Menambahkan UUID unik, updated_at, dan penanda soft-delete');
     } else if (item.target === 'school_profile') {
       const first = rows[0];
@@ -1694,6 +2022,7 @@ export async function normalizeAndImportTables(
         summary.updated++;
         addAdj('Profil sekolah diperbarui tanpa menimpa logo yayasan yang aktif');
       }
+      doneRows = tableStartDoneRows + rows.length;
     }
 
     summary.adjustments = [...adjSet];
@@ -1708,6 +2037,8 @@ export async function normalizeAndImportTables(
       target: item.target,
       status: 'done',
       rows: rows.length,
+      done_rows: doneRows,
+      total_rows: totalRowsAll,
       done_tables: doneTables,
       total_tables: totalTables,
       message: `Selesai ${item.name} (+${summary.inserted} baru, ~${summary.updated} perbarui)`,
@@ -1717,8 +2048,16 @@ export async function normalizeAndImportTables(
 
   await flushSyncBatchIfNeeded(true);
 
+  if (enqueueForCloud && skippedQueueUnchanged > 0) {
+    warnings.push(
+      `${skippedQueueUnchanged.toLocaleString('id-ID')} baris yang datanya tidak berubah dilewati dari antrean sinkronisasi.`
+    );
+  }
+
   onProgress?.({
     phase: 'saving',
+    done_rows: totalRowsAll,
+    total_rows: totalRowsAll,
     done_tables: totalTables,
     total_tables: totalTables,
     message: 'Menyimpan perubahan ke database SQLite...',
@@ -1734,6 +2073,9 @@ export async function normalizeAndImportTables(
   if (filterAngkatanSet.size > 0) filterNoteParts.push(`angkatan=${[...filterAngkatanSet].sort().join('/')}`);
   if (filterAngkatanMin !== null) filterNoteParts.push(`min=${filterAngkatanMin}`);
   if (filterAngkatanMax !== null) filterNoteParts.push(`max=${filterAngkatanMax}`);
+  if (filterIdTahunSet.size > 0) filterNoteParts.push(`ta=${[...filterIdTahunSet].join('/')}`);
+  if (filterPayYearsSet.size > 0) filterNoteParts.push(`tahun_bayar=${[...filterPayYearsSet].sort().join('/')}`);
+  if (onlyExistingSiswa) filterNoteParts.push('hanya_siswa_ada');
   const filterSuffix = filterNoteParts.length > 0 ? ` (filter: ${filterNoteParts.join(', ')})` : '';
   writeAudit(
     actor,

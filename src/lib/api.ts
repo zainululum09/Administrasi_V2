@@ -101,6 +101,19 @@ export function formatWaktu(iso: string | null | undefined): string {
   });
 }
 
+export function formatEta(seconds: number | null | undefined): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '';
+  if (seconds === 0) return 'Selesai sebentar lagi';
+  const total = Math.round(seconds);
+  if (total < 60) return `± ${total} dtk lagi`;
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  if (m < 60) return s > 0 ? `± ${m} mnt ${s} dtk lagi` : `± ${m} mnt lagi`;
+  const h = Math.floor(m / 60);
+  const rm = m % 60;
+  return rm > 0 ? `± ${h} jam ${rm} mnt lagi` : `± ${h} jam lagi`;
+}
+
 export function todayIsoDate(): string {
   const d = new Date();
   const y = d.getFullYear();
