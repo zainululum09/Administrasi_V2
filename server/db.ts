@@ -1,23 +1,25 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import type {
-  AuditLog,
-  BulanAkademik,
-  IntervalMode,
-  Jenjang,
-  JenisBayar,
-  JenisKas,
-  KasEntry,
-  Kelas,
-  KelasSiswa,
-  Pembayaran,
-  SchoolProfile,
-  Siswa,
-  SyncQueueItem,
-  TahunAjaran,
-  UserAccount,
-  UserRole,
+import {
+  DEFAULT_PRINT_SETTINGS,
+  type AuditLog,
+  type BulanAkademik,
+  type IntervalMode,
+  type Jenjang,
+  type JenisBayar,
+  type JenisKas,
+  type KasEntry,
+  type Kelas,
+  type KelasSiswa,
+  type Pembayaran,
+  type SchoolProfile,
+  type Siswa,
+  type SyncQueueItem,
+  type TahunAjaran,
+  type UserAccount,
+  type UserRole,
 } from '../src/types';
 import { hashPassword } from './security';
 import {
@@ -77,27 +79,44 @@ export interface DatabaseSchema {
   receipt_seq: Record<string, number>;
 }
 
+function resolveExternalDefaultDataDir(): string {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'KasSekolah', 'data');
+  }
+  return path.join(os.homedir(), '.kassekolah', 'data');
+}
+
+const LEGACY_APP_DATA_DIR = path.resolve(process.cwd(), 'data');
+// Pointer file moved OUT of data/ so the app does not need to create a data/ folder inside the app directory
+const DATA_DIR_POINTER_FILE = process.env.DATA_DIR_CONFIG_FILE?.trim()
+  ? path.resolve(process.env.DATA_DIR_CONFIG_FILE.trim())
+  : path.resolve(process.cwd(), '.kassekolah_data_dir');
+const INSTALLER_CFG_FILE = path.resolve(process.cwd(), 'queue-dir.cfg');
+const LEGACY_POINTER_FILE = path.join(LEGACY_APP_DATA_DIR, '.active_data_dir');
 const DEFAULT_DATA_DIR = process.env.DATA_DIR?.trim()
   ? path.resolve(process.env.DATA_DIR.trim())
-  : path.resolve(process.cwd(), 'data');
-
-const DATA_DIR_POINTER_FILE = path.join(DEFAULT_DATA_DIR, '.active_data_dir');
-const LEGACY_JSON_DB_FILE = path.join(DEFAULT_DATA_DIR, 'kassekolah.db.json');
+  : resolveExternalDefaultDataDir();
+const LEGACY_JSON_DB_FILE = path.join(LEGACY_APP_DATA_DIR, 'kassekolah.db.json');
 
 let activeDataDir = DEFAULT_DATA_DIR;
 
 function readSavedDataDirPointer(): string | null {
   if (process.env.DATA_DIR?.trim()) return null;
-  try {
-    if (!fs.existsSync(DATA_DIR_POINTER_FILE)) return null;
-    const raw = fs.readFileSync(DATA_DIR_POINTER_FILE, 'utf8').trim();
-    if (!raw || raw.includes('\0')) return null;
-    const resolved = path.resolve(raw);
-    if (fs.existsSync(path.join(resolved, 'kassekolah.sqlite'))) {
-      return resolved;
+  const candidates = [DATA_DIR_POINTER_FILE, INSTALLER_CFG_FILE, LEGACY_POINTER_FILE];
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const raw = fs.readFileSync(file, 'utf8').trim();
+      if (!raw || raw.includes('\0')) continue;
+      return path.resolve(raw);
+    } catch {
+      // ignore pointer read errors and try next candidate
     }
-  } catch {
-    // ignore pointer read errors and fall back to default
+  }
+  // Keep backwards compatibility if a dev workspace already has data/kassekolah.sqlite
+  if (fs.existsSync(path.join(LEGACY_APP_DATA_DIR, 'kassekolah.sqlite'))) {
+    return LEGACY_APP_DATA_DIR;
   }
   return null;
 }
@@ -155,6 +174,10 @@ function createInitialSchema(): DatabaseSchema {
       header_kop: 'YAYASAN PENDIDIKAN NUSANTARA',
       footer_kwitansi: 'Simpan struk ini sebagai bukti pembayaran sah.',
       logo_url: '/src/assets/images/logo_yayasan_default_1798185986002.jpg',
+      print_settings: {
+        thermal: { ...DEFAULT_PRINT_SETTINGS.thermal },
+        a4: { ...DEFAULT_PRINT_SETTINGS.a4 },
+      },
       updated_at: ts,
     },
     users: [],
@@ -269,9 +292,21 @@ function normalizeSchema(parsed: DatabaseSchema): DatabaseSchema {
       parsed.tahun_ajaran[parsed.tahun_ajaran.length - 1].is_active = true;
     }
   }
-  // Ensure app_name defaults cleanly for existing DB files
-  if (parsed.school_profile && !parsed.school_profile.app_name?.trim()) {
-    parsed.school_profile.app_name = 'KasSekolah';
+  // Ensure app_name & print_settings default cleanly for existing DB files
+  if (parsed.school_profile) {
+    if (!parsed.school_profile.app_name?.trim()) {
+      parsed.school_profile.app_name = 'KasSekolah';
+    }
+    parsed.school_profile.print_settings = {
+      thermal: {
+        ...DEFAULT_PRINT_SETTINGS.thermal,
+        ...(parsed.school_profile.print_settings?.thermal || {}),
+      },
+      a4: {
+        ...DEFAULT_PRINT_SETTINGS.a4,
+        ...(parsed.school_profile.print_settings?.a4 || {}),
+      },
+    };
   }
   // Ensure kelas master array exists & seed from existing siswa/kelas_siswa if empty
   if (!Array.isArray(parsed.kelas)) {
@@ -365,8 +400,8 @@ export async function reconfigureMainDbDir(newDir: string): Promise<{ ok: true; 
     persist();
   }
   if (!process.env.DATA_DIR?.trim()) {
-    fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
     if (resolved !== DEFAULT_DATA_DIR) {
+      fs.mkdirSync(path.dirname(DATA_DIR_POINTER_FILE), { recursive: true });
       fs.writeFileSync(DATA_DIR_POINTER_FILE, resolved, 'utf8');
     } else if (fs.existsSync(DATA_DIR_POINTER_FILE)) {
       fs.unlinkSync(DATA_DIR_POINTER_FILE);
@@ -379,7 +414,6 @@ export async function initMainDb(): Promise<{
   migratedFromJson: boolean;
   dbPath: string;
 }> {
-  fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
   const savedDir = readSavedDataDirPointer();
   activeDataDir = savedDir || DEFAULT_DATA_DIR;
   fs.mkdirSync(activeDataDir, { recursive: true });

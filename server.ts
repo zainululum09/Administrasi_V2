@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import writeXlsxFile, { type Feature, type FileContent, type Row } from 'write-excel-file/node';
 import { insertElementMarkupAccordingToOrderOfSiblings } from 'write-excel-file/utility';
-import type { IntervalMode, Pembayaran, ReceiptData, TahunAjaran, UserRole } from './src/types';
+import { DEFAULT_PRINT_SETTINGS, type IntervalMode, type Pembayaran, type ReceiptData, type TahunAjaran, type UserRole } from './src/types';
 import {
   buildKelasId,
   consumeLegacyJsonQueue,
@@ -539,6 +539,62 @@ app.put('/api/master/profile', requireAuth, requireRoles('superadmin'), (req, re
   res.json(db.school_profile);
 });
 
+const printSettingsSchema = z.object({
+  thermal: z.object({
+    paper_width_mm: z.number().min(48).max(110),
+    content_width_mm: z.number().min(40).max(106),
+    margin_top_mm: z.number().min(0).max(30),
+    margin_right_mm: z.number().min(0).max(30),
+    margin_bottom_mm: z.number().min(0).max(30),
+    margin_left_mm: z.number().min(0).max(30),
+    font_size_px: z.number().min(8).max(18),
+    show_logo: z.boolean(),
+    show_footer: z.boolean(),
+  }),
+  a4: z.object({
+    paper_size: z.enum(['A4', 'F4', 'Letter']),
+    orientation: z.enum(['portrait', 'landscape']),
+    margin_top_mm: z.number().min(0).max(50),
+    margin_right_mm: z.number().min(0).max(50),
+    margin_bottom_mm: z.number().min(0).max(50),
+    margin_left_mm: z.number().min(0).max(50),
+    font_size_px: z.number().min(8).max(16),
+    show_logo: z.boolean(),
+    show_kop: z.boolean(),
+  }),
+});
+
+app.put('/api/master/print-settings', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const parsed = printSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Pengaturan cetak tidak valid. Periksa batas ukuran kertas, margin, dan font.' });
+    return;
+  }
+  const db = getDb();
+  const nextSettings = {
+    thermal: {
+      ...DEFAULT_PRINT_SETTINGS.thermal,
+      ...parsed.data.thermal,
+      content_width_mm: Math.min(parsed.data.thermal.content_width_mm, parsed.data.thermal.paper_width_mm),
+    },
+    a4: {
+      ...DEFAULT_PRINT_SETTINGS.a4,
+      ...parsed.data.a4,
+    },
+  };
+  db.school_profile.print_settings = nextSettings;
+  db.school_profile.updated_at = new Date().toISOString();
+  enqueueSync('school_profile', '1', 'upsert', db.school_profile as unknown as Record<string, unknown>);
+  writeAudit(
+    req.auth!,
+    'UPDATE',
+    'pengaturan_cetak',
+    `Memperbarui pengaturan cetak Thermal (${nextSettings.thermal.paper_width_mm}mm) & ${nextSettings.a4.paper_size} (${nextSettings.a4.orientation}).`
+  );
+  saveDb();
+  res.json(nextSettings);
+});
+
 const simpleMasterSchema = z.object({
   id: z.string().min(1).max(12).regex(/^[a-zA-Z0-9_-]+$/),
   nama: z.string().min(1).max(80),
@@ -780,6 +836,92 @@ app.delete('/api/master/:type/:id', requireAuth, requireRoles('superadmin', 'adm
   writeAudit(req.auth!, 'DELETE', type, `Menghapus kode ${id}`);
   saveDb();
   res.json({ ok: true });
+});
+
+app.post('/api/master/:type/batch-delete', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const type = req.params.type;
+  const allowed = ['jenjang', 'kelas', 'tahun_ajaran', 'jenis_bayar', 'jenis_masuk', 'jenis_keluar'] as const;
+  if (!allowed.includes(type as (typeof allowed)[number])) {
+    res.status(404).json({ error: 'Jenis master tidak dikenali.' });
+    return;
+  }
+  const parsed = z.object({ ids: z.array(z.string().min(1)).min(1) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Pilih minimal 1 data master untuk dihapus.' });
+    return;
+  }
+  const db = getDb();
+  const key = type as (typeof allowed)[number];
+  const arr = db[key] as Array<{ id: string; is_active?: boolean }>;
+  const targetSet = new Set(parsed.data.ids.map((x) => x.trim()));
+  let deleted = 0;
+  let skipped = 0;
+  const kept: typeof arr = [];
+
+  for (const item of arr) {
+    if (!targetSet.has(item.id)) {
+      kept.push(item);
+      continue;
+    }
+    if ((type === 'jenis_bayar' && item.id === 'SPP') || (type === 'tahun_ajaran' && item.is_active)) {
+      kept.push(item);
+      skipped++;
+      continue;
+    }
+    deleted++;
+  }
+
+  if (deleted > 0) {
+    (db[key] as unknown) = kept;
+    writeAudit(
+      req.auth!,
+      'BATCH_DELETE',
+      type,
+      `Menghapus ${deleted} data master${skipped > 0 ? ` (${skipped} dilewati karena dilindungi)` : ''}.`
+    );
+    saveDb();
+  }
+  res.json({ ok: true, deleted, skipped });
+});
+
+app.post('/api/master/:type/batch-toggle', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
+  const type = req.params.type;
+  if (type !== 'jenjang' && type !== 'kelas') {
+    res.status(400).json({ error: 'Status aktif massal hanya tersedia untuk Jenjang dan Kelas.' });
+    return;
+  }
+  const parsed = z
+    .object({
+      ids: z.array(z.string().min(1)).min(1),
+      is_active: z.boolean(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Parameter batch toggle tidak valid.' });
+    return;
+  }
+  const db = getDb();
+  const targetSet = new Set(parsed.data.ids.map((x) => x.trim().toUpperCase()));
+  const list = type === 'jenjang' ? db.jenjang : db.kelas || [];
+  let updated = 0;
+  for (const item of list) {
+    if (!targetSet.has(item.id.toUpperCase())) continue;
+    item.is_active = parsed.data.is_active;
+    if (type === 'jenjang') {
+      enqueueSync('jenjang', item.id, 'upsert', item as unknown as Record<string, unknown>);
+    }
+    updated++;
+  }
+  if (updated > 0) {
+    writeAudit(
+      req.auth!,
+      'BATCH_TOGGLE',
+      type,
+      `Mengubah status ${updated} ${type} menjadi ${parsed.data.is_active ? 'Aktif' : 'Nonaktif'}.`
+    );
+    saveDb();
+  }
+  res.json({ ok: true, updated });
 });
 
 // ---------- Users ----------
@@ -1085,6 +1227,32 @@ app.delete('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', '
   writeAudit(req.auth!, 'DELETE', 'siswa', `Menghapus siswa ${rec.nis} - ${rec.nama}.`);
   saveDb();
   res.json({ ok: true });
+});
+
+app.post('/api/siswa/batch-delete', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+  const parsed = z.object({ nis_list: z.array(z.string().min(1)).min(1) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Pilih minimal 1 siswa untuk dihapus.' });
+    return;
+  }
+  const db = getDb();
+  const targetSet = new Set(parsed.data.nis_list.map((n) => n.trim()));
+  const ts = new Date().toISOString();
+  let deleted = 0;
+
+  for (const rec of db.siswa) {
+    if (rec.deleted_at || !targetSet.has(rec.nis)) continue;
+    rec.deleted_at = ts;
+    rec.updated_at = ts;
+    enqueueSync('siswa', rec.nis, 'delete', rec as unknown as Record<string, unknown>);
+    deleted++;
+  }
+
+  if (deleted > 0) {
+    writeAudit(req.auth!, 'BATCH_DELETE', 'siswa', `Menghapus ${deleted} data siswa secara massal (soft-delete).`);
+    saveDb();
+  }
+  res.json({ ok: true, deleted });
 });
 
 // Mapping Kelas Massal (kenaikan / pindah kelas per tahun ajaran)

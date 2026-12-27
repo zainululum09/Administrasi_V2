@@ -61,6 +61,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [jenjangFilter, setJenjangFilter] = useState('ALL');
+  const [kelasFilter, setKelasFilter] = useState('ALL');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Add/Edit Modal
@@ -77,7 +78,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
     ttl: '',
   });
 
-  // Mapping kelas massal
+  // Batch select & Mapping kelas massal
   const [selectedNis, setSelectedNis] = useState<string[]>([]);
   const [targetTa, setTargetTa] = useState(
     master.tahun_ajaran.find((t) => t.is_active)?.id || master.tahun_ajaran[0]?.id || 'TH2627'
@@ -96,6 +97,55 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
     [master.kelas]
   );
 
+  const filterKelasOptions = useMemo(() => {
+    const all = master.kelas || [];
+    const byJenjang =
+      jenjangFilter === 'ALL'
+        ? all
+        : all.filter((k) => !k.id_jenjang || k.id_jenjang === jenjangFilter);
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const k of byJenjang) {
+      if (!seen.has(k.nama)) {
+        seen.add(k.nama);
+        out.push(k.nama);
+      }
+    }
+    return out;
+  }, [master.kelas, jenjangFilter]);
+
+  const selectedJenjangSet = useMemo(() => {
+    const s = new Set<string>();
+    const nisSet = new Set(selectedNis);
+    for (const row of list) {
+      if (nisSet.has(row.nis) && row.id_jenjang) s.add(row.id_jenjang);
+    }
+    return Array.from(s);
+  }, [list, selectedNis]);
+
+  const hasMixedSelectedJenjang = selectedJenjangSet.length > 1 && !targetJenjang;
+
+  const mappingJenjangScope = useMemo(() => {
+    if (targetJenjang) return targetJenjang;
+    if (selectedJenjangSet.length === 1) return selectedJenjangSet[0];
+    if (selectedJenjangSet.length === 0 && jenjangFilter !== 'ALL') return jenjangFilter;
+    return null;
+  }, [targetJenjang, selectedJenjangSet, jenjangFilter]);
+
+  const mappingKelasOptions = useMemo(() => {
+    if (hasMixedSelectedJenjang) return [];
+    if (mappingJenjangScope) {
+      return activeKelas.filter((k) => k.id_jenjang === mappingJenjangScope);
+    }
+    return activeKelas;
+  }, [activeKelas, mappingJenjangScope, hasMixedSelectedJenjang]);
+
+  useEffect(() => {
+    if (targetKelas && !mappingKelasOptions.some((k) => k.nama === targetKelas)) {
+      setTargetKelas('');
+    }
+  }, [mappingKelasOptions, targetKelas]);
+
   const pager = usePagination(list, 10);
 
   const load = async () => {
@@ -104,8 +154,13 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
       const qs = new URLSearchParams();
       if (search.trim()) qs.set('q', search.trim());
       if (jenjangFilter !== 'ALL') qs.set('jenjang', jenjangFilter);
+      if (kelasFilter !== 'ALL') qs.set('kelas', kelasFilter);
       const res = await apiFetch<Siswa[]>(`/api/siswa?${qs.toString()}`);
       setList(res);
+      setSelectedNis((prev) => {
+        const allowed = new Set(res.map((r) => r.nis));
+        return prev.filter((n) => allowed.has(n));
+      });
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat siswa.' });
     } finally {
@@ -116,7 +171,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   useEffect(() => {
     const t = setTimeout(() => void load(), 150);
     return () => clearTimeout(t);
-  }, [search, jenjangFilter]);
+  }, [search, jenjangFilter, kelasFilter]);
 
   const jenjangMap = useMemo(() => new Map(master.jenjang.map((j) => [j.id, j.nama])), [master.jenjang]);
 
@@ -199,6 +254,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
     if (!ok) return;
     try {
       await apiFetch(`/api/siswa/${encodeURIComponent(s.nis)}`, { method: 'DELETE' });
+      setSelectedNis((prev) => prev.filter((n) => n !== s.nis));
       setMsg({ type: 'ok', text: `Siswa ${s.nama} dihapus (soft-delete untuk sinkronisasi).` });
       notifySuccess('Siswa dihapus', `${s.nama} (${s.nis})`);
       onSyncPendingChanged();
@@ -207,6 +263,34 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
       const text = err instanceof Error ? err.message : 'Gagal menghapus.';
       setMsg({ type: 'err', text });
       notifyError('Gagal menghapus siswa', text);
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    if (selectedNis.length === 0) return;
+    const ok = await confirmDialog({
+      title: `Hapus ${selectedNis.length} Siswa Terpilih?`,
+      text: `${selectedNis.length} data siswa akan dihapus sekaligus (soft-delete untuk sinkronisasi).`,
+      confirmText: 'Ya, Hapus Semua',
+      danger: true,
+    });
+    if (!ok) return;
+    setMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; deleted: number }>('/api/siswa/batch-delete', {
+        method: 'POST',
+        body: JSON.stringify({ nis_list: selectedNis }),
+      });
+      setSelectedNis([]);
+      const text = `${res.deleted} data siswa berhasil dihapus.`;
+      setMsg({ type: 'ok', text });
+      notifySuccess('Hapus massal selesai', text);
+      onSyncPendingChanged();
+      await load();
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Gagal menghapus data siswa terpilih.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal hapus massal', text);
     }
   };
 
@@ -402,7 +486,10 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         <div className="inline-flex rounded-lg bg-slate-200/70 p-1">
           <button
             type="button"
-            onClick={() => setSubTab('data')}
+            onClick={() => {
+              setSubTab('data');
+              setSelectedNis([]);
+            }}
             className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
               subTab === 'data' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
@@ -411,7 +498,10 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('mapping')}
+            onClick={() => {
+              setSubTab('mapping');
+              setSelectedNis([]);
+            }}
             className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
               subTab === 'mapping' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
@@ -447,7 +537,16 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         </div>
         <select
           value={jenjangFilter}
-          onChange={(e) => setJenjangFilter(e.target.value)}
+          onChange={(e) => {
+            const nextJenjang = e.target.value;
+            setJenjangFilter(nextJenjang);
+            if (kelasFilter !== 'ALL' && nextJenjang !== 'ALL') {
+              const stillValid = (master.kelas || []).some(
+                (k) => k.nama === kelasFilter && (!k.id_jenjang || k.id_jenjang === nextJenjang)
+              );
+              if (!stillValid) setKelasFilter('ALL');
+            }
+          }}
           className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 outline-none"
         >
           <option value="ALL">Semua Jenjang</option>
@@ -457,7 +556,45 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
             </option>
           ))}
         </select>
+        <select
+          value={kelasFilter}
+          onChange={(e) => setKelasFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 outline-none"
+        >
+          <option value="ALL">Semua Kelas</option>
+          {filterKelasOptions.map((namaKelas) => (
+            <option key={namaKelas} value={namaKelas}>
+              {namaKelas}
+            </option>
+          ))}
+        </select>
       </div>
+
+      {/* Batch delete bar on Daftar Siswa tab */}
+      {subTab === 'data' && canEdit && selectedNis.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-2.5">
+          <div className="text-xs font-semibold text-rose-900">
+            {selectedNis.length} siswa dipilih
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedNis([])}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+            >
+              Batal Pilih
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBatchDelete()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Hapus Terpilih
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Bulk mapping bar */}
       {subTab === 'mapping' && canEdit && (
@@ -499,27 +636,42 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-600">Kelas Baru</label>
-              <input
-                type="text"
-                list="master-kelas-options"
-                value={targetKelas}
-                onChange={(e) => setTargetKelas(e.target.value)}
-                placeholder="Pilih / ketik kelas"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-              />
-            </div>
-            <div>
               <label className="mb-1 block text-[11px] font-medium text-slate-600">Jenjang (Opsional)</label>
               <select
                 value={targetJenjang}
                 onChange={(e) => setTargetJenjang(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
               >
-                <option value="">Tetap</option>
+                <option value="">Sesuai Jenjang Asal</option>
                 {activeJenjang.map((j) => (
                   <option key={j.id} value={j.id}>
                     {j.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                Kelas Baru{mappingJenjangScope ? ` (${jenjangMap.get(mappingJenjangScope) || mappingJenjangScope})` : ''}
+              </label>
+              <select
+                value={targetKelas}
+                onChange={(e) => setTargetKelas(e.target.value)}
+                disabled={hasMixedSelectedJenjang || mappingKelasOptions.length === 0}
+                className="min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
+              >
+                <option value="">
+                  {hasMixedSelectedJenjang
+                    ? 'Pilih Jenjang Tujuan dulu'
+                    : mappingKelasOptions.length === 0
+                      ? 'Tidak ada kelas di jenjang ini'
+                      : '-- Pilih Kelas Baru --'}
+                </option>
+                {mappingKelasOptions.map((k) => (
+                  <option key={k.id} value={k.nama}>
+                    {mappingJenjangScope
+                      ? k.nama
+                      : `${k.nama}${k.id_jenjang ? ` (${jenjangMap.get(k.id_jenjang) || k.id_jenjang})` : ''}`}
                   </option>
                 ))}
               </select>
@@ -531,7 +683,22 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
             >
               Terapkan Kenaikan / Pindah Kelas
             </button>
+            {selectedNis.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleBatchDelete()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Terpilih
+              </button>
+            )}
           </div>
+          {hasMixedSelectedJenjang && (
+            <p className="text-[11px] font-medium text-amber-800">
+              Siswa yang dipilih berasal dari lebih dari 1 jenjang ({selectedJenjangSet.map((j) => jenjangMap.get(j) || j).join(', ')}). Pilih <strong>Jenjang (Opsional)</strong> di atas atau filter satu jenjang agar dropdown Kelas Baru tampil.
+            </p>
+          )}
         </div>
       )}
 
@@ -547,12 +714,13 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
               <tr>
-                {subTab === 'mapping' && canEdit && (
+                {canEdit && (
                   <th className="w-10 px-4 py-2.5">
                     <input
                       type="checkbox"
                       checked={list.length > 0 && selectedNis.length === list.length}
                       onChange={toggleSelectAll}
+                      aria-label="Pilih semua siswa"
                       className="h-4 w-4 rounded border-slate-300 accent-blue-700"
                     />
                   </th>
@@ -581,13 +749,14 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                 </tr>
               ) : (
                 pager.paginatedItems.map((s) => (
-                  <tr key={s.nis} className="hover:bg-slate-50">
-                    {subTab === 'mapping' && canEdit && (
+                  <tr key={s.nis} className={`hover:bg-slate-50 ${selectedNis.includes(s.nis) ? 'bg-indigo-50/30' : ''}`}>
+                    {canEdit && (
                       <td className="px-4 py-2.5">
                         <input
                           type="checkbox"
                           checked={selectedNis.includes(s.nis)}
                           onChange={() => toggleSelect(s.nis)}
+                          aria-label={`Pilih ${s.nama}`}
                           className="h-4 w-4 rounded border-slate-300 accent-blue-700"
                         />
                       </td>

@@ -4,6 +4,7 @@ import {
   formatHariTanggal,
   formatRupiahDesimal,
   resolveLogoUrl,
+  resolvePrintSettings,
   triggerPrint,
 } from '../lib/api';
 import type { ReceiptData, SchoolProfile } from '../types';
@@ -25,6 +26,8 @@ interface ThermalPaperProps {
  */
 export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
   const logoSrc = resolveLogoUrl(profile.logo_url);
+  const thermal = resolvePrintSettings(profile.print_settings).thermal;
+  const contentWidthMm = Math.max(40, Math.min(thermal.content_width_mm, thermal.paper_width_mm));
 
   // Kelompokkan item SPP seperti cetak_kwitansi_hari.php (1. Juli, 2. Agustus, ... + T.A.)
   const sppItems = receipt.items.filter((i) => i.label.toUpperCase().startsWith('SPP '));
@@ -33,17 +36,24 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
 
   return (
     <div
-      className="print-thermal-80 mx-auto w-[290px] bg-white px-3.5 py-4 text-slate-950"
-      style={{ fontFamily: 'Arial, "Plus Jakarta Sans", sans-serif', fontSize: '12px' }}
+      className="print-thermal-80 mx-auto bg-white px-3.5 py-4 text-slate-950"
+      style={{
+        fontFamily: 'Arial, "Plus Jakarta Sans", sans-serif',
+        fontSize: `${thermal.font_size_px}px`,
+        width: `${contentWidthMm}mm`,
+        maxWidth: `${contentWidthMm}mm`,
+      }}
     >
       {/* Header Yayasan + Logo */}
       <div className="text-center">
-        <img
-          src={logoSrc}
-          alt={profile.nama_sekolah}
-          referrerPolicy="no-referrer"
-          className="thermal-logo mx-auto mb-1.5 h-10 w-10 object-contain"
-        />
+        {thermal.show_logo && (
+          <img
+            src={logoSrc}
+            alt={profile.nama_sekolah}
+            referrerPolicy="no-referrer"
+            className="thermal-logo mx-auto mb-1.5 h-10 w-10 object-contain"
+          />
+        )}
         {profile.header_kop && (
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-900">
             {profile.header_kop}
@@ -169,7 +179,7 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
         {formatHariTanggal(receipt.tanggal)}
       </div>
 
-      {profile.footer_kwitansi && (
+      {thermal.show_footer && profile.footer_kwitansi && (
         <div className="mt-2 border-t border-dashed border-slate-400 pt-1.5 text-center text-[9.5px] text-slate-600">
           {profile.footer_kwitansi}
         </div>
@@ -186,9 +196,10 @@ interface ModalProps {
 }
 
 export function ReceiptPreviewModal({ receipt, profile, onClose, onPreparePrint }: ModalProps) {
+  const thermal = resolvePrintSettings(profile.print_settings).thermal;
   const handlePrint = () => {
     onPreparePrint(receipt);
-    triggerPrint('thermal');
+    triggerPrint('thermal', profile.print_settings);
   };
 
   return createPortal(
@@ -201,7 +212,9 @@ export function ReceiptPreviewModal({ receipt, profile, onClose, onPreparePrint 
       <div className="ks-modal-enter my-auto flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Pratinjau Kwitansi 80mm</h3>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Pratinjau Kwitansi {thermal.paper_width_mm}mm
+            </h3>
             <p className="text-xs text-slate-500 tabular-nums">{receipt.kode_transaksi}</p>
           </div>
           <button
@@ -234,7 +247,7 @@ export function ReceiptPreviewModal({ receipt, profile, onClose, onPreparePrint 
             className="ks-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Printer className="h-3.5 w-3.5" />
-            Cetak Thermal 80mm
+            Cetak Thermal {thermal.paper_width_mm}mm
           </button>
         </div>
       </div>

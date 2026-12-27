@@ -18,6 +18,7 @@ import {
   Minus,
   Pause,
   Play,
+  Printer,
   RefreshCw,
   Settings,
   ShieldAlert,
@@ -84,6 +85,7 @@ const LAPORAN_SUB_ITEMS: Array<{ id: ReportCategory; label: string }> = [
 
 const SETTINGS_LABELS: Record<SettingsTab, string> = {
   profil: 'Profil & Logo',
+  cetak: 'Pengaturan Cetak',
   master: 'Data Master',
   users: 'Pengguna',
   audit: 'Audit Log',
@@ -257,7 +259,7 @@ export default function App() {
     const canAudit = canUsers || user.role === 'kepsek';
     const allowed: SettingsTab[] = [
       ...(isSuper ? (['profil'] as SettingsTab[]) : []),
-      ...(canUsers ? (['master', 'users'] as SettingsTab[]) : []),
+      ...(canUsers ? (['cetak', 'master', 'users'] as SettingsTab[]) : []),
       ...(canAudit ? (['audit'] as SettingsTab[]) : []),
       ...(isSuper ? (['migrasi', 'optimasi', 'kosongkan'] as SettingsTab[]) : []),
       'password',
@@ -447,6 +449,7 @@ export default function App() {
     ...(isSuperAdmin ? [{ id: 'profil' as SettingsTab, label: 'Profil & Logo', icon: Building2 }] : []),
     ...(canManageUsers
       ? [
+          { id: 'cetak' as SettingsTab, label: 'Pengaturan Cetak', icon: Printer },
           { id: 'master' as SettingsTab, label: 'Data Master', icon: SlidersHorizontal },
           { id: 'users' as SettingsTab, label: 'Pengguna', icon: UserCog },
         ]

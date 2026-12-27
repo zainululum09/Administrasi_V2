@@ -18,6 +18,60 @@ export type IntervalMode =
   | '3d'
   | '7d';
 
+export interface ThermalPrintSettings {
+  paper_width_mm: number;
+  content_width_mm: number;
+  margin_top_mm: number;
+  margin_right_mm: number;
+  margin_bottom_mm: number;
+  margin_left_mm: number;
+  font_size_px: number;
+  show_logo: boolean;
+  show_footer: boolean;
+}
+
+export interface A4PrintSettings {
+  paper_size: 'A4' | 'F4' | 'Letter';
+  orientation: 'portrait' | 'landscape';
+  margin_top_mm: number;
+  margin_right_mm: number;
+  margin_bottom_mm: number;
+  margin_left_mm: number;
+  font_size_px: number;
+  show_logo: boolean;
+  show_kop: boolean;
+}
+
+export interface PrintSettings {
+  thermal: ThermalPrintSettings;
+  a4: A4PrintSettings;
+}
+
+export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
+  thermal: {
+    paper_width_mm: 80,
+    content_width_mm: 74,
+    margin_top_mm: 2,
+    margin_right_mm: 2,
+    margin_bottom_mm: 2,
+    margin_left_mm: 2,
+    font_size_px: 11.5,
+    show_logo: true,
+    show_footer: true,
+  },
+  a4: {
+    paper_size: 'A4',
+    orientation: 'portrait',
+    margin_top_mm: 12,
+    margin_right_mm: 12,
+    margin_bottom_mm: 12,
+    margin_left_mm: 12,
+    font_size_px: 11,
+    show_logo: true,
+    show_kop: true,
+  },
+};
+
 export interface SchoolProfile {
   id: number;
   app_name?: string;
@@ -27,6 +81,7 @@ export interface SchoolProfile {
   header_kop: string;
   footer_kwitansi: string;
   logo_url?: string;
+  print_settings?: PrintSettings;
   updated_at: string;
 }
 

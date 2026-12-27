@@ -1,3 +1,5 @@
+import { DEFAULT_PRINT_SETTINGS, type PrintSettings } from '../types';
+
 // In-memory auth token storage (never stored in localStorage/sessionStorage)
 let memoryToken: string | null = null;
 
@@ -170,7 +172,69 @@ export function formatHariTanggal(dateStr: string | null | undefined): string {
   });
 }
 
-export function triggerPrint(mode: 'thermal' | 'a4'): void {
+export function resolvePrintSettings(settings?: PrintSettings | null): PrintSettings {
+  return {
+    thermal: {
+      ...DEFAULT_PRINT_SETTINGS.thermal,
+      ...(settings?.thermal || {}),
+    },
+    a4: {
+      ...DEFAULT_PRINT_SETTINGS.a4,
+      ...(settings?.a4 || {}),
+    },
+  };
+}
+
+function getA4PageCssSize(paperSize: PrintSettings['a4']['paper_size'], orientation: PrintSettings['a4']['orientation']): string {
+  if (paperSize === 'F4') {
+    return orientation === 'landscape' ? '330mm 215mm' : '215mm 330mm';
+  }
+  return `${paperSize} ${orientation}`;
+}
+
+export function applyPrintSettingsStyles(mode: 'thermal' | 'a4', rawSettings?: PrintSettings | null): void {
+  if (typeof document === 'undefined') return;
+  const s = resolvePrintSettings(rawSettings);
+  const styleId = 'ks-dynamic-print-style';
+  let el = document.getElementById(styleId) as HTMLStyleElement | null;
+  if (!el) {
+    el = document.createElement('style');
+    el.id = styleId;
+    document.head.appendChild(el);
+  }
+  if (mode === 'thermal') {
+    const t = s.thermal;
+    const widthMm = Math.max(40, Math.min(t.content_width_mm, t.paper_width_mm));
+    el.textContent = `
+@media print {
+  @page {
+    size: ${t.paper_width_mm}mm auto;
+    margin: ${t.margin_top_mm}mm ${t.margin_right_mm}mm ${t.margin_bottom_mm}mm ${t.margin_left_mm}mm;
+  }
+  body.print-mode-thermal .print-thermal-80 {
+    width: ${widthMm}mm !important;
+    max-width: ${widthMm}mm !important;
+    font-size: ${t.font_size_px}px !important;
+  }
+}`;
+  } else {
+    const a = s.a4;
+    const pageSize = getA4PageCssSize(a.paper_size, a.orientation);
+    el.textContent = `
+@media print {
+  @page {
+    size: ${pageSize};
+    margin: ${a.margin_top_mm}mm ${a.margin_right_mm}mm ${a.margin_bottom_mm}mm ${a.margin_left_mm}mm;
+  }
+  body.print-mode-a4 .print-a4-sheet {
+    font-size: ${a.font_size_px}px !important;
+  }
+}`;
+  }
+}
+
+export function triggerPrint(mode: 'thermal' | 'a4', settings?: PrintSettings | null): void {
+  applyPrintSettingsStyles(mode, settings);
   document.body.classList.remove('print-mode-thermal', 'print-mode-a4');
   document.body.classList.add(mode === 'thermal' ? 'print-mode-thermal' : 'print-mode-a4');
   setTimeout(() => {

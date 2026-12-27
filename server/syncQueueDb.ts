@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import initSqlJs, { type Database as SqlJsDatabase, type SqlJsStatic } from 'sql.js';
@@ -13,13 +14,42 @@ export interface StoredSyncQueueItem extends SyncQueueItem {
 
 const QUEUE_DB_FILENAME = 'sync_queue.sqlite';
 
+function resolveDefaultQueueBaseDir(): string {
+  if (process.env.SQLITE_QUEUE_DIR?.trim()) {
+    return path.resolve(process.env.SQLITE_QUEUE_DIR.trim());
+  }
+  if (process.env.DATA_DIR?.trim()) {
+    return path.resolve(process.env.DATA_DIR.trim());
+  }
+  for (const cfg of [
+    process.env.DATA_DIR_CONFIG_FILE?.trim(),
+    path.resolve(process.cwd(), '.kassekolah_data_dir'),
+    path.resolve(process.cwd(), 'queue-dir.cfg'),
+  ]) {
+    if (!cfg) continue;
+    try {
+      if (fs.existsSync(cfg)) {
+        const raw = fs.readFileSync(cfg, 'utf8').trim();
+        if (raw && !raw.includes('\0')) return path.resolve(raw);
+      }
+    } catch {
+      // ignore read errors
+    }
+  }
+  const legacyDir = path.resolve(process.cwd(), 'data');
+  if (fs.existsSync(path.join(legacyDir, QUEUE_DB_FILENAME))) {
+    return legacyDir;
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'KasSekolah', 'data');
+  }
+  return path.join(os.homedir(), '.kassekolah', 'data');
+}
+
 let SQL: SqlJsStatic | null = null;
 let queueDb: SqlJsDatabase | null = null;
-let activeDir: string = process.env.SQLITE_QUEUE_DIR?.trim()
-  ? path.resolve(process.env.SQLITE_QUEUE_DIR.trim())
-  : process.env.DATA_DIR?.trim()
-    ? path.resolve(process.env.DATA_DIR.trim())
-    : path.resolve(process.cwd(), 'data');
+let activeDir: string = resolveDefaultQueueBaseDir();
 
 export function getQueueDbDir(): string {
   return activeDir;

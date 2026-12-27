@@ -9,6 +9,7 @@ import {
   formatRupiahDesimal,
   formatTanggal,
   resolveLogoUrl,
+  resolvePrintSettings,
   todayIsoDate,
   triggerPrint,
 } from '../lib/api';
@@ -66,28 +67,36 @@ function formatAngkaDesimal(value: number): string {
 
 export function UniversalReportPrintA4({ payload }: { payload: PrintableReportPayload }) {
   const logoSrc = resolveLogoUrl(payload.profile.logo_url);
+  const a4 = resolvePrintSettings(payload.profile.print_settings).a4;
   const th = payload.totalHarian;
   return (
-    <div className="print-a4-sheet bg-white p-8 text-slate-900">
+    <div
+      className="print-a4-sheet bg-white p-8 text-slate-900"
+      style={{ fontSize: `${a4.font_size_px}px` }}
+    >
       {/* Kop Resmi dengan Logo Yayasan */}
-      <div className="flex items-center gap-4 border-b-2 border-slate-900 pb-4">
-        <img
-          src={logoSrc}
-          alt={payload.profile.nama_sekolah}
-          referrerPolicy="no-referrer"
-          className="h-16 w-16 shrink-0 object-contain"
-        />
-        <div className="flex-1 text-center">
-          <div className="text-xs font-medium tracking-wide text-slate-600">
-            {payload.profile.header_kop}
+      {a4.show_kop && (
+        <div className="flex items-center gap-4 border-b-2 border-slate-900 pb-4">
+          {a4.show_logo && (
+            <img
+              src={logoSrc}
+              alt={payload.profile.nama_sekolah}
+              referrerPolicy="no-referrer"
+              className="h-16 w-16 shrink-0 object-contain"
+            />
+          )}
+          <div className="flex-1 text-center">
+            <div className="text-xs font-medium tracking-wide text-slate-600">
+              {payload.profile.header_kop}
+            </div>
+            <div className="text-xl font-bold text-slate-950">{payload.profile.nama_sekolah}</div>
+            <div className="text-xs text-slate-600">
+              {payload.profile.alamat_singkat} · Telp. {payload.profile.telepon}
+            </div>
           </div>
-          <div className="text-xl font-bold text-slate-950">{payload.profile.nama_sekolah}</div>
-          <div className="text-xs text-slate-600">
-            {payload.profile.alamat_singkat} · Telp. {payload.profile.telepon}
-          </div>
+          {a4.show_logo && <div className="w-16 shrink-0" />}
         </div>
-        <div className="w-16 shrink-0" />
-      </div>
+      )}
 
       <div className="mt-4 text-center">
         <div className="text-sm font-bold uppercase tracking-wide text-slate-950">{payload.title}</div>
@@ -365,18 +374,27 @@ export function UniversalReportPrintA4({ payload }: { payload: PrintableReportPa
 
 export function UniversalReportPrintThermal({ payload }: { payload: PrintableReportPayload }) {
   const logoSrc = resolveLogoUrl(payload.profile.logo_url);
+  const thermal = resolvePrintSettings(payload.profile.print_settings).thermal;
+  const contentWidthMm = Math.max(40, Math.min(thermal.content_width_mm, thermal.paper_width_mm));
   return (
     <div
-      className="print-thermal-80 mx-auto w-[290px] bg-white px-3.5 py-4 text-slate-950"
-      style={{ fontFamily: 'Arial, "Plus Jakarta Sans", sans-serif', fontSize: '11.5px' }}
+      className="print-thermal-80 mx-auto bg-white px-3.5 py-4 text-slate-950"
+      style={{
+        fontFamily: 'Arial, "Plus Jakarta Sans", sans-serif',
+        fontSize: `${thermal.font_size_px}px`,
+        width: `${contentWidthMm}mm`,
+        maxWidth: `${contentWidthMm}mm`,
+      }}
     >
       <div className="text-center">
-        <img
-          src={logoSrc}
-          alt={payload.profile.nama_sekolah}
-          referrerPolicy="no-referrer"
-          className="thermal-logo mx-auto mb-1 h-9 w-9 object-contain"
-        />
+        {thermal.show_logo && (
+          <img
+            src={logoSrc}
+            alt={payload.profile.nama_sekolah}
+            referrerPolicy="no-referrer"
+            className="thermal-logo mx-auto mb-1 h-9 w-9 object-contain"
+          />
+        )}
         <div className="text-[12px] font-bold uppercase">{payload.profile.nama_sekolah}</div>
         <div className="mt-1 border-t-2 border-slate-900" />
         <div className="py-1 text-[11px] font-bold uppercase">{payload.title}</div>
@@ -501,6 +519,11 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
       <div className="mt-3 text-right text-[10px] text-slate-700">
         {formatHariTanggal(todayIsoDate())}
       </div>
+      {thermal.show_footer && payload.profile.footer_kwitansi && (
+        <div className="mt-2 border-t border-dashed border-slate-400 pt-1.5 text-center text-[9.5px] text-slate-600">
+          {payload.profile.footer_kwitansi}
+        </div>
+      )}
     </div>
   );
 }
@@ -929,7 +952,7 @@ export function LaporanView({
     const payload = buildPrintablePayload(mode);
     if (!payload) return;
     onPrepareReportPrint(payload);
-    triggerPrint(mode);
+    triggerPrint(mode, payload.profile.print_settings);
   };
 
   const categories: Array<{ id: ReportCategory; label: string }> = [

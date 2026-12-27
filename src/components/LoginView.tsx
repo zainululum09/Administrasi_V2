@@ -192,7 +192,7 @@ export function LoginView({
                       placeholder={defaultQueueDir || 'C:\\KasSekolah\\data'}
                     />
                     <p className="mt-1 text-[11px] text-slate-500">
-                      Satu folder untuk menyimpan <code>kassekolah.sqlite</code> dan <code>sync_queue.sqlite</code>.
+                      Otomatis terisi dari konfigurasi instalasi (satu folder untuk <code>kassekolah.sqlite</code> &amp; <code>sync_queue.sqlite</code>). Ubah hanya jika ingin memindahkan lokasi.
                     </p>
                   </div>
                 </>
