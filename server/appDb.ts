@@ -20,6 +20,7 @@ import type {
   UserRole,
 } from '../src/types';
 import type { DatabaseSchema, InternalSyncConfig, StoredUser } from './db';
+import { writeFileAtomicSafe } from './sqliteWrite';
 
 export const APP_DB_FILENAME = 'kassekolah.sqlite';
 const ARCHIVE_DIR_NAME = 'archives';
@@ -261,10 +262,8 @@ function ensureSchema(db: SqlJsDatabase): void {
 function flushToDisk(): void {
   if (!appDb || !activeDbPath) return;
   fs.mkdirSync(path.dirname(activeDbPath), { recursive: true });
-  const tmpPath = `${activeDbPath}.tmp`;
   const data = appDb.export();
-  fs.writeFileSync(tmpPath, Buffer.from(data));
-  fs.renameSync(tmpPath, activeDbPath);
+  writeFileAtomicSafe(activeDbPath, data);
 }
 
 export function getAppDbPath(): string {
@@ -1384,10 +1383,8 @@ export async function writeArchiveFile(
 
     adb.run('COMMIT');
     adb.run('VACUUM');
-    const tmpPath = `${filePath}.tmp`;
     const exported = adb.export();
-    fs.writeFileSync(tmpPath, Buffer.from(exported));
-    fs.renameSync(tmpPath, filePath);
+    writeFileAtomicSafe(filePath, exported);
   } catch (err) {
     try {
       adb.run('ROLLBACK');

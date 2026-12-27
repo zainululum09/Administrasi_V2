@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   CloudDownload,
   CloudUpload,
+  Copy,
   Download,
+  Eye,
+  EyeOff,
   HardDrive,
+  KeyRound,
   Loader2,
   RefreshCw,
   Wifi,
@@ -22,6 +26,8 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [endpointUrl, setEndpointUrl] = useState('');
   const [apiToken, setApiToken] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [generatedTokenHint, setGeneratedTokenHint] = useState(false);
   const [intervalMode, setIntervalMode] = useState<IntervalMode>('15m');
   const [autoEnabled, setAutoEnabled] = useState(false);
   const [offlineSim, setOfflineSim] = useState(false);
@@ -82,6 +88,8 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
       });
       setStatus(res);
       setApiToken('');
+      setShowToken(false);
+      setGeneratedTokenHint(false);
       onStatusChange(res);
       setMsg({ type: 'ok', text: 'Pengaturan sinkronisasi berhasil disimpan.' });
       notifySuccess('Pengaturan sinkronisasi disimpan');
@@ -91,6 +99,49 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
       notifyError('Gagal menyimpan pengaturan', text);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleGenerateToken = async () => {
+    if (status?.has_token) {
+      const ok = await confirmDialog({
+        title: 'Buat Token Sinkronisasi Baru?',
+        text: 'Jika disimpan, Anda juga harus memperbarui token yang sama di file config.php server aaPanel agar sinkronisasi tetap berjalan.',
+        confirmText: 'Ya, Generate Token',
+        cancelText: 'Batal',
+      });
+      if (!ok) return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; token: string }>('/api/sync/generate-token', {
+        method: 'POST',
+      });
+      setApiToken(res.token);
+      setShowToken(true);
+      setGeneratedTokenHint(true);
+      setMsg({
+        type: 'ok',
+        text: 'Token baru dibuat. Salin token ini ke config.php server aaPanel, lalu klik Simpan Pengaturan.',
+      });
+      notifySuccess('Token dibuat', 'Salin ke config.php aaPanel lalu klik Simpan Pengaturan.');
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Gagal membuat token sinkronisasi.';
+      setMsg({ type: 'err', text });
+      notifyError('Gagal membuat token', text);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyToken = async () => {
+    if (!apiToken) return;
+    try {
+      await navigator.clipboard.writeText(apiToken);
+      notifySuccess('Token disalin ke clipboard');
+    } catch {
+      notifyError('Gagal menyalin otomatis', 'Blok teks token lalu tekan Ctrl+C.');
     }
   };
 
@@ -347,16 +398,57 @@ export function SyncView({ canConfigure, onStatusChange }: SyncViewProps) {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Token API {status?.has_token ? '(Sudah tersimpan)' : ''}
-              </label>
-              <input
-                type="password"
-                value={apiToken}
-                onChange={(e) => setApiToken(e.target.value)}
-                placeholder={status?.has_token ? '••••••••••••••' : 'Masukkan token API'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-              />
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Token API {status?.has_token ? '(Sudah tersimpan)' : ''}
+                </label>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleGenerateToken()}
+                  className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  <KeyRound className="h-3 w-3" />
+                  Generate Token
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type={showToken ? 'text' : 'password'}
+                  value={apiToken}
+                  onChange={(e) => {
+                    setApiToken(e.target.value);
+                    setGeneratedTokenHint(false);
+                  }}
+                  placeholder={status?.has_token ? '••••••••••••••' : 'Masukkan atau generate token API'}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowToken((v) => !v)}
+                  title={showToken ? 'Sembunyikan token' : 'Tampilkan token'}
+                  aria-label={showToken ? 'Sembunyikan token' : 'Tampilkan token'}
+                  className="shrink-0 rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition-colors hover:bg-slate-50"
+                >
+                  {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+                {apiToken && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyToken()}
+                    title="Salin token"
+                    aria-label="Salin token"
+                    className="shrink-0 rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition-colors hover:bg-slate-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              {generatedTokenHint && (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  Klik <strong>Salin</strong> untuk menempel token ini ke <code>config.php</code> di server aaPanel, lalu klik <strong>Simpan Pengaturan</strong>.
+                </p>
+              )}
             </div>
 
             <div>

@@ -10,7 +10,7 @@ import type {
   TahunAjaran,
   UserRole,
 } from '../src/types';
-import { enqueueSync, getDb, saveDb, writeAudit } from './db';
+import { enqueueSyncBatch, getDb, saveDb, writeAudit, type SyncBatchEntry } from './db';
 import { validateSyncEndpointUrl } from './security';
 
 export type LegacyTargetTable =
@@ -1239,6 +1239,32 @@ export async function normalizeAndImportTables(
   const totalTables = orderedMappings.filter((m) => m.target !== 'skip').length;
   let doneTables = 0;
 
+  // Buffer sync queue writes and flush in chunks of 2,000 rows to avoid Windows EPERM rename storms
+  const SYNC_FLUSH_CHUNK = 2000;
+  const pendingSyncBatch: SyncBatchEntry[] = [];
+  let queuedTotal = 0;
+  const queueForCloud = (entityType: string, entityId: string, payload: Record<string, unknown>) => {
+    if (!enqueueForCloud) return;
+    pendingSyncBatch.push({ entityType, entityId, operation: 'upsert', payload });
+  };
+  const flushSyncBatchIfNeeded = async (force = false) => {
+    if (!enqueueForCloud || pendingSyncBatch.length === 0) return;
+    if (!force && pendingSyncBatch.length < SYNC_FLUSH_CHUNK) return;
+    const toFlush = pendingSyncBatch.splice(0, pendingSyncBatch.length);
+    for (let i = 0; i < toFlush.length; i += SYNC_FLUSH_CHUNK) {
+      const slice = toFlush.slice(i, i + SYNC_FLUSH_CHUNK);
+      enqueueSyncBatch(slice, SYNC_FLUSH_CHUNK);
+      queuedTotal += slice.length;
+      onProgress?.({
+        phase: force ? 'saving' : 'importing',
+        done_tables: doneTables,
+        total_tables: totalTables,
+        message: `Menyimpan antrean sinkronisasi (${queuedTotal.toLocaleString('id-ID')} baris diproses)...`,
+      });
+      await yieldEventLoop();
+    }
+  };
+
   for (const item of orderedMappings) {
     if (item.target === 'skip') continue;
     const rows = getTableRows(parsedMap, item.name);
@@ -1309,7 +1335,7 @@ export async function normalizeAndImportTables(
         }
         jenjangIdMap.set(id, id);
         jenjangNameMap.set(nama.toLowerCase(), id);
-        if (enqueueForCloud) enqueueSync('jenjang', rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud('jenjang', rec.id, rec as unknown as Record<string, unknown>);
       }
     } else if (item.target === 'tahun_ajaran') {
       for (const r of rows) {
@@ -1331,7 +1357,7 @@ export async function normalizeAndImportTables(
           db.tahun_ajaran.push(rec);
           summary.inserted++;
         }
-        if (enqueueForCloud) enqueueSync('tahun_ajaran', rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud('tahun_ajaran', rec.id, rec as unknown as Record<string, unknown>);
       }
     } else if (item.target === 'jenis_bayar') {
       for (const r of rows) {
@@ -1356,7 +1382,7 @@ export async function normalizeAndImportTables(
           db.jenis_bayar.push(rec);
           summary.inserted++;
         }
-        if (enqueueForCloud) enqueueSync('jenis_bayar', rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud('jenis_bayar', rec.id, rec as unknown as Record<string, unknown>);
       }
     } else if (item.target === 'jenis_masuk' || item.target === 'jenis_keluar') {
       const targetList = item.target === 'jenis_masuk' ? db.jenis_masuk : db.jenis_keluar;
@@ -1378,7 +1404,7 @@ export async function normalizeAndImportTables(
           targetList.push(rec);
           summary.inserted++;
         }
-        if (enqueueForCloud) enqueueSync(item.target, rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud(item.target, rec.id, rec as unknown as Record<string, unknown>);
       }
     } else if (item.target === 'siswa') {
       addAdj('Kolom orang tua/alamat/foto lama yang tidak digunakan otomatis dirampingkan');
@@ -1441,7 +1467,8 @@ export async function normalizeAndImportTables(
           db.siswa.push(rec);
           summary.inserted++;
         }
-        if (enqueueForCloud) enqueueSync('siswa', rec.nis, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud('siswa', rec.nis, rec as unknown as Record<string, unknown>);
+        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
       }
       if (missingKeyCount > 0) {
         addAdj(`${missingKeyCount} baris siswa dilewati karena kolom NIS/nama kosong`);
@@ -1498,7 +1525,8 @@ export async function normalizeAndImportTables(
           db.kelas_siswa.push(rec);
           summary.inserted++;
         }
-        if (enqueueForCloud) enqueueSync('kelas_siswa', rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud('kelas_siswa', rec.id, rec as unknown as Record<string, unknown>);
+        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
       }
       if (missingKeyCount > 0) {
         addAdj(`${missingKeyCount} baris mapping dilewati karena kolom NIS/kelas kosong`);
@@ -1599,7 +1627,8 @@ export async function normalizeAndImportTables(
           db.pembayaran.push(rec);
           summary.inserted++;
         }
-        if (enqueueForCloud) enqueueSync('pembayaran', rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud('pembayaran', rec.id, rec as unknown as Record<string, unknown>);
+        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
       }
       if (unifiedSpCount > 0) {
         addAdj(`${unifiedSpCount} transaksi berkode SP lama disatukan ke kode SPP`);
@@ -1642,7 +1671,8 @@ export async function normalizeAndImportTables(
           list.push(rec);
           summary.inserted++;
         }
-        if (enqueueForCloud) enqueueSync(item.target, rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+        queueForCloud(item.target, rec.id, rec as unknown as Record<string, unknown>);
+        if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
       }
       addAdj('Menambahkan UUID unik, updated_at, dan penanda soft-delete');
     } else if (item.target === 'school_profile') {
@@ -1684,6 +1714,8 @@ export async function normalizeAndImportTables(
     });
     await yieldEventLoop();
   }
+
+  await flushSyncBatchIfNeeded(true);
 
   onProgress?.({
     phase: 'saving',

@@ -28,7 +28,9 @@ import {
   writeSchemaToSqlite,
 } from './appDb';
 import {
+  QUEUE_BATCH_SIZE,
   enqueueQueueItem,
+  enqueueQueueItemsBatch,
   getQueueDbDir,
   type StoredSyncQueueItem,
 } from './syncQueueDb';
@@ -416,6 +418,35 @@ export function enqueueSync(
   };
   // Write directly to SQLite queue database (never to JSON)
   enqueueQueueItem(item);
+}
+
+export interface SyncBatchEntry {
+  entityType: string;
+  entityId: string;
+  operation: 'upsert' | 'delete';
+  payload: Record<string, unknown>;
+}
+
+export function enqueueSyncBatch(
+  entries: SyncBatchEntry[],
+  batchSize = QUEUE_BATCH_SIZE,
+  onBatchFlushed?: (done: number, total: number) => void
+): number {
+  if (!entries.length) return 0;
+  const ts = nowIso();
+  const items: StoredSyncQueueItem[] = entries.map((e) => ({
+    id: crypto.randomUUID(),
+    entity_type: e.entityType,
+    entity_id: e.entityId,
+    operation: e.operation,
+    payload: e.payload,
+    status: 'pending',
+    attempts: 0,
+    last_error: null,
+    created_at: ts,
+    synced_at: null,
+  }));
+  return enqueueQueueItemsBatch(items, batchSize, onBatchFlushed);
 }
 
 export function getActiveQueueDbDir(): string {

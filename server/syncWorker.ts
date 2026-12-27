@@ -189,7 +189,9 @@ export async function runPushSync(): Promise<{
       pushedCount += chunk.length;
       progressDone = pushedCount;
       cfg.last_sync_at = now;
-      saveDb();
+      if (pushedCount % 100 === 0) {
+        saveDb();
+      }
     }
 
     cfg.last_status = 'ok';

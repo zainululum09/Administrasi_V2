@@ -3,6 +3,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import initSqlJs, { type Database as SqlJsDatabase, type SqlJsStatic } from 'sql.js';
 import type { SyncQueueItem } from '../src/types';
+import { writeFileAtomicSafe } from './sqliteWrite';
+
+export const QUEUE_BATCH_SIZE = 2000;
 
 export interface StoredSyncQueueItem extends SyncQueueItem {
   payload: Record<string, unknown>;
@@ -96,10 +99,8 @@ function persistQueueDb(): void {
   if (!queueDb) return;
   fs.mkdirSync(activeDir, { recursive: true });
   const dbPath = path.join(activeDir, QUEUE_DB_FILENAME);
-  const tmpPath = `${dbPath}.tmp`;
   const data = queueDb.export();
-  fs.writeFileSync(tmpPath, Buffer.from(data));
-  fs.renameSync(tmpPath, dbPath);
+  writeFileAtomicSafe(dbPath, data);
 }
 
 export function getQueueDbFileSize(): number {
@@ -259,6 +260,53 @@ export function enqueueQueueItem(item: StoredSyncQueueItem): void {
   );
   pruneSyncedHistory(queueDb, 200);
   persistQueueDb();
+}
+
+export function enqueueQueueItemsBatch(
+  items: StoredSyncQueueItem[],
+  batchSize = QUEUE_BATCH_SIZE,
+  onBatchFlushed?: (done: number, total: number) => void
+): number {
+  if (!queueDb || items.length === 0) return 0;
+  const size = Math.max(100, Math.min(QUEUE_BATCH_SIZE, Math.floor(batchSize)));
+  let processed = 0;
+
+  for (let offset = 0; offset < items.length; offset += size) {
+    const chunk = items.slice(offset, offset + size);
+    queueDb.run('BEGIN TRANSACTION');
+    try {
+      const stmt = queueDb.prepare(
+        `INSERT OR REPLACE INTO sync_queue
+          (id, entity_type, entity_id, operation, payload_json, status, attempts, last_error, created_at, synced_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const item of chunk) {
+        stmt.run([
+          item.id,
+          item.entity_type,
+          item.entity_id,
+          item.operation,
+          JSON.stringify(item.payload || {}),
+          item.status,
+          item.attempts,
+          item.last_error,
+          item.created_at,
+          item.synced_at,
+        ]);
+      }
+      stmt.free();
+      pruneSyncedHistory(queueDb, 200);
+      queueDb.run('COMMIT');
+    } catch (err) {
+      queueDb.run('ROLLBACK');
+      throw err;
+    }
+    persistQueueDb();
+    processed += chunk.length;
+    onBatchFlushed?.(processed, items.length);
+  }
+
+  return processed;
 }
 
 export function migrateLegacyJsonQueue(items: StoredSyncQueueItem[]): number {

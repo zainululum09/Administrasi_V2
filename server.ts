@@ -13,7 +13,9 @@ import {
   consumeLegacyJsonQueue,
   createUserRecord,
   enqueueSync,
+  enqueueSyncBatch,
   getDb,
+  type SyncBatchEntry,
   getDefaultQueueDir,
   getMainDbPath,
   getPublicUser,
@@ -1513,6 +1515,7 @@ app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'a
     return clean.toUpperCase();
   };
 
+  const pendingSyncEntries: SyncBatchEntry[] = [];
   for (const row of parsed.data.rows) {
     const nis = row.nis.trim();
     const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
@@ -1527,7 +1530,12 @@ app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'a
       siswa.id_jenjang = row.id_jenjang_baru.trim().toUpperCase();
     }
     siswa.updated_at = ts;
-    enqueueSync('siswa', siswa.nis, 'upsert', siswa as unknown as Record<string, unknown>);
+    pendingSyncEntries.push({
+      entityType: 'siswa',
+      entityId: siswa.nis,
+      operation: 'upsert',
+      payload: siswa as unknown as Record<string, unknown>,
+    });
 
     // Upsert kelas_siswa per (nis, id_tahun) to avoid duplicate rows on re-import
     const existingKs = db.kelas_siswa.find(
@@ -1537,7 +1545,12 @@ app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'a
       existingKs.nama_kelas = namaKelasBaru;
       existingKs.tgl_upload = today;
       existingKs.updated_at = ts;
-      enqueueSync('kelas_siswa', existingKs.id, 'upsert', existingKs as unknown as Record<string, unknown>);
+      pendingSyncEntries.push({
+        entityType: 'kelas_siswa',
+        entityId: existingKs.id,
+        operation: 'upsert',
+        payload: existingKs as unknown as Record<string, unknown>,
+      });
     } else {
       const ks = {
         id: crypto.randomUUID(),
@@ -1549,11 +1562,17 @@ app.post('/api/siswa/mapping/import', requireAuth, requireRoles('superadmin', 'a
         deleted_at: null,
       };
       db.kelas_siswa.push(ks);
-      enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+      pendingSyncEntries.push({
+        entityType: 'kelas_siswa',
+        entityId: ks.id,
+        operation: 'upsert',
+        payload: ks,
+      });
     }
     updated++;
   }
 
+  enqueueSyncBatch(pendingSyncEntries, 2000);
   writeAudit(
     req.auth!,
     'IMPORT_MAPPING_KELAS',
@@ -1581,6 +1600,7 @@ app.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin', '
   let inserted = 0;
   let updated = 0;
 
+  const pendingSyncEntries: SyncBatchEntry[] = [];
   for (const row of parsed.data.rows) {
     const nis = row.nis.trim();
     const existing = db.siswa.find((s) => s.nis === nis && !s.deleted_at);
@@ -1595,7 +1615,12 @@ app.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin', '
         kelamin: row.kelamin ?? existing.kelamin,
         updated_at: ts,
       });
-      enqueueSync('siswa', nis, 'upsert', existing as unknown as Record<string, unknown>);
+      pendingSyncEntries.push({
+        entityType: 'siswa',
+        entityId: nis,
+        operation: 'upsert',
+        payload: existing as unknown as Record<string, unknown>,
+      });
       updated++;
     } else {
       const rec = {
@@ -1612,10 +1637,16 @@ app.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin', '
         deleted_at: null,
       };
       db.siswa.push(rec);
-      enqueueSync('siswa', nis, 'upsert', rec);
+      pendingSyncEntries.push({
+        entityType: 'siswa',
+        entityId: nis,
+        operation: 'upsert',
+        payload: rec,
+      });
       inserted++;
     }
   }
+  enqueueSyncBatch(pendingSyncEntries, 2000);
   writeAudit(req.auth!, 'IMPORT_SISWA', 'siswa', `Impor massal: ${inserted} baru, ${updated} diperbarui.`);
   saveDb();
   res.json({ ok: true, inserted, updated });
@@ -2681,6 +2712,12 @@ app.put('/api/sync/config', requireAuth, requireRoles('superadmin', 'admin'), (r
   saveDb();
   restartSyncScheduler();
   res.json(getSyncStatusPublic());
+});
+
+app.post('/api/sync/generate-token', requireAuth, requireRoles('superadmin', 'admin'), (_req, res) => {
+  // 24 random bytes -> 48 hex chars (URL/HTTP-header safe for Bearer & X-Sync-Token)
+  const token = `ks_${crypto.randomBytes(24).toString('hex')}`;
+  res.json({ ok: true, token });
 });
 
 app.post('/api/sync/push', requireAuth, requireRoles('superadmin', 'admin', 'bendahara'), async (_req, res) => {
