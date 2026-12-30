@@ -332,28 +332,23 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
       />
 
       {/* Identitas Siswa */}
-      <table className="w-full text-[11.5px] leading-snug text-slate-900">
+      <table className="w-full text-[11.5px] leading-snug text-slate-950">
         <tbody>
           <tr>
-            <td className="w-[50px] align-top py-0.5 font-semibold">NIS</td>
-            <td className="w-[10px] align-top py-0.5 font-bold">:</td>
-            <td className="align-top py-0.5 font-mono font-semibold tabular-nums">{receipt.nis}</td>
+            <td className="w-[62px] py-0.5 align-top font-semibold">NIS</td>
+            <td className="w-[10px] py-0.5 align-top font-bold">:</td>
+            <td className="py-0.5 align-top font-semibold tabular-nums">{receipt.nis}</td>
           </tr>
           <tr>
-            <td className="align-top py-0.5 font-semibold">Nama</td>
-            <td className="align-top py-0.5 font-bold">:</td>
-            <td className="align-top py-0.5 font-semibold uppercase">{receipt.nama_siswa}</td>
+            <td className="py-0.5 align-top font-semibold">Nama</td>
+            <td className="py-0.5 align-top font-bold">:</td>
+            <td className="py-0.5 align-top font-semibold uppercase">{receipt.nama_siswa}</td>
           </tr>
           <tr>
-            <td className="align-top py-0.5 font-semibold">Kelas</td>
-            <td className="align-top py-0.5 font-bold">:</td>
-            <td className="align-top py-0.5">
-              <div className="flex items-start justify-between gap-2">
-                <span className="font-semibold">{receipt.jenjang}</span>
-                <span className="shrink-0 text-right font-bold whitespace-nowrap">
-                  {receipt.semester ? `${receipt.semester} ` : ''}({receipt.kelas})
-                </span>
-              </div>
+            <td className="py-0.5 align-top font-semibold">Kelas</td>
+            <td className="py-0.5 align-top font-bold">:</td>
+            <td className="py-0.5 align-top font-semibold">
+              {formatSppKelasLabel(receipt.jenjang, receipt.kelas, receipt.semester)}
             </td>
           </tr>
         </tbody>
