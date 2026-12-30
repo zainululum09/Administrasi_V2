@@ -53,7 +53,13 @@ import {
   normalizeRouteForRole,
   parseRouteFromPathname,
 } from '../src/lib/router';
-import { isAlumniKelas, matchesSiswaQuery } from '../src/lib/siswaStatus';
+import {
+  buildSortedActiveKelasNames,
+  isAlumniKelas,
+  isFinalGradeKelas,
+  matchesSiswaQuery,
+  sortKelasItems,
+} from '../src/lib/siswaStatus';
 import { DEFAULT_PRINT_SETTINGS } from '../src/types';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kassekolah-test-'));
@@ -656,6 +662,37 @@ describe('siswaStatus helpers', () => {
     assert.equal(matchesSiswaQuery(siswa, '2026001 akbar'), true);
     assert.equal(matchesSiswaQuery(siswa, 'ali 8'), false);
     assert.equal(matchesSiswaQuery(siswa, 'budi'), false);
+  });
+
+  it('detects final grade classes (6, 9, 12 and Roman VI, IX, XII) accurately', () => {
+    for (const k of ['6', '6A', '6 A', 'KELAS 6', 'VI', 'VI-A', '9', '9 G', 'IX', 'IX B', '12', '12 IPA 1', 'XII', 'XII TKJ 2']) {
+      assert.equal(isFinalGradeKelas(k), true, `Expected final grade for "${k}"`);
+    }
+    for (const k of ['1 A', '5 A', '7 A', '8 G', '10 IPA 1', '11 TKJ', '16 A', '19', '120', 'VII A', 'VIII B', 'XI A', 'LULUS', 'LULUS 2025', '']) {
+      assert.equal(isFinalGradeKelas(k), false, `Expected non-final grade for "${k}"`);
+    }
+  });
+
+  it('sorts classes by id_jenjang (J01-J06) then nama and excludes inactive master classes', () => {
+    const masterKelas = [
+      { id: 'K4', nama: '10 A', id_jenjang: 'J03', is_active: true },
+      { id: 'K1', nama: '7 B', id_jenjang: 'J02', is_active: true },
+      { id: 'K2', nama: '7 A', id_jenjang: 'J02', is_active: true },
+      { id: 'K0', nama: '1 A', id_jenjang: 'J01', is_active: true },
+      { id: 'K5', nama: 'LAMA 9 Z', id_jenjang: 'J02', is_active: false },
+      { id: 'K6', nama: 'LULUS', id_jenjang: '', is_active: true },
+      { id: 'K7', nama: '12 A', id_jenjang: 'J06', is_active: true },
+    ];
+    assert.deepEqual(
+      sortKelasItems(masterKelas.filter((k) => k.is_active)).map((k) => k.nama),
+      ['1 A', '7 A', '7 B', '10 A', '12 A', 'LULUS']
+    );
+    const names = buildSortedActiveKelasNames(masterKelas, [
+      { kelas: 'LAMA 9 Z', id_jenjang: 'J02' },
+      { kelas: '8 C', id_jenjang: 'J02' },
+      { kelas: '', id_jenjang: 'J01' },
+    ]);
+    assert.deepEqual(names, ['1 A', '7 A', '7 B', '8 C', '10 A', '12 A', 'LULUS']);
   });
 });
 

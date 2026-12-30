@@ -93,13 +93,12 @@ export function SiswaFormModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Kelas</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Kelas (Opsional)</label>
               <input
-                required
                 list="master-kelas-options"
                 value={form.kelas}
                 onChange={(e) => onChange({ ...form, kelas: e.target.value })}
-                placeholder="Contoh: 11 BDR 1"
+                placeholder="Contoh: 7 A (kosongkan jika belum ada)"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

@@ -3,7 +3,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import writeXlsxFile, { type Feature, type FileContent, type Row } from 'write-excel-file/node';
 import { insertElementMarkupAccordingToOrderOfSiblings } from 'write-excel-file/utility';
-import { isAlumniKelas, matchesSiswaQuery } from '../../src/lib/siswaStatus';
+import {
+  EMPTY_KELAS_FILTER,
+  buildSortedActiveKelasNames,
+  isAlumniKelas,
+  matchesSiswaQuery,
+} from '../../src/lib/siswaStatus';
 import type { TahunAjaran } from '../../src/types';
 import {
   enqueueSync,
@@ -23,7 +28,7 @@ const siswaSchema = z.object({
   nis: z.string().min(2).max(30),
   nama: z.string().min(2).max(100),
   id_jenjang: z.string().min(1).max(10),
-  kelas: z.string().min(1).max(30),
+  kelas: z.string().max(30).optional().default(''),
   spp_nominal: z.number().int().min(0),
   angkatan: z.number().int().min(2000).max(2100),
   ttl: z.string().max(100).optional(),
@@ -148,13 +153,13 @@ async function buildMappingKelasWorkbookBuffer(): Promise<Buffer> {
     .filter((s) => !s.deleted_at)
     .sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
 
-  const masterKelasNames = (db.kelas || [])
-    .filter((k) => k.is_active !== false && k.nama.trim())
-    .map((k) => k.nama.trim());
-  const kelasDropdown =
-    masterKelasNames.length > 0
-      ? [...new Set(masterKelasNames)].sort((a, b) => a.localeCompare(b))
-      : [...new Set(activeSiswa.map((s) => s.kelas.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const sortedActiveKelas = buildSortedActiveKelasNames(
+    db.kelas || [],
+    (db.kelas || []).length === 0 ? activeSiswa : undefined
+  );
+  const kelasDropdown = sortedActiveKelas.some((nama) => isAlumniKelas(nama))
+    ? sortedActiveKelas
+    : [...sortedActiveKelas, 'LULUS'];
 
   const { activeTa, futureList, isFallback } = getTahunAjaranGreaterThanActive(db.tahun_ajaran);
   const taDropdown = futureList.map((t) => t.id);
@@ -279,7 +284,13 @@ router.get('/api/siswa', requireAuth, (req, res) => {
     list = list.filter((s) => isAlumniKelas(s.kelas));
   }
   if (jenjang && jenjang !== 'ALL') list = list.filter((s) => s.id_jenjang === jenjang);
-  if (kelas && kelas !== 'ALL') list = list.filter((s) => s.kelas === kelas);
+  if (kelas && kelas !== 'ALL') {
+    if (kelas === EMPTY_KELAS_FILTER) {
+      list = list.filter((s) => !String(s.kelas || '').trim());
+    } else {
+      list = list.filter((s) => s.kelas === kelas);
+    }
+  }
   if (q) {
     list = list.filter((s) => matchesSiswaQuery(s, q));
   }
@@ -441,20 +452,27 @@ router.post('/api/siswa', requireAuth, requireRoles('superadmin', 'admin', 'ttus
   db.siswa.push(rec);
   enqueueSync('siswa', rec.nis, 'upsert', rec);
 
-  const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
-  const ks = {
-    id: crypto.randomUUID(),
-    nis: rec.nis,
-    id_tahun: activeTa,
-    nama_kelas: rec.kelas,
-    tgl_upload: today,
-    updated_at: ts,
-    deleted_at: null,
-  };
-  db.kelas_siswa.push(ks);
-  enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+  if (rec.kelas) {
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
+    const ks = {
+      id: crypto.randomUUID(),
+      nis: rec.nis,
+      id_tahun: activeTa,
+      nama_kelas: rec.kelas,
+      tgl_upload: today,
+      updated_at: ts,
+      deleted_at: null,
+    };
+    db.kelas_siswa.push(ks);
+    enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+  }
 
-  writeAudit(req.auth!, 'CREATE', 'siswa', `Menambahkan siswa ${rec.nis} - ${rec.nama} (${rec.kelas}).`);
+  writeAudit(
+    req.auth!,
+    'CREATE',
+    'siswa',
+    `Menambahkan siswa ${rec.nis} - ${rec.nama}${rec.kelas ? ` (${rec.kelas})` : ' (belum ada kelas)'}.`
+  );
   saveDb();
   res.status(201).json(rec);
 });

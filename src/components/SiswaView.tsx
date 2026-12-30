@@ -14,7 +14,13 @@ import {
 import { readSheet } from 'read-excel-file/browser';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import { IS_PROD, apiDownload, apiFetch, formatRupiah } from '../lib/api';
-import { isAlumniKelas, matchesSiswaQuery } from '../lib/siswaStatus';
+import {
+  EMPTY_KELAS_FILTER,
+  isAlumniKelas,
+  isFinalGradeKelas,
+  matchesSiswaQuery,
+  sortKelasItems,
+} from '../lib/siswaStatus';
 import { SiswaFormModal, type SiswaFormState } from './siswa/SiswaFormModal';
 import { SiswaTemplateModal } from './siswa/SiswaTemplateModal';
 import { TablePagination, usePagination } from './TablePagination';
@@ -121,50 +127,90 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   );
 
   const activeKelas = useMemo(
-    () => (master.kelas || []).filter((k) => k.is_active !== false),
+    () => sortKelasItems((master.kelas || []).filter((k) => k.is_active !== false)),
     [master.kelas]
   );
 
   const filterKelasOptions = useMemo(() => {
-    const allMaster = master.kelas || [];
-    const byJenjang =
-      jenjangFilter === 'ALL'
-        ? allMaster
-        : allMaster.filter((k) => !k.id_jenjang || k.id_jenjang === jenjangFilter);
-    const seen = new Set<string>();
-    const out: string[] = [];
     const matchesStatus = (nama: string) => {
       if (statusFilter === 'aktif') return !isAlumniKelas(nama);
       if (statusFilter === 'alumni') return isAlumniKelas(nama);
       return true;
     };
-    for (const k of byJenjang) {
-      if (matchesStatus(k.nama) && !seen.has(k.nama)) {
-        seen.add(k.nama);
-        out.push(k.nama);
+    const byName = new Map<string, string>();
+    const add = (namaRaw: string, idJenjangRaw?: string) => {
+      const nama = namaRaw.trim();
+      if (!nama || !matchesStatus(nama)) return;
+      const j = (idJenjangRaw || '').trim();
+      const prev = byName.get(nama);
+      if (prev === undefined) {
+        byName.set(nama, j);
+      } else if ((!prev && j) || (prev && j && j.localeCompare(prev, 'id', { numeric: true, sensitivity: 'base' }) < 0)) {
+        byName.set(nama, j);
+      }
+    };
+
+    for (const k of activeKelas) {
+      if (jenjangFilter !== 'ALL' && k.id_jenjang && k.id_jenjang !== jenjangFilter) continue;
+      add(k.nama, k.id_jenjang);
+    }
+
+    // Pada tab Alumni / Lulus, tetap tampilkan nama kelas alumni historis yang sedang dipakai siswa
+    if (statusFilter === 'alumni') {
+      for (const s of list) {
+        if (jenjangFilter !== 'ALL' && s.id_jenjang !== jenjangFilter) continue;
+        if (s.kelas && isAlumniKelas(s.kelas)) add(s.kelas, s.id_jenjang);
       }
     }
-    for (const s of list) {
-      if (jenjangFilter !== 'ALL' && s.id_jenjang !== jenjangFilter) continue;
-      if (s.kelas && matchesStatus(s.kelas) && !seen.has(s.kelas)) {
-        seen.add(s.kelas);
-        out.push(s.kelas);
-      }
-    }
-    out.sort((a, b) => a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' }));
-    return out;
-  }, [master.kelas, list, jenjangFilter, statusFilter]);
+
+    return sortKelasItems(
+      Array.from(byName.entries()).map(([nama, id_jenjang]) => ({ nama, id_jenjang }))
+    ).map((x) => x.nama);
+  }, [activeKelas, list, jenjangFilter, statusFilter]);
+
+  const hasUnassignedSiswa = useMemo(() => {
+    if (statusFilter === 'alumni') return false;
+    return kelasFilter === EMPTY_KELAS_FILTER || list.some((s) => !String(s.kelas || '').trim());
+  }, [list, statusFilter, kelasFilter]);
+
+  const selectedStudents = useMemo(() => {
+    const nisSet = new Set(selectedNis);
+    return list.filter((row) => nisSet.has(row.nis));
+  }, [list, selectedNis]);
 
   const selectedJenjangSet = useMemo(() => {
     const s = new Set<string>();
-    const nisSet = new Set(selectedNis);
-    for (const row of list) {
-      if (nisSet.has(row.nis) && row.id_jenjang) s.add(row.id_jenjang);
+    for (const row of selectedStudents) {
+      if (row.id_jenjang) s.add(row.id_jenjang);
     }
     return Array.from(s);
-  }, [list, selectedNis]);
+  }, [selectedStudents]);
 
   const hasMixedSelectedJenjang = selectedJenjangSet.length > 1 && !targetJenjang;
+
+  const canShowAlumniInMapping = useMemo(() => {
+    if (statusFilter === 'alumni') return false;
+    const filterIsFinal =
+      kelasFilter !== 'ALL' && kelasFilter !== EMPTY_KELAS_FILTER && isFinalGradeKelas(kelasFilter);
+    const allSelectedAreFinal =
+      selectedStudents.length > 0 && selectedStudents.every((s) => isFinalGradeKelas(s.kelas));
+    return filterIsFinal || allSelectedAreFinal;
+  }, [statusFilter, kelasFilter, selectedStudents]);
+
+  const alumniMappingOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: typeof activeKelas = [];
+    for (const k of activeKelas) {
+      if (isAlumniKelas(k.nama) && !seen.has(k.nama)) {
+        seen.add(k.nama);
+        out.push(k);
+      }
+    }
+    if (out.length === 0) {
+      out.push({ id: '__LULUS__', nama: 'LULUS', id_jenjang: '', is_active: true });
+    }
+    return out;
+  }, [activeKelas]);
 
   const mappingJenjangScope = useMemo(() => {
     if (targetJenjang) return targetJenjang;
@@ -174,12 +220,22 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   }, [targetJenjang, selectedJenjangSet, jenjangFilter]);
 
   const mappingKelasOptions = useMemo(() => {
-    if (hasMixedSelectedJenjang) return [];
-    if (mappingJenjangScope) {
-      return activeKelas.filter((k) => k.id_jenjang === mappingJenjangScope);
+    const regular: typeof activeKelas = [];
+    if (!hasMixedSelectedJenjang) {
+      const seen = new Set<string>();
+      for (const k of activeKelas) {
+        if (isAlumniKelas(k.nama)) continue;
+        if (mappingJenjangScope && k.id_jenjang && k.id_jenjang !== mappingJenjangScope) continue;
+        if (!seen.has(k.nama)) {
+          seen.add(k.nama);
+          regular.push(k);
+        }
+      }
     }
-    return activeKelas;
-  }, [activeKelas, mappingJenjangScope, hasMixedSelectedJenjang]);
+    if (!canShowAlumniInMapping) return regular;
+    const usedNames = new Set(regular.map((k) => k.nama));
+    return [...regular, ...alumniMappingOptions.filter((k) => !usedNames.has(k.nama))];
+  }, [activeKelas, mappingJenjangScope, hasMixedSelectedJenjang, canShowAlumniInMapping, alumniMappingOptions]);
 
   useEffect(() => {
     if (targetKelas && !mappingKelasOptions.some((k) => k.nama === targetKelas)) {
@@ -203,7 +259,11 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
       if (statusFilter === 'aktif' && isAlumniKelas(s.kelas)) return false;
       if (statusFilter === 'alumni' && !isAlumniKelas(s.kelas)) return false;
       if (jenjangFilter !== 'ALL' && s.id_jenjang !== jenjangFilter) return false;
-      if (kelasFilter !== 'ALL' && s.kelas !== kelasFilter) return false;
+      if (kelasFilter === EMPTY_KELAS_FILTER) {
+        if (String(s.kelas || '').trim()) return false;
+      } else if (kelasFilter !== 'ALL' && s.kelas !== kelasFilter) {
+        return false;
+      }
       if (search.trim() && !matchesSiswaQuery(s, search)) return false;
       return true;
     });
@@ -444,7 +504,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         angkatan: Number(cols[5]) || new Date().getFullYear(),
         kelamin: (cols[6]?.toUpperCase() === 'L' || cols[6]?.toUpperCase() === 'P' ? cols[6].toUpperCase() : '') as '' | 'L' | 'P',
         ttl: cols[7] || '',
-      })).filter((r) => r.nis && r.nama && r.kelas);
+      })).filter((r) => r.nis && r.nama);
 
       if (rows.length === 0) throw new Error('Tidak ada baris valid. Unduh Template Excel Siswa untuk melihat format kolom.');
       const res = await apiFetch<{ inserted: number; updated: number }>('/api/siswa/import', {
@@ -709,8 +769,8 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           onChange={(e) => {
             const nextJenjang = e.target.value;
             setJenjangFilter(nextJenjang);
-            if (kelasFilter !== 'ALL' && nextJenjang !== 'ALL') {
-              const stillValid = (master.kelas || []).some(
+            if (kelasFilter !== 'ALL' && kelasFilter !== EMPTY_KELAS_FILTER && nextJenjang !== 'ALL') {
+              const stillValid = activeKelas.some(
                 (k) => k.nama === kelasFilter && (!k.id_jenjang || k.id_jenjang === nextJenjang)
               );
               if (!stillValid) setKelasFilter('ALL');
@@ -731,6 +791,9 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs outline-none focus:border-indigo-500"
         >
           <option value="ALL">Semua Kelas</option>
+          {hasUnassignedSiswa && (
+            <option value={EMPTY_KELAS_FILTER}>Belum Ada Kelas</option>
+          )}
           {filterKelasOptions.map((namaKelas) => (
             <option key={namaKelas} value={namaKelas}>
               {namaKelas}
@@ -849,21 +912,23 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               <select
                 value={targetKelas}
                 onChange={(e) => setTargetKelas(e.target.value)}
-                disabled={hasMixedSelectedJenjang || mappingKelasOptions.length === 0}
+                disabled={mappingKelasOptions.length === 0}
                 className="min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
               >
                 <option value="">
-                  {hasMixedSelectedJenjang
-                    ? 'Pilih Jenjang Tujuan dulu'
-                    : mappingKelasOptions.length === 0
-                      ? 'Tidak ada kelas di jenjang ini'
-                      : '-- Pilih Kelas Baru --'}
+                  {mappingKelasOptions.length === 0
+                    ? hasMixedSelectedJenjang
+                      ? 'Pilih Jenjang Tujuan dulu'
+                      : 'Tidak ada kelas aktif di jenjang ini'
+                    : '-- Pilih Kelas Baru --'}
                 </option>
                 {mappingKelasOptions.map((k) => (
-                  <option key={k.id} value={k.nama}>
-                    {mappingJenjangScope
-                      ? k.nama
-                      : `${k.nama}${k.id_jenjang ? ` (${jenjangMap.get(k.id_jenjang) || k.id_jenjang})` : ''}`}
+                  <option key={`${k.id}-${k.nama}`} value={k.nama}>
+                    {isAlumniKelas(k.nama)
+                      ? `${k.nama} (Semua Jenjang)`
+                      : mappingJenjangScope
+                        ? k.nama
+                        : `${k.nama}${k.id_jenjang ? ` (${jenjangMap.get(k.id_jenjang) || k.id_jenjang})` : ''}`}
                   </option>
                 ))}
               </select>
@@ -886,9 +951,14 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               </button>
             )}
           </div>
-          {hasMixedSelectedJenjang && (
+          {hasMixedSelectedJenjang && !canShowAlumniInMapping && (
             <p className="text-[11px] font-medium text-amber-800">
               Siswa yang dipilih berasal dari lebih dari 1 jenjang ({selectedJenjangSet.map((j) => jenjangMap.get(j) || j).join(', ')}). Pilih <strong>Jenjang (Opsional)</strong> di atas atau filter satu jenjang agar dropdown Kelas Baru tampil.
+            </p>
+          )}
+          {hasMixedSelectedJenjang && canShowAlumniInMapping && (
+            <p className="text-[11px] font-medium text-emerald-800">
+              Seluruh siswa terpilih berada di kelas akhir (6/9/12). Anda bisa memindahkannya ke <strong>LULUS</strong> sekaligus sambil mempertahankan jenjang asal masing-masing.
             </p>
           )}
         </div>
@@ -999,10 +1069,18 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                       {jenjangMap.get(s.id_jenjang) || s.id_jenjang}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-xs font-semibold text-slate-900">
-                      <span>{s.kelas}</span>
-                      {isAlumniKelas(s.kelas) && (
-                        <span className="ml-1.5 inline-block rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                          Alumni
+                      {String(s.kelas || '').trim() ? (
+                        <>
+                          <span>{s.kelas}</span>
+                          {isAlumniKelas(s.kelas) && (
+                            <span className="ml-1.5 inline-block rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Alumni
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="inline-block rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Belum ada kelas
                         </span>
                       )}
                     </td>

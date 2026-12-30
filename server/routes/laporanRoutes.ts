@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import writeXlsxFile, { type Row } from 'write-excel-file/node';
+import { buildSortedActiveKelasNames } from '../../src/lib/siswaStatus';
 import type { Pembayaran } from '../../src/types';
 import { getDb } from '../db';
 import { requireAuth, requireRoles } from '../http/auth';
@@ -80,7 +81,7 @@ router.get('/api/laporan/siswa', requireAuth, requireRoles('superadmin', 'admin'
   list.sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
 
   const angkatanOptions = [...new Set(activeSiswa.map((s) => s.angkatan))].sort((a, b) => b - a);
-  const kelasOptions = [...new Set(activeSiswa.map((s) => s.kelas))].sort();
+  const kelasOptions = buildSortedActiveKelasNames(db.kelas || [], activeSiswa);
 
   res.json({
     profile: db.school_profile,
@@ -102,7 +103,10 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
   const tahun = String(req.query.tahun || activeTa);
   const jenjangMap = new Map(db.jenjang.map((j) => [j.id, j.nama]));
   const tahunLabel = db.tahun_ajaran.find((t) => t.id === tahun)?.label || tahun;
-  const kelasOptions = [...new Set(db.siswa.filter((s) => !s.deleted_at).map((s) => s.kelas))].sort();
+  const kelasOptions = buildSortedActiveKelasNames(
+    db.kelas || [],
+    db.siswa.filter((s) => !s.deleted_at)
+  );
 
   if (mode === 'nis') {
     const nis = String(req.query.nis || '').trim();
@@ -200,7 +204,10 @@ router.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin',
   const jenis = String(req.query.jenis || 'ALL');
   const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
   const tahun = String(req.query.tahun || activeTa);
-  const kelasOptions = [...new Set(db.siswa.filter((s) => !s.deleted_at).map((s) => s.kelas))].sort();
+  const kelasOptions = buildSortedActiveKelasNames(
+    db.kelas || [],
+    db.siswa.filter((s) => !s.deleted_at)
+  );
 
   let rows: Pembayaran[] = [];
   if (mode === 'nis') {
