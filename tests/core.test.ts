@@ -53,6 +53,7 @@ import {
   normalizeRouteForRole,
   parseRouteFromPathname,
 } from '../src/lib/router';
+import { isAlumniKelas, matchesSiswaQuery } from '../src/lib/siswaStatus';
 import { DEFAULT_PRINT_SETTINGS } from '../src/types';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kassekolah-test-'));
@@ -635,3 +636,26 @@ describe('legacyImporter pemasukan/pengeluaran mapping', () => {
     assert.equal(db.kelas.length, 2);
   });
 });
+
+describe('siswaStatus helpers', () => {
+  it('classifies alumni/lulus classes accurately without false positives', () => {
+    for (const k of ['LULUS', 'Lulus 2025', 'LULUS2025', 'LULUS_2025', 'Kelas Lulus', 'ALUMNI', 'Alumni 2024']) {
+      assert.equal(isAlumniKelas(k), true, `Expected alumni for "${k}"`);
+    }
+    for (const k of ['7 A', '9 G', '12 IPA 1', 'KELAS 10', 'Kelulusan', '']) {
+      assert.equal(isAlumniKelas(k), false, `Expected active for "${k}"`);
+    }
+  });
+
+  it('matches multi-token, case-insensitive, whitespace-normalized queries across nis, nama, kelas', () => {
+    const siswa = { nis: '2026001', nama: 'Muhammad Ali Akbar', kelas: '7 A' };
+    assert.equal(matchesSiswaQuery(siswa, ''), true);
+    assert.equal(matchesSiswaQuery(siswa, '   '), true);
+    assert.equal(matchesSiswaQuery(siswa, 'ali'), true);
+    assert.equal(matchesSiswaQuery(siswa, '  muhammad   7  '), true);
+    assert.equal(matchesSiswaQuery(siswa, '2026001 akbar'), true);
+    assert.equal(matchesSiswaQuery(siswa, 'ali 8'), false);
+    assert.equal(matchesSiswaQuery(siswa, 'budi'), false);
+  });
+});
+

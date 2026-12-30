@@ -1,8 +1,20 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Download,
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { readSheet } from 'read-excel-file/browser';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import { IS_PROD, apiDownload, apiFetch, formatRupiah } from '../lib/api';
+import { isAlumniKelas, matchesSiswaQuery } from '../lib/siswaStatus';
 import { SiswaFormModal, type SiswaFormState } from './siswa/SiswaFormModal';
 import { SiswaTemplateModal } from './siswa/SiswaTemplateModal';
 import { TablePagination, usePagination } from './TablePagination';
@@ -61,8 +73,23 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   const [list, setList] = useState<Siswa[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'aktif' | 'alumni' | 'all'>('aktif');
   const [jenjangFilter, setJenjangFilter] = useState('ALL');
   const [kelasFilter, setKelasFilter] = useState('ALL');
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const [sortPreset, setSortPreset] = useState<
+    | 'angkatan_nama'
+    | 'nama_asc'
+    | 'nama_desc'
+    | 'jenjang_asc'
+    | 'jenjang_desc'
+    | 'kelas_asc'
+    | 'kelas_desc'
+    | 'angkatan_desc'
+    | 'angkatan_asc'
+    | 'kombinasi'
+  >('angkatan_nama');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Add/Edit Modal
@@ -99,21 +126,34 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   );
 
   const filterKelasOptions = useMemo(() => {
-    const all = master.kelas || [];
+    const allMaster = master.kelas || [];
     const byJenjang =
       jenjangFilter === 'ALL'
-        ? all
-        : all.filter((k) => !k.id_jenjang || k.id_jenjang === jenjangFilter);
+        ? allMaster
+        : allMaster.filter((k) => !k.id_jenjang || k.id_jenjang === jenjangFilter);
     const seen = new Set<string>();
     const out: string[] = [];
+    const matchesStatus = (nama: string) => {
+      if (statusFilter === 'aktif') return !isAlumniKelas(nama);
+      if (statusFilter === 'alumni') return isAlumniKelas(nama);
+      return true;
+    };
     for (const k of byJenjang) {
-      if (!seen.has(k.nama)) {
+      if (matchesStatus(k.nama) && !seen.has(k.nama)) {
         seen.add(k.nama);
         out.push(k.nama);
       }
     }
+    for (const s of list) {
+      if (jenjangFilter !== 'ALL' && s.id_jenjang !== jenjangFilter) continue;
+      if (s.kelas && matchesStatus(s.kelas) && !seen.has(s.kelas)) {
+        seen.add(s.kelas);
+        out.push(s.kelas);
+      }
+    }
+    out.sort((a, b) => a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' }));
     return out;
-  }, [master.kelas, jenjangFilter]);
+  }, [master.kelas, list, jenjangFilter, statusFilter]);
 
   const selectedJenjangSet = useMemo(() => {
     const s = new Set<string>();
@@ -147,34 +187,127 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
     }
   }, [mappingKelasOptions, targetKelas]);
 
-  const pager = usePagination(list, 10);
+  const jenjangMap = useMemo(() => new Map(master.jenjang.map((j) => [j.id, j.nama])), [master.jenjang]);
+
+  const sortedList = useMemo(() => {
+    const cmpText = (a: string, b: string) =>
+      a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' });
+    const cmpJenjang = (a: Siswa, b: Siswa) =>
+      cmpText(jenjangMap.get(a.id_jenjang) || a.id_jenjang, jenjangMap.get(b.id_jenjang) || b.id_jenjang);
+    const cmpKelas = (a: Siswa, b: Siswa) => cmpText(a.kelas || '', b.kelas || '');
+    const cmpNama = (a: Siswa, b: Siswa) => cmpText(a.nama || '', b.nama || '');
+    const cmpAngkatanDesc = (a: Siswa, b: Siswa) => (Number(b.angkatan) || 0) - (Number(a.angkatan) || 0);
+
+    // Filter sinkron di client agar paginasi selalu mengikuti query pencarian & filter terbaru
+    const filtered = list.filter((s) => {
+      if (statusFilter === 'aktif' && isAlumniKelas(s.kelas)) return false;
+      if (statusFilter === 'alumni' && !isAlumniKelas(s.kelas)) return false;
+      if (jenjangFilter !== 'ALL' && s.id_jenjang !== jenjangFilter) return false;
+      if (kelasFilter !== 'ALL' && s.kelas !== kelasFilter) return false;
+      if (search.trim() && !matchesSiswaQuery(s, search)) return false;
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      switch (sortPreset) {
+        case 'nama_asc':
+          return cmpNama(a, b) || cmpAngkatanDesc(a, b);
+        case 'nama_desc':
+          return cmpNama(b, a) || cmpAngkatanDesc(a, b);
+        case 'jenjang_asc':
+          return cmpJenjang(a, b) || cmpKelas(a, b) || cmpNama(a, b);
+        case 'jenjang_desc':
+          return cmpJenjang(b, a) || cmpKelas(a, b) || cmpNama(a, b);
+        case 'kelas_asc':
+          return cmpKelas(a, b) || cmpJenjang(a, b) || cmpNama(a, b);
+        case 'kelas_desc':
+          return cmpKelas(b, a) || cmpJenjang(a, b) || cmpNama(a, b);
+        case 'angkatan_desc':
+          return cmpAngkatanDesc(a, b) || cmpNama(a, b);
+        case 'angkatan_asc':
+          return -cmpAngkatanDesc(a, b) || cmpNama(a, b);
+        case 'kombinasi':
+          return cmpAngkatanDesc(a, b) || cmpJenjang(a, b) || cmpKelas(a, b) || cmpNama(a, b);
+        case 'angkatan_nama':
+        default:
+          return cmpAngkatanDesc(a, b) || cmpNama(a, b);
+      }
+    });
+    return filtered;
+  }, [list, sortPreset, jenjangMap, statusFilter, jenjangFilter, kelasFilter, search]);
+
+  const pager = usePagination(sortedList, 10);
+
+  // Reset halaman ke 1 setiap kali query pencarian, filter, atau urutan berubah
+  useEffect(() => {
+    pager.resetPage();
+  }, [search, statusFilter, jenjangFilter, kelasFilter, sortPreset]);
+
+  const toggleHeaderSort = (field: 'nama' | 'jenjang' | 'kelas' | 'angkatan') => {
+    setSortPreset((prev) => {
+      if (field === 'nama') return prev === 'nama_asc' ? 'nama_desc' : 'nama_asc';
+      if (field === 'jenjang') return prev === 'jenjang_asc' ? 'jenjang_desc' : 'jenjang_asc';
+      if (field === 'kelas') return prev === 'kelas_asc' ? 'kelas_desc' : 'kelas_asc';
+      return prev === 'angkatan_desc' || prev === 'angkatan_nama' ? 'angkatan_asc' : 'angkatan_desc';
+    });
+  };
+
+  const renderSortIcon = (field: 'nama' | 'jenjang' | 'kelas' | 'angkatan') => {
+    const isAsc =
+      (field === 'nama' && (sortPreset === 'nama_asc' || sortPreset === 'angkatan_nama')) ||
+      (field === 'jenjang' && sortPreset === 'jenjang_asc') ||
+      (field === 'kelas' && sortPreset === 'kelas_asc') ||
+      (field === 'angkatan' && sortPreset === 'angkatan_asc');
+    const isDesc =
+      (field === 'nama' && sortPreset === 'nama_desc') ||
+      (field === 'jenjang' && sortPreset === 'jenjang_desc') ||
+      (field === 'kelas' && sortPreset === 'kelas_desc') ||
+      (field === 'angkatan' && (sortPreset === 'angkatan_desc' || sortPreset === 'angkatan_nama'));
+    if (isAsc) return <ArrowUp className="h-3.5 w-3.5 text-indigo-700" />;
+    if (isDesc) return <ArrowDown className="h-3.5 w-3.5 text-indigo-700" />;
+    return <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />;
+  };
 
   const load = async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
     setLoading(true);
     try {
       const qs = new URLSearchParams();
+      qs.set('status', statusFilter);
       if (search.trim()) qs.set('q', search.trim());
       if (jenjangFilter !== 'ALL') qs.set('jenjang', jenjangFilter);
       if (kelasFilter !== 'ALL') qs.set('kelas', kelasFilter);
-      const res = await apiFetch<Siswa[]>(`/api/siswa?${qs.toString()}`);
+      const res = await apiFetch<Siswa[]>(`/api/siswa?${qs.toString()}`, {
+        signal: controller.signal,
+      });
+      if (seq !== requestSeqRef.current) return;
       setList(res);
       setSelectedNis((prev) => {
         const allowed = new Set(res.map((r) => r.nis));
         return prev.filter((n) => allowed.has(n));
       });
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      if (seq !== requestSeqRef.current) return;
       setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat siswa.' });
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
-  }, [search, jenjangFilter, kelasFilter]);
-
-  const jenjangMap = useMemo(() => new Map(master.jenjang.map((j) => [j.id, j.nama])), [master.jenjang]);
+    return () => {
+      clearTimeout(t);
+      abortControllerRef.current?.abort();
+    };
+  }, [search, statusFilter, jenjangFilter, kelasFilter]);
 
   const openAdd = () => {
     setEditingNis(null);
@@ -390,8 +523,8 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   };
 
   const toggleSelectAll = () => {
-    if (selectedNis.length === list.length) setSelectedNis([]);
-    else setSelectedNis(list.map((s) => s.nis));
+    if (selectedNis.length === sortedList.length && sortedList.length > 0) setSelectedNis([]);
+    else setSelectedNis(sortedList.map((s) => s.nis));
   };
 
   const handleMapping = async () => {
@@ -434,7 +567,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           <button
             type="button"
             onClick={() => setTemplateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100 whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="h-3.5 w-3.5" />
             Template Excel
@@ -442,14 +575,14 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
           <button
             type="button"
             onClick={() => void apiDownload('/api/siswa/export/xlsx', 'data-siswa-kassekolah.xlsx')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-400 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-xs transition-colors hover:border-slate-500 hover:bg-slate-100 whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
             Ekspor Excel
           </button>
           {canEdit && (
             <>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap shrink-0">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-400 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 shadow-xs transition-colors hover:border-blue-500 hover:bg-blue-100 whitespace-nowrap shrink-0">
                 <Upload className="h-3.5 w-3.5" />
                 Impor Excel Siswa
                 <input
@@ -459,7 +592,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                   className="hidden"
                 />
               </label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap shrink-0">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-teal-400 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-800 shadow-xs transition-colors hover:border-teal-500 hover:bg-teal-100 whitespace-nowrap shrink-0">
                 <Upload className="h-3.5 w-3.5" />
                 Impor Excel Kelas
                 <input
@@ -472,7 +605,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               <button
                 type="button"
                 onClick={openAdd}
-                className="ks-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
+                className="ks-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Tambah Siswa
@@ -495,7 +628,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               subTab === 'data' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Daftar Siswa ({list.length})
+            Daftar Siswa ({sortedList.length})
           </button>
           <button
             type="button"
@@ -524,10 +657,45 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         </div>
       )}
 
-      {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2">
-          <Search className="h-4 w-4 text-slate-400" />
+      {/* Status Filter (Siswa Aktif vs Alumni / Lulus) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-1">
+          {([
+            { id: 'aktif', label: 'Siswa Aktif' },
+            { id: 'alumni', label: 'Alumni / Lulus' },
+            { id: 'all', label: 'Semua Status' },
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setStatusFilter(opt.id);
+                setKelasFilter('ALL');
+                setSelectedNis([]);
+              }}
+              className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                statusFilter === opt.id
+                  ? opt.id === 'alumni'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-indigo-700 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-white/80 hover:text-slate-900'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        {statusFilter === 'alumni' && (
+          <p className="text-xs font-medium text-amber-800">
+            Menampilkan siswa kelas Lulus / Alumni. Alumni tetap bisa dicari di Kasir Pembayaran untuk pelunasan tunggakan.
+          </p>
+        )}
+      </div>
+
+      {/* Filter & Sort Bar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 shadow-xs focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100">
+          <Search className="h-4 w-4 text-slate-500" />
           <input
             type="text"
             value={search}
@@ -548,7 +716,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               if (!stillValid) setKelasFilter('ALL');
             }
           }}
-          className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 outline-none"
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs outline-none focus:border-indigo-500"
         >
           <option value="ALL">Semua Jenjang</option>
           {master.jenjang.map((j) => (
@@ -560,7 +728,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         <select
           value={kelasFilter}
           onChange={(e) => setKelasFilter(e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 outline-none"
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs outline-none focus:border-indigo-500"
         >
           <option value="ALL">Semua Kelas</option>
           {filterKelasOptions.map((namaKelas) => (
@@ -569,11 +737,34 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
             </option>
           ))}
         </select>
+        <div className="flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50/70 px-2.5 py-1.5 shadow-xs">
+          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-indigo-700" />
+          <label htmlFor="siswa-sort" className="text-[11px] font-semibold text-indigo-900 whitespace-nowrap">
+            Urutkan:
+          </label>
+          <select
+            id="siswa-sort"
+            value={sortPreset}
+            onChange={(e) => setSortPreset(e.target.value as typeof sortPreset)}
+            className="bg-transparent text-xs font-semibold text-indigo-900 outline-none"
+          >
+            <option value="angkatan_nama">Angkatan Terbaru, Nama (A–Z)</option>
+            <option value="kombinasi">Kombinasi (Angkatan, Jenjang, Kelas, Nama)</option>
+            <option value="nama_asc">Nama Siswa (A–Z)</option>
+            <option value="nama_desc">Nama Siswa (Z–A)</option>
+            <option value="jenjang_asc">Jenjang (A–Z)</option>
+            <option value="jenjang_desc">Jenjang (Z–A)</option>
+            <option value="kelas_asc">Kelas (A–Z)</option>
+            <option value="kelas_desc">Kelas (Z–A)</option>
+            <option value="angkatan_desc">Angkatan Terbaru</option>
+            <option value="angkatan_asc">Angkatan Terlama</option>
+          </select>
+        </div>
       </div>
 
       {/* Batch delete bar on Daftar Siswa tab */}
       {subTab === 'data' && canEdit && selectedNis.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5">
           <div className="text-xs font-semibold text-rose-900">
             {selectedNis.length} siswa dipilih
           </div>
@@ -581,14 +772,14 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
             <button
               type="button"
               onClick={() => setSelectedNis([])}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              className="rounded-lg border border-slate-400 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-100"
             >
               Batal Pilih
             </button>
             <button
               type="button"
               onClick={() => void handleBatchDelete()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Hapus Terpilih
@@ -612,7 +803,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                   `mapping-kelas-${new Date().toISOString().slice(0, 10)}.xlsx`
                 )
               }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-indigo-800 shadow-xs transition-colors hover:bg-indigo-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-800 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
               Ekspor Excel Mapping (Dropdown)
@@ -688,7 +879,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
               <button
                 type="button"
                 onClick={() => void handleBatchDelete()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400 bg-rose-100 px-3.5 py-1.5 text-xs font-semibold text-rose-800 shadow-xs transition-colors hover:border-rose-500 hover:bg-rose-200 whitespace-nowrap"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Hapus Terpilih
@@ -719,7 +910,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                   <th className="w-10 px-4 py-2.5">
                     <input
                       type="checkbox"
-                      checked={list.length > 0 && selectedNis.length === list.length}
+                      checked={sortedList.length > 0 && selectedNis.length === sortedList.length}
                       onChange={toggleSelectAll}
                       aria-label="Pilih semua siswa"
                       className="h-4 w-4 rounded border-slate-300 accent-blue-700"
@@ -727,10 +918,46 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                   </th>
                 )}
                 <th className="px-4 py-2.5">NIS</th>
-                <th className="px-4 py-2.5">Nama Siswa</th>
-                <th className="px-4 py-2.5">Jenjang / Kelas</th>
-                <th className="px-4 py-2.5">Angkatan</th>
-                <th className="px-4 py-2.5">TTL / JK</th>
+                <th className="px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleHeaderSort('nama')}
+                    className="inline-flex items-center gap-1 font-semibold text-slate-700 transition-colors hover:text-indigo-800"
+                  >
+                    Nama Siswa
+                    {renderSortIcon('nama')}
+                  </button>
+                </th>
+                <th className="px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleHeaderSort('jenjang')}
+                    className="inline-flex items-center gap-1 font-semibold text-slate-700 transition-colors hover:text-indigo-800"
+                  >
+                    Jenjang
+                    {renderSortIcon('jenjang')}
+                  </button>
+                </th>
+                <th className="px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleHeaderSort('kelas')}
+                    className="inline-flex items-center gap-1 font-semibold text-slate-700 transition-colors hover:text-indigo-800"
+                  >
+                    Kelas
+                    {renderSortIcon('kelas')}
+                  </button>
+                </th>
+                <th className="px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleHeaderSort('angkatan')}
+                    className="inline-flex items-center gap-1 font-semibold text-slate-700 transition-colors hover:text-indigo-800"
+                  >
+                    Angkatan
+                    {renderSortIcon('angkatan')}
+                  </button>
+                </th>
                 <th className="px-4 py-2.5 text-right">SPP / Bulan</th>
                 {canEdit && <th className="px-4 py-2.5 text-right">Aksi</th>}
               </tr>
@@ -738,14 +965,16 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500">
+                  <td colSpan={canEdit ? 8 : 6} className="px-4 py-8 text-center text-xs text-slate-500">
                     Memuat data siswa...
                   </td>
                 </tr>
-              ) : list.length === 0 ? (
+              ) : sortedList.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500">
-                    Tidak ada data siswa yang cocok.
+                  <td colSpan={canEdit ? 8 : 6} className="px-4 py-8 text-center text-xs text-slate-500">
+                    {statusFilter === 'alumni'
+                      ? 'Tidak ada data alumni / kelas lulus yang cocok.'
+                      : 'Tidak ada data siswa yang cocok.'}
                   </td>
                 </tr>
               ) : (
@@ -766,16 +995,19 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                       {s.nis}
                     </td>
                     <td className="px-4 py-2.5 font-medium text-slate-900">{s.nama}</td>
-                    <td className="px-4 py-2.5 text-xs text-slate-700">
-                      <span className="font-medium">{s.kelas}</span>
-                      <span className="text-slate-400"> · {jenjangMap.get(s.id_jenjang) || s.id_jenjang}</span>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-xs font-medium text-slate-700">
+                      {jenjangMap.get(s.id_jenjang) || s.id_jenjang}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-600 tabular-nums">
+                    <td className="whitespace-nowrap px-4 py-2.5 text-xs font-semibold text-slate-900">
+                      <span>{s.kelas}</span>
+                      {isAlumniKelas(s.kelas) && (
+                        <span className="ml-1.5 inline-block rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Alumni
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-slate-700 tabular-nums">
                       {s.angkatan}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-slate-500">
-                      {s.ttl || '-'}
-                      {s.kelamin ? ` · ${s.kelamin}` : ''}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
                       {formatRupiah(s.spp_nominal)}
@@ -785,7 +1017,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                         <button
                           type="button"
                           onClick={() => openEdit(s)}
-                          className="mr-1.5 rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+                          className="mr-1.5 rounded-lg border border-indigo-400 bg-indigo-50 p-1.5 text-indigo-700 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100 hover:text-indigo-900"
                           aria-label="Edit siswa"
                           title="Edit siswa"
                         >
@@ -794,7 +1026,7 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                         <button
                           type="button"
                           onClick={() => void handleDelete(s)}
-                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
+                          className="rounded-lg border border-rose-400 bg-rose-50 p-1.5 text-rose-700 shadow-xs transition-colors hover:border-rose-500 hover:bg-rose-100 hover:text-rose-800"
                           aria-label="Hapus siswa"
                           title="Hapus siswa"
                         >

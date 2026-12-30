@@ -6,6 +6,7 @@ import {
   deleteSessionRowsForUser,
   pruneExpiredSessionRows,
   readSessionRow,
+  updateSessionRowsForUser,
   upsertSessionRow,
 } from './appDb';
 
@@ -124,6 +125,21 @@ export function deleteSessionsForUser(userId: string): void {
     if (val.userId === userId) sessions.delete(key);
   }
   deleteSessionRowsForUser(userId);
+}
+
+export function updateSessionsForUser(
+  userId: string,
+  fields: { username: string; namaLengkap: string; role: UserRole; nisLink: string | null }
+): void {
+  for (const val of sessions.values()) {
+    if (val.userId === userId) {
+      val.username = fields.username;
+      val.namaLengkap = fields.namaLengkap;
+      val.role = fields.role;
+      val.nisLink = fields.nisLink;
+    }
+  }
+  updateSessionRowsForUser(userId, fields);
 }
 
 export function parseBearerToken(headerValue: string | undefined): string | null {

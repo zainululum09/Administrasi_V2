@@ -1099,6 +1099,16 @@ function deleteSessionRowsForUser(userId) {
   } catch {
   }
 }
+function updateSessionRowsForUser(userId, fields) {
+  if (!appDb) return;
+  try {
+    appDb.run(
+      "UPDATE sessions SET username = ?, nama_lengkap = ?, role = ?, nis_link = ? WHERE user_id = ?",
+      [fields.username, fields.namaLengkap, fields.role, fields.nisLink, userId]
+    );
+  } catch {
+  }
+}
 function pruneExpiredSessionRows(nowMs) {
   if (!appDb) return 0;
   try {
@@ -1402,6 +1412,17 @@ function deleteSessionsForUser(userId) {
     if (val.userId === userId) sessions.delete(key);
   }
   deleteSessionRowsForUser(userId);
+}
+function updateSessionsForUser(userId, fields) {
+  for (const val of sessions.values()) {
+    if (val.userId === userId) {
+      val.username = fields.username;
+      val.namaLengkap = fields.namaLengkap;
+      val.role = fields.role;
+      val.nisLink = fields.nisLink;
+    }
+  }
+  updateSessionRowsForUser(userId, fields);
 }
 function parseBearerToken(headerValue) {
   if (!headerValue) return null;
@@ -4562,6 +4583,13 @@ var createUserSchema = z3.object({
   role: z3.enum(["superadmin", "admin", "bendahara", "kepsek", "ttusaha", "siswa"]),
   nis_link: z3.string().max(30).nullable().optional()
 });
+var updateUserSchema = z3.object({
+  username: z3.string().trim().min(3).max(30).regex(/^[a-zA-Z0-9._-]+$/),
+  nama_lengkap: z3.string().trim().min(2).max(60),
+  password: z3.string().max(100).optional(),
+  role: z3.enum(["superadmin", "admin", "bendahara", "kepsek", "ttusaha", "siswa"]),
+  nis_link: z3.string().max(30).nullable().optional()
+});
 router3.get("/api/users", requireAuth, requireRoles("superadmin", "admin"), (_req, res) => {
   const db = getDb();
   res.json(db.users.map(getPublicUser));
@@ -4587,6 +4615,76 @@ router3.post("/api/users", requireAuth, requireRoles("superadmin", "admin"), (re
   writeAudit(req.auth, "CREATE", "user", `Menambahkan user ${rec.username} (${rec.role}).`);
   saveDb();
   res.status(201).json(getPublicUser(rec));
+});
+router3.put("/api/users/:id", requireAuth, requireRoles("superadmin", "admin"), (req, res) => {
+  const id = req.params.id;
+  const parsed = updateUserSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Data pengguna tidak valid (username min 3 karakter tanpa spasi, nama min 2 karakter)." });
+    return;
+  }
+  const nextPassword = parsed.data.password ? parsed.data.password : "";
+  if (nextPassword !== "" && nextPassword.length < 6) {
+    res.status(400).json({ error: "Password baru minimal 6 karakter." });
+    return;
+  }
+  const db = getDb();
+  const target = db.users.find((u) => u.id === id);
+  if (!target) {
+    res.status(404).json({ error: "Pengguna tidak ditemukan." });
+    return;
+  }
+  if (target.role === "superadmin" && req.auth.role !== "superadmin") {
+    res.status(403).json({ error: "Hanya Super Admin yang dapat mengubah akun Super Admin." });
+    return;
+  }
+  if (parsed.data.role === "superadmin" && req.auth.role !== "superadmin") {
+    res.status(403).json({ error: "Hanya Super Admin yang dapat menetapkan role Super Admin." });
+    return;
+  }
+  if (target.id === req.auth.userId && parsed.data.role !== target.role) {
+    res.status(400).json({ error: "Tidak dapat mengubah role akun yang sedang digunakan." });
+    return;
+  }
+  const nextUsername = parsed.data.username.trim().toLowerCase();
+  if (db.users.some((u) => u.id !== id && u.username === nextUsername)) {
+    res.status(409).json({ error: "Username sudah digunakan akun lain." });
+    return;
+  }
+  const nextNisLink = parsed.data.role === "siswa" ? (parsed.data.nis_link || "").trim() : "";
+  if (parsed.data.role === "siswa" && !nextNisLink) {
+    res.status(400).json({ error: "NIS Siswa wajib diisi untuk akun role Siswa." });
+    return;
+  }
+  const prevUsername = target.username;
+  const prevRole = target.role;
+  const passwordChanged = nextPassword !== "";
+  const roleChanged = parsed.data.role !== prevRole;
+  target.username = nextUsername;
+  target.nama_lengkap = parsed.data.nama_lengkap.trim();
+  target.role = parsed.data.role;
+  target.nis_link = parsed.data.role === "siswa" ? nextNisLink : null;
+  if (passwordChanged) {
+    target.password_hash = hashPassword(nextPassword);
+  }
+  target.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+  if (target.id !== req.auth.userId && (passwordChanged || roleChanged)) {
+    deleteSessionsForUser(target.id);
+  } else {
+    updateSessionsForUser(target.id, {
+      username: target.username,
+      namaLengkap: target.nama_lengkap,
+      role: target.role,
+      nisLink: target.nis_link
+    });
+  }
+  const details = [
+    `Mengubah user ${prevUsername}${prevUsername !== target.username ? ` \u2192 ${target.username}` : ""}`,
+    `(${target.nama_lengkap}, role: ${target.role}${passwordChanged ? ", password direset" : ""}).`
+  ].join(" ");
+  writeAudit(req.auth, "UPDATE", "user", details);
+  saveDb();
+  res.json(getPublicUser(target));
 });
 router3.delete("/api/users/:id", requireAuth, requireRoles("superadmin", "admin"), (req, res) => {
   const id = req.params.id;
@@ -4636,6 +4734,19 @@ import { Router as Router4 } from "express";
 import { z as z4 } from "zod";
 import writeXlsxFile from "write-excel-file/node";
 import { insertElementMarkupAccordingToOrderOfSiblings } from "write-excel-file/utility";
+
+// src/lib/siswaStatus.ts
+var ALUMNI_CLASS_REGEX = /(?:^|[^a-z])(lulus|alumni)(?:$|[^a-z])/i;
+function isAlumniKelas(kelas) {
+  return ALUMNI_CLASS_REGEX.test(String(kelas || "").trim());
+}
+function matchesSiswaQuery(siswa, rawQuery) {
+  const cleaned = String(rawQuery || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!cleaned) return true;
+  const haystack = `${siswa.nis || ""} ${siswa.nama || ""} ${siswa.kelas || ""}`.toLowerCase().replace(/\s+/g, " ");
+  const tokens = cleaned.split(" ");
+  return tokens.every((tok) => haystack.includes(tok));
+}
 
 // server/http/receipts.ts
 var XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -4951,18 +5062,26 @@ router4.get("/api/siswa", requireAuth, (req, res) => {
     res.json(s ? [s] : []);
     return;
   }
-  const q = String(req.query.q || "").trim().toLowerCase();
+  const q = String(req.query.q || "").trim();
   const jenjang = String(req.query.jenjang || "").trim();
   const kelas = String(req.query.kelas || "").trim();
+  const status = String(req.query.status || "all").trim().toLowerCase();
   let list = db.siswa.filter((s) => !s.deleted_at);
+  if (status === "aktif") {
+    list = list.filter((s) => !isAlumniKelas(s.kelas));
+  } else if (status === "alumni") {
+    list = list.filter((s) => isAlumniKelas(s.kelas));
+  }
   if (jenjang && jenjang !== "ALL") list = list.filter((s) => s.id_jenjang === jenjang);
   if (kelas && kelas !== "ALL") list = list.filter((s) => s.kelas === kelas);
   if (q) {
-    list = list.filter(
-      (s) => s.nis.toLowerCase().includes(q) || s.nama.toLowerCase().includes(q) || s.kelas.toLowerCase().includes(q)
-    );
+    list = list.filter((s) => matchesSiswaQuery(s, q));
   }
-  list.sort((a, b) => a.nama.localeCompare(b.nama));
+  list.sort((a, b) => {
+    const angkatanDiff = (Number(b.angkatan) || 0) - (Number(a.angkatan) || 0);
+    if (angkatanDiff !== 0) return angkatanDiff;
+    return a.nama.localeCompare(b.nama, "id", { numeric: true, sensitivity: "base" });
+  });
   res.json(list);
 });
 router4.get("/api/siswa/export/xlsx", requireAuth, requireRoles("superadmin", "admin", "ttusaha", "kepsek", "bendahara"), async (_req, res) => {
@@ -5461,8 +5580,13 @@ router5.get("/api/dashboard", requireAuth, (req, res) => {
   const trendStartDate = trend[0]?.tanggal || todayStr2;
   const siswaCountByJenjang = /* @__PURE__ */ new Map();
   let totalSiswa = 0;
+  let totalAlumni = 0;
   for (const s of db.siswa) {
     if (s.deleted_at) continue;
+    if (isAlumniKelas(s.kelas)) {
+      totalAlumni++;
+      continue;
+    }
     totalSiswa++;
     siswaCountByJenjang.set(s.id_jenjang, (siswaCountByJenjang.get(s.id_jenjang) || 0) + 1);
   }
@@ -5493,6 +5617,7 @@ router5.get("/api/dashboard", requireAuth, (req, res) => {
     today: todayStr2,
     summary: {
       total_siswa: totalSiswa,
+      total_alumni: totalAlumni,
       masuk_hari_ini: payStats.bayarHariIni + inStats.hariIni,
       keluar_hari_ini: outStats.hariIni,
       trx_hari_ini: payStats.trxHariIni,

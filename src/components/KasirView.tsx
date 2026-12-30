@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Check, Clock, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { notifyError, notifySuccess, promptVoidReasonDialog } from '../lib/alerts';
 import { IS_PROD, apiFetch, formatAngka, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
+import { isAlumniKelas } from '../lib/siswaStatus';
 import { TablePagination, usePagination } from './TablePagination';
 import type { LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa, UserRole } from '../types';
 
@@ -96,6 +97,12 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
     } catch (err) {
       setMessage({ type: 'err', text: err instanceof Error ? err.message : 'Siswa tidak ditemukan.' });
     }
+  };
+
+  const openStudentHistory = async (nis: string) => {
+    await loadStudent(nis);
+    setTab('riwayat');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -305,6 +312,10 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
   };
 
   const jenjangName = (id: string) => master.jenjang.find((j) => j.id === id)?.nama || id;
+  const tahunLabelMap = useMemo(
+    () => new Map(master.tahun_ajaran.map((t) => [t.id, t.label])),
+    [master.tahun_ajaran]
+  );
 
   return (
     <div className="space-y-6">
@@ -334,7 +345,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
               <button
                 type="button"
                 onClick={() => setTanggal(todayIsoDate())}
-                className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 whitespace-nowrap"
+                className="rounded-md border border-indigo-400 bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-800 transition-colors hover:bg-indigo-200 whitespace-nowrap"
               >
                 Hari Ini
               </button>
@@ -376,7 +387,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                 setCart([]);
                 searchInputRef.current?.focus();
               }}
-              className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+              className="rounded-lg border border-indigo-400 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100 whitespace-nowrap shrink-0"
             >
               Ganti Siswa
             </button>
@@ -393,7 +404,14 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                 className="flex w-full items-center justify-between border-b border-slate-100 px-4 py-2.5 text-left text-sm transition-colors duration-150 ease-in-out last:border-b-0 hover:bg-indigo-50/60"
               >
                 <div>
-                  <div className="font-semibold text-slate-900">{s.nama}</div>
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                    <span>{s.nama}</span>
+                    {isAlumniKelas(s.kelas) && (
+                      <span className="rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Alumni
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-slate-500 tabular-nums">
                     {s.nis} · {s.kelas} · {jenjangName(s.id_jenjang)}
                   </div>
@@ -432,7 +450,14 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
           <div className="space-y-4 lg:col-span-8">
             <div className="ks-card flex flex-wrap items-center justify-between gap-4 px-5 py-4">
               <div>
-                <div className="text-base font-bold text-slate-900">{selectedSiswa.nama}</div>
+                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <span>{selectedSiswa.nama}</span>
+                  {isAlumniKelas(selectedSiswa.kelas) && (
+                    <span className="rounded border border-amber-400 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                      Alumni
+                    </span>
+                  )}
+                </div>
                 <div className="mt-0.5 text-xs text-slate-500 tabular-nums">
                   NIS {selectedSiswa.nis} · Kelas {selectedSiswa.kelas} · {jenjangName(selectedSiswa.id_jenjang)} · Angkatan {selectedSiswa.angkatan}
                 </div>
@@ -550,7 +575,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                 <button
                   type="button"
                   onClick={addOtherItem}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-indigo-600 px-4 py-2 text-xs font-semibold text-indigo-700 transition-colors duration-200 ease-in-out hover:bg-indigo-50"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-indigo-600 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-800 shadow-xs transition-colors duration-200 ease-in-out hover:bg-indigo-600 hover:text-white"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Masukkan ke Daftar Bayar
@@ -566,6 +591,8 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                       <tr>
                         <th className="px-4 py-2.5">Tanggal</th>
                         <th className="px-4 py-2.5">No. Struk</th>
+                        <th className="px-4 py-2.5">Kelas</th>
+                        <th className="px-4 py-2.5">TA</th>
                         <th className="px-4 py-2.5">Pos</th>
                         <th className="px-4 py-2.5 text-right">Nominal</th>
                         <th className="px-4 py-2.5 text-right">Aksi</th>
@@ -574,7 +601,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                     <tbody className="divide-y divide-slate-100">
                       {history.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                          <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                             Belum ada riwayat pembayaran.
                           </td>
                         </tr>
@@ -586,6 +613,12 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                             </td>
                             <td className="whitespace-nowrap px-4 py-2.5 font-mono text-slate-700 tabular-nums">
                               {h.kode_transaksi}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-2.5 font-medium text-slate-800">
+                              {h.ket_kelas || '-'}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-2.5 font-mono text-slate-600 tabular-nums">
+                              {tahunLabelMap.get(h.id_tahun) || h.id_tahun || '-'}
                             </td>
                             <td className="px-4 py-2.5 text-slate-800">
                               {h.jenis === 'SPP' && h.bulan_nama ? `SPP ${h.bulan_nama}` : h.jenis_nama}
@@ -599,7 +632,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                                   type="button"
                                   title="Cetak gabungan seluruh transaksi siswa pada hari tersebut"
                                   onClick={() => void handleReprintDay(h.nis, h.tanggal)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                                  className="inline-flex items-center gap-1 rounded-md border border-indigo-400 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100"
                                 >
                                   <Printer className="h-3 w-3" />
                                   Hari
@@ -608,7 +641,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                                   type="button"
                                   title="Cetak detail satu transaksi ini"
                                   onClick={() => void handleReprintItem(h.id)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-400 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 shadow-xs transition-colors hover:border-slate-500 hover:bg-slate-100"
                                 >
                                   <Printer className="h-3 w-3" />
                                   Detail
@@ -622,7 +655,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                                       : 'Bendahara hanya dapat membatalkan transaksi hari ini. Hubungi Admin/Super Admin.'
                                   }
                                   onClick={() => void handleVoidItem(h)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50/70 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+                                  className="inline-flex items-center gap-1 rounded-md border border-rose-400 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 shadow-xs transition-colors hover:border-rose-500 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-100 disabled:text-slate-400"
                                 >
                                   <Trash2 className="h-3 w-3" />
                                   Batalkan
@@ -672,7 +705,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                         <button
                           type="button"
                           onClick={() => removeCartItem(c.key)}
-                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
+                          className="rounded-lg border border-rose-400 bg-rose-50 p-1.5 text-rose-700 shadow-xs transition-colors hover:border-rose-500 hover:bg-rose-100 hover:text-rose-800"
                           aria-label="Hapus item"
                           title="Hapus dari keranjang"
                         >
@@ -712,7 +745,9 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
             <Clock className="h-4 w-4 text-indigo-600" />
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Transaksi Terakhir (Last Transaction)</h2>
-              <p className="text-xs text-slate-500">Kwitansi terbaru yang diproses — klik 80mm untuk cetak ulang</p>
+              <p className="text-xs text-slate-500">
+                Kwitansi terbaru — klik No. Struk atau Siswa untuk melihat riwayat transaksi, atau 80mm untuk cetak ulang
+              </p>
             </div>
           </div>
         </div>
@@ -744,15 +779,22 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                     <td className="whitespace-nowrap px-5 py-2.5 text-slate-600 tabular-nums">
                       {formatTanggal(tx.tanggal)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 font-mono font-medium text-slate-800 tabular-nums">
-                      {tx.kode_transaksi}
+                    <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => void openStudentHistory(tx.nis)}
+                        title="Lihat riwayat transaksi siswa ini"
+                        className="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-mono font-semibold text-indigo-800 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100"
+                      >
+                        {tx.kode_transaksi}
+                      </button>
                     </td>
                     <td className="px-4 py-2.5">
                       <button
                         type="button"
-                        onClick={() => void loadStudent(tx.nis)}
-                        title="Buka data pembayaran siswa ini"
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-left font-semibold text-indigo-800 transition-colors hover:border-indigo-300 hover:bg-indigo-50"
+                        onClick={() => void openStudentHistory(tx.nis)}
+                        title="Lihat riwayat transaksi siswa ini"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2 py-0.5 text-left font-semibold text-indigo-900 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-50"
                       >
                         {tx.siswa_nama}
                       </button>
@@ -771,7 +813,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                         <button
                           type="button"
                           onClick={() => void handleReprint(tx.kode_transaksi)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-semibold text-indigo-700 shadow-xs transition-colors duration-150 hover:border-indigo-300 hover:bg-indigo-100"
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-400 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 shadow-xs transition-colors duration-150 hover:border-indigo-500 hover:bg-indigo-100"
                         >
                           <Printer className="h-3.5 w-3.5" />
                           80mm
@@ -785,7 +827,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                               : 'Bendahara hanya dapat membatalkan transaksi hari ini. Hubungi Admin/Super Admin.'
                           }
                           onClick={() => void handleVoidReceipt(tx)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 font-semibold text-rose-700 shadow-xs transition-colors duration-150 hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 shadow-xs transition-colors duration-150 hover:border-rose-500 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-100 disabled:text-slate-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           Batalkan

@@ -1003,6 +1003,21 @@ export function deleteSessionRowsForUser(userId: string): void {
   }
 }
 
+export function updateSessionRowsForUser(
+  userId: string,
+  fields: { username: string; namaLengkap: string; role: UserRole; nisLink: string | null }
+): void {
+  if (!appDb) return;
+  try {
+    appDb.run(
+      'UPDATE sessions SET username = ?, nama_lengkap = ?, role = ?, nis_link = ? WHERE user_id = ?',
+      [fields.username, fields.namaLengkap, fields.role, fields.nisLink, userId]
+    );
+  } catch {
+    // ignore
+  }
+}
+
 export function pruneExpiredSessionRows(nowMs: number): number {
   if (!appDb) return 0;
   try {

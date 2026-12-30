@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { isAlumniKelas } from '../../src/lib/siswaStatus';
 import type { Pembayaran } from '../../src/types';
 import {
   enqueueSync,
@@ -95,8 +96,13 @@ router.get('/api/dashboard', requireAuth, (req, res) => {
 
   const siswaCountByJenjang = new Map<string, number>();
   let totalSiswa = 0;
+  let totalAlumni = 0;
   for (const s of db.siswa) {
     if (s.deleted_at) continue;
+    if (isAlumniKelas(s.kelas)) {
+      totalAlumni++;
+      continue;
+    }
     totalSiswa++;
     siswaCountByJenjang.set(s.id_jenjang, (siswaCountByJenjang.get(s.id_jenjang) || 0) + 1);
   }
@@ -133,6 +139,7 @@ router.get('/api/dashboard', requireAuth, (req, res) => {
     today: todayStr,
     summary: {
       total_siswa: totalSiswa,
+      total_alumni: totalAlumni,
       masuk_hari_ini: payStats.bayarHariIni + inStats.hariIni,
       keluar_hari_ini: outStats.hariIni,
       trx_hari_ini: payStats.trxHariIni,

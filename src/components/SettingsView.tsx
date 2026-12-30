@@ -28,6 +28,7 @@ interface SettingsViewProps {
   onTabChange?: (tab: SettingsTab) => void;
   hideTabs?: boolean;
   onMasterUpdated: () => void;
+  onCurrentUserUpdated?: (user: UserAccount) => void;
   onMigratingChange?: (busy: boolean) => void;
 }
 
@@ -38,6 +39,7 @@ export function SettingsView({
   onTabChange,
   hideTabs = false,
   onMasterUpdated,
+  onCurrentUserUpdated,
   onMigratingChange,
 }: SettingsViewProps) {
   const isSuperAdmin = currentUser.role === 'superadmin';
@@ -153,7 +155,11 @@ export function SettingsView({
         <MasterDataTab master={master} onMsg={setMsg} onMasterUpdated={onMasterUpdated} />
       )}
       {tab === 'users' && canManageUsers && (
-        <UsersTab currentUser={currentUser} onMsg={setMsg} />
+        <UsersTab
+          currentUser={currentUser}
+          onMsg={setMsg}
+          onCurrentUserUpdated={onCurrentUserUpdated}
+        />
       )}
       {tab === 'audit' && canViewAudit && (
         <AuditLogTab isSuperAdmin={isSuperAdmin} onMsg={setMsg} />

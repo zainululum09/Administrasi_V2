@@ -771,6 +771,7 @@ export default function App() {
                   onTabChange={setSettingsTab}
                   hideTabs
                   onMasterUpdated={() => void refreshMaster()}
+                  onCurrentUserUpdated={setUser}
                   onMigratingChange={setIsMigrating}
                 />
               )}

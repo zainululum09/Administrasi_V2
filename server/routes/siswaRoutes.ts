@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import writeXlsxFile, { type Feature, type FileContent, type Row } from 'write-excel-file/node';
 import { insertElementMarkupAccordingToOrderOfSiblings } from 'write-excel-file/utility';
+import { isAlumniKelas, matchesSiswaQuery } from '../../src/lib/siswaStatus';
 import type { TahunAjaran } from '../../src/types';
 import {
   enqueueSync,
@@ -266,19 +267,27 @@ router.get('/api/siswa', requireAuth, (req, res) => {
     res.json(s ? [s] : []);
     return;
   }
-  const q = String(req.query.q || '').trim().toLowerCase();
+  const q = String(req.query.q || '').trim();
   const jenjang = String(req.query.jenjang || '').trim();
   const kelas = String(req.query.kelas || '').trim();
+  const status = String(req.query.status || 'all').trim().toLowerCase();
 
   let list = db.siswa.filter((s) => !s.deleted_at);
+  if (status === 'aktif') {
+    list = list.filter((s) => !isAlumniKelas(s.kelas));
+  } else if (status === 'alumni') {
+    list = list.filter((s) => isAlumniKelas(s.kelas));
+  }
   if (jenjang && jenjang !== 'ALL') list = list.filter((s) => s.id_jenjang === jenjang);
   if (kelas && kelas !== 'ALL') list = list.filter((s) => s.kelas === kelas);
   if (q) {
-    list = list.filter(
-      (s) => s.nis.toLowerCase().includes(q) || s.nama.toLowerCase().includes(q) || s.kelas.toLowerCase().includes(q)
-    );
+    list = list.filter((s) => matchesSiswaQuery(s, q));
   }
-  list.sort((a, b) => a.nama.localeCompare(b.nama));
+  list.sort((a, b) => {
+    const angkatanDiff = (Number(b.angkatan) || 0) - (Number(a.angkatan) || 0);
+    if (angkatanDiff !== 0) return angkatanDiff;
+    return a.nama.localeCompare(b.nama, 'id', { numeric: true, sensitivity: 'base' });
+  });
   res.json(list);
 });
 

@@ -627,7 +627,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                         onClick={() => openEditModal(item)}
                         title="Edit data master"
                         aria-label="Edit data master"
-                        className="mr-1.5 rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+                        className="mr-1.5 rounded-lg border border-indigo-400 bg-indigo-50 p-1.5 text-indigo-700 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100 hover:text-indigo-900"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -637,7 +637,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                           onClick={() => void deleteMasterItem(item.id)}
                           title="Hapus data master"
                           aria-label="Hapus data master"
-                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
+                          className="rounded-lg border border-rose-400 bg-rose-50 p-1.5 text-rose-700 shadow-xs transition-colors hover:border-rose-500 hover:bg-rose-100 hover:text-rose-800"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
