@@ -376,6 +376,20 @@ export async function runPushSync(): Promise<{
   }
 }
 
+function formatPhpResponseSnippet(rawText: string): string {
+  return rawText
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
+}
+
 export async function runPullOrRestore(mode: 'pull' | 'restore'): Promise<{
   ok: boolean;
   merged: number;
@@ -415,31 +429,75 @@ export async function runPullOrRestore(mode: 'pull' | 'restore'): Promise<{
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
-    const res = await fetch(pullUrl.toString(), {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'X-Sync-Token': token,
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
+    const timeoutMs = mode === 'restore' ? 120000 : 45000;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let res: Response;
+    try {
+      res = await fetch(pullUrl.toString(), {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Sync-Token': token,
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const rawText = await res.text();
 
     if (!res.ok) {
-      const errText = (await res.text().catch(() => '')).slice(0, 200);
+      let errMsg = '';
+      try {
+        const errJson = JSON.parse(rawText) as { error?: string };
+        if (errJson && typeof errJson.error === 'string' && errJson.error.trim()) {
+          errMsg = errJson.error.trim();
+        }
+      } catch {
+        errMsg = formatPhpResponseSnippet(rawText);
+      }
       return {
         ok: false,
         merged: 0,
-        message: `Server mengembalikan HTTP ${res.status}${errText ? `: ${errText}` : '.'}`,
+        message: `Server mengembalikan HTTP ${res.status}${errMsg ? `: ${errMsg}` : '.'}`,
       };
     }
 
-    const json = (await res.json()) as {
+    if (!rawText.trim()) {
+      return {
+        ok: false,
+        merged: 0,
+        message:
+          'Respons server PHP kosong (kemungkinan batas memori atau timeout PHP). Perbarui file api_sync.php di server aaPanel.',
+      };
+    }
+
+    let json: {
       ok?: boolean;
+      error?: string;
       server_time?: string;
       data?: Parameters<typeof applyRemoteRecords>[0];
     };
+    try {
+      json = JSON.parse(rawText) as typeof json;
+    } catch {
+      const snippet = formatPhpResponseSnippet(rawText);
+      return {
+        ok: false,
+        merged: 0,
+        message: `Respons server PHP bukan JSON valid (kemungkinan error PHP atau versi api_sync.php lama): ${snippet || 'Format tidak dikenali'}. Perbarui file api_sync.php di server aaPanel.`,
+      };
+    }
+
+    if (json.ok === false) {
+      return {
+        ok: false,
+        merged: 0,
+        message: json.error || 'Server PHP gagal memproses permintaan tarik/restore data.',
+      };
+    }
+
     if (!json.data) {
       return { ok: false, merged: 0, message: 'Format respons server PHP tidak valid (field data kosong).' };
     }
@@ -454,6 +512,13 @@ export async function runPullOrRestore(mode: 'pull' | 'restore'): Promise<{
     saveDb();
     return { ok: true, merged, message: cfg.last_message };
   } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return {
+        ok: false,
+        merged: 0,
+        message: 'Waktu tunggu habis (timeout) saat mengunduh data dari server PHP.',
+      };
+    }
     const msg = err instanceof Error ? err.message : 'Koneksi gagal';
     return { ok: false, merged: 0, message: `Gagal menghubungi server PHP: ${msg}` };
   } finally {

@@ -10,15 +10,73 @@
  */
 
 declare(strict_types=1);
+
+@ini_set('display_errors', '0');
+@ini_set('display_startup_errors', '0');
+error_reporting(E_ALL);
+if (ob_get_level() === 0) {
+    ob_start();
+}
+
+$__jsonFlags = JSON_UNESCAPED_UNICODE | (defined('JSON_INVALID_UTF8_SUBSTITUTE') ? JSON_INVALID_UTF8_SUBSTITUTE : 0);
+$__responseStarted = false;
+$__configForMask = [];
+
+function sanitizePhpError(string $message): string {
+    global $__configForMask;
+    $clean = trim(strip_tags(html_entity_decode($message, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    $clean = (string)preg_replace('/\s+/', ' ', $clean);
+    foreach (['db_pass', 'api_token'] as $secretKey) {
+        $secret = (string)($__configForMask[$secretKey] ?? '');
+        if (strlen($secret) >= 4) {
+            $clean = str_replace($secret, '***', $clean);
+        }
+    }
+    if (strlen($clean) > 320) {
+        $clean = substr($clean, 0, 320) . '...';
+    }
+    return $clean;
+}
+
+function sendJsonError(int $statusCode, string $message): void {
+    global $__jsonFlags, $__responseStarted;
+    if ($__responseStarted) {
+        exit;
+    }
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
+    if (!headers_sent()) {
+        http_response_code($statusCode);
+        header('Content-Type: application/json; charset=utf-8');
+    }
+    echo json_encode(['ok' => false, 'error' => sanitizePhpError($message)], $__jsonFlags);
+    exit;
+}
+
+set_exception_handler(function (Throwable $e): void {
+    sendJsonError(500, 'Error PHP: ' . $e->getMessage());
+});
+
+register_shutdown_function(function (): void {
+    $err = error_get_last();
+    if (!$err) return;
+    $fatalTypes = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR];
+    if (in_array($err['type'], $fatalTypes, true)) {
+        sendJsonError(500, 'Fatal error PHP: ' . (string)($err['message'] ?? 'Unknown fatal error'));
+    }
+});
+
 header('Content-Type: application/json; charset=utf-8');
 
 $configFile = __DIR__ . '/config.php';
 if (!file_exists($configFile)) {
-    http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'File config.php belum dibuat. Salin dari config.example.php']);
-    exit;
+    sendJsonError(500, 'File config.php belum dibuat. Salin dari config.example.php');
 }
 $config = require $configFile;
+if (is_array($config)) {
+    $__configForMask = $config;
+}
 
 // Validasi Token dengan dukungan Apache/XAMPP/Nginx/aaPanel + fallback X-Sync-Token
 function getProvidedToken(): string {
@@ -109,16 +167,52 @@ try {
 }
 
 function isoToMysql(?string $iso): ?string {
-    if (!$iso) return null;
-    $ts = strtotime($iso);
+    if ($iso === null) return null;
+    $trimmed = trim($iso);
+    if ($trimmed === '' || strpos($trimmed, '0000-00-00') === 0) return null;
+    $ts = strtotime($trimmed);
     if ($ts === false) return null;
     return gmdate('Y-m-d H:i:s', $ts);
 }
 
 function mysqlToIso(?string $dt): ?string {
-    if (!$dt) return null;
-    $ts = strtotime($dt . ' UTC');
+    if ($dt === null) return null;
+    $trimmed = trim($dt);
+    if ($trimmed === '' || strpos($trimmed, '0000-00-00') === 0) return null;
+    $ts = strtotime($trimmed . ' UTC');
     return $ts !== false ? gmdate('c', $ts) : null;
+}
+
+function getExistingTables(PDO $pdo): array {
+    $stmt = $pdo->query('SHOW TABLES');
+    $tables = [];
+    while ($row = $stmt->fetch(PDO::FETCH_NUM)) {
+        if (isset($row[0]) && is_string($row[0])) {
+            $tables[strtolower($row[0])] = true;
+        }
+    }
+    $stmt->closeCursor();
+    return $tables;
+}
+
+function tableHasColumn(PDO $pdo, string $table, string $column): bool {
+    $stmt = $pdo->query("SHOW COLUMNS FROM `{$table}` LIKE " . $pdo->quote($column));
+    $exists = (bool)$stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt->closeCursor();
+    return $exists;
+}
+
+function formatStreamRow(array $r): array {
+    if (array_key_exists('updated_at', $r) && $r['updated_at'] !== null) {
+        $r['updated_at'] = mysqlToIso((string)$r['updated_at']);
+    }
+    if (array_key_exists('deleted_at', $r)) {
+        $r['deleted_at'] = $r['deleted_at'] !== null ? mysqlToIso((string)$r['deleted_at']) : null;
+    }
+    if (isset($r['nominal'])) $r['nominal'] = (int)$r['nominal'];
+    if (isset($r['spp_nominal'])) $r['spp_nominal'] = (int)$r['spp_nominal'];
+    if (isset($r['angkatan'])) $r['angkatan'] = (int)$r['angkatan'];
+    return $r;
 }
 
 $action = $_GET['action'] ?? 'ping';
@@ -360,79 +454,154 @@ if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 if (($action === 'pull' || $action === 'restore') && $_SERVER['REQUEST_METHOD'] === 'GET') {
-    $since = $action === 'pull' ? isoToMysql($_GET['since'] ?? null) : null;
+    @set_time_limit(180);
+    @ini_set('memory_limit', '256M');
 
-    $fetchTable = function (string $table, bool $filterUpdated = true) use ($pdo, $since): array {
-        if ($filterUpdated && $since) {
-            $stmt = $pdo->prepare("SELECT * FROM {$table} WHERE updated_at >= :since");
-            $stmt->execute([':since' => $since]);
-            return $stmt->fetchAll();
-        }
-        return $pdo->query("SELECT * FROM {$table}")->fetchAll();
-    };
-
-    $profRows = $fetchTable('school_profile', false);
-    $profile = $profRows[0] ?? null;
-    if ($profile) {
-        $profile['id'] = (int)$profile['id'];
-        $profile['updated_at'] = mysqlToIso($profile['updated_at']);
-    }
-
-    $mapTimestamps = function (array $rows): array {
-        return array_map(function ($r) {
-            if (isset($r['updated_at'])) $r['updated_at'] = mysqlToIso($r['updated_at']);
-            if (array_key_exists('deleted_at', $r)) $r['deleted_at'] = mysqlToIso($r['deleted_at']);
-            if (isset($r['nominal'])) $r['nominal'] = (int)$r['nominal'];
-            if (isset($r['spp_nominal'])) $r['spp_nominal'] = (int)$r['spp_nominal'];
-            if (isset($r['angkatan'])) $r['angkatan'] = (int)$r['angkatan'];
-            return $r;
-        }, $rows);
-    };
-
-    $tahunRows = array_map(function ($r) {
-        $r['is_active'] = !empty($r['is_active']);
-        return $r;
-    }, $fetchTable('tahun_ajaran', false));
-
-    $jenisBayarRows = array_map(function ($r) {
-        $r['nominal_default'] = (int)$r['nominal_default'];
-        $r['is_spp'] = !empty($r['is_spp']);
-        return $r;
-    }, $fetchTable('jenis_bayar', false));
-
-    $jenjangRows = array_map(function ($r) {
-        $r['is_active'] = !array_key_exists('is_active', $r) || !empty($r['is_active']);
-        return $r;
-    }, $fetchTable('jenjang', false));
-
-    $kelasRows = [];
     try {
-        $kelasRows = array_map(function ($r) {
+        $since = $action === 'pull' ? isoToMysql(isset($_GET['since']) ? (string)$_GET['since'] : null) : null;
+        $existingTables = getExistingTables($pdo);
+
+        $requiredTables = [
+            'jenjang',
+            'tahun_ajaran',
+            'jenis_bayar',
+            'jenis_masuk',
+            'jenis_keluar',
+            'siswa',
+            'kelas_siswa',
+            'pembayaran',
+            'pemasukan',
+            'pengeluaran',
+        ];
+        foreach ($requiredTables as $reqTbl) {
+            if (empty($existingTables[$reqTbl])) {
+                sendJsonError(500, "Tabel '{$reqTbl}' belum ada di database MySQL server. Jalankan schema_mysql.sql di phpMyAdmin.");
+            }
+        }
+
+        $fetchSmallTable = function (string $table) use ($pdo, $existingTables): array {
+            if (empty($existingTables[$table])) return [];
+            $stmt = $pdo->query("SELECT * FROM `{$table}`");
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            $stmt->closeCursor();
+            return is_array($rows) ? $rows : [];
+        };
+
+        $profile = null;
+        if (!empty($existingTables['school_profile'])) {
+            $profRows = $fetchSmallTable('school_profile');
+            if (!empty($profRows[0])) {
+                $profile = $profRows[0];
+                $profile['id'] = (int)($profile['id'] ?? 1);
+                $profile['updated_at'] = isset($profile['updated_at']) ? mysqlToIso((string)$profile['updated_at']) : null;
+            }
+        }
+
+        $tahunRows = array_map(function ($r) {
+            $r['is_active'] = !empty($r['is_active']);
+            return $r;
+        }, $fetchSmallTable('tahun_ajaran'));
+
+        $jenisBayarRows = array_map(function ($r) {
+            $r['nominal_default'] = (int)($r['nominal_default'] ?? 0);
+            $r['is_spp'] = !empty($r['is_spp']);
+            return $r;
+        }, $fetchSmallTable('jenis_bayar'));
+
+        $jenjangRows = array_map(function ($r) {
             $r['is_active'] = !array_key_exists('is_active', $r) || !empty($r['is_active']);
             return $r;
-        }, $fetchTable('kelas', false));
-    } catch (Throwable $e) {
-        $kelasRows = [];
-    }
+        }, $fetchSmallTable('jenjang'));
 
-    echo json_encode([
-        'ok' => true,
-        'server_time' => gmdate('c'),
-        'data' => [
-            'school_profile' => $profile,
-            'jenjang' => $jenjangRows,
-            'kelas' => $kelasRows,
-            'tahun_ajaran' => $tahunRows,
-            'jenis_bayar' => $jenisBayarRows,
-            'jenis_masuk' => $fetchTable('jenis_masuk', false),
-            'jenis_keluar' => $fetchTable('jenis_keluar', false),
-            'siswa' => $mapTimestamps($fetchTable('siswa')),
-            'kelas_siswa' => $mapTimestamps($fetchTable('kelas_siswa')),
-            'pembayaran' => $mapTimestamps($fetchTable('pembayaran')),
-            'pemasukan' => $mapTimestamps($fetchTable('pemasukan')),
-            'pengeluaran' => $mapTimestamps($fetchTable('pengeluaran')),
-        ],
-    ]);
+        $kelasRows = [];
+        if (!empty($existingTables['kelas'])) {
+            $kelasRows = array_map(function ($r) {
+                $r['is_active'] = !array_key_exists('is_active', $r) || !empty($r['is_active']);
+                return $r;
+            }, $fetchSmallTable('kelas'));
+        }
+
+        $streamTables = ['siswa', 'kelas_siswa', 'pembayaran', 'pemasukan', 'pengeluaran'];
+        $streamHasUpdatedAt = [];
+        if ($since !== null) {
+            foreach ($streamTables as $tbl) {
+                $streamHasUpdatedAt[$tbl] = tableHasColumn($pdo, $tbl, 'updated_at');
+            }
+        }
+
+        $headerPayload = [
+            'ok' => true,
+            'server_time' => gmdate('c'),
+            'data' => [
+                'school_profile' => $profile,
+                'jenjang' => $jenjangRows,
+                'kelas' => $kelasRows,
+                'tahun_ajaran' => $tahunRows,
+                'jenis_bayar' => $jenisBayarRows,
+                'jenis_masuk' => $fetchSmallTable('jenis_masuk'),
+                'jenis_keluar' => $fetchSmallTable('jenis_keluar'),
+            ],
+        ];
+        $prefix = json_encode($headerPayload, $__jsonFlags);
+        if ($prefix === false || substr($prefix, -2) !== '}}') {
+            sendJsonError(500, 'Gagal menyusun data JSON header dari database MySQL.');
+        }
+
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        if (!headers_sent()) {
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store');
+            header('X-Accel-Buffering: no');
+        }
+        $__responseStarted = true;
+
+        echo substr($prefix, 0, -2);
+        unset($headerPayload, $prefix, $tahunRows, $jenisBayarRows, $jenjangRows, $kelasRows, $profile);
+
+        // Stream baris satu per satu agar pemakaian RAM PHP tetap rendah (< 2 MB)
+        try {
+            $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+        } catch (Throwable $ignored) {
+            // Abaikan bila driver tidak mendukung perubahan mode buffer saat runtime
+        }
+
+        foreach ($streamTables as $tbl) {
+            echo ',"' . $tbl . '":[';
+            if ($since !== null && !empty($streamHasUpdatedAt[$tbl])) {
+                $stmt = $pdo->prepare("SELECT * FROM `{$tbl}` WHERE `updated_at` >= :since");
+                $stmt->execute([':since' => $since]);
+            } else {
+                $stmt = $pdo->query("SELECT * FROM `{$tbl}`");
+            }
+
+            $first = true;
+            $count = 0;
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                $encoded = json_encode(formatStreamRow($row), $__jsonFlags);
+                if ($encoded === false) {
+                    continue;
+                }
+                if (!$first) {
+                    echo ',';
+                }
+                echo $encoded;
+                $first = false;
+                $count++;
+                if ($count % 500 === 0) {
+                    @flush();
+                }
+            }
+            $stmt->closeCursor();
+            echo ']';
+        }
+
+        echo '}}';
+        @flush();
+    } catch (Throwable $e) {
+        sendJsonError(500, 'Gagal mengambil data dari database MySQL: ' . $e->getMessage());
+    }
     exit;
 }
 

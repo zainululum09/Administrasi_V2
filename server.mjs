@@ -3520,6 +3520,9 @@ async function runPushSync() {
     resetProgress();
   }
 }
+function formatPhpResponseSnippet(rawText) {
+  return rawText.replace(/<[^>]*>/g, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#0*39;/gi, "'").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim().slice(0, 260);
+}
 async function runPullOrRestore(mode) {
   if (runningSync) {
     return { ok: false, merged: 0, message: "Proses sinkronisasi lain sedang berjalan." };
@@ -3549,25 +3552,63 @@ async function runPullOrRestore(mode) {
       pullUrl.searchParams.set("since", cfg.last_pull_at);
     }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2e4);
-    const res = await fetch(pullUrl.toString(), {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "X-Sync-Token": token
-      },
-      signal: controller.signal
-    });
-    clearTimeout(timeout);
+    const timeoutMs = mode === "restore" ? 12e4 : 45e3;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetch(pullUrl.toString(), {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "X-Sync-Token": token
+        },
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    const rawText = await res.text();
     if (!res.ok) {
-      const errText = (await res.text().catch(() => "")).slice(0, 200);
+      let errMsg = "";
+      try {
+        const errJson = JSON.parse(rawText);
+        if (errJson && typeof errJson.error === "string" && errJson.error.trim()) {
+          errMsg = errJson.error.trim();
+        }
+      } catch {
+        errMsg = formatPhpResponseSnippet(rawText);
+      }
       return {
         ok: false,
         merged: 0,
-        message: `Server mengembalikan HTTP ${res.status}${errText ? `: ${errText}` : "."}`
+        message: `Server mengembalikan HTTP ${res.status}${errMsg ? `: ${errMsg}` : "."}`
       };
     }
-    const json = await res.json();
+    if (!rawText.trim()) {
+      return {
+        ok: false,
+        merged: 0,
+        message: "Respons server PHP kosong (kemungkinan batas memori atau timeout PHP). Perbarui file api_sync.php di server aaPanel."
+      };
+    }
+    let json;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      const snippet = formatPhpResponseSnippet(rawText);
+      return {
+        ok: false,
+        merged: 0,
+        message: `Respons server PHP bukan JSON valid (kemungkinan error PHP atau versi api_sync.php lama): ${snippet || "Format tidak dikenali"}. Perbarui file api_sync.php di server aaPanel.`
+      };
+    }
+    if (json.ok === false) {
+      return {
+        ok: false,
+        merged: 0,
+        message: json.error || "Server PHP gagal memproses permintaan tarik/restore data."
+      };
+    }
     if (!json.data) {
       return { ok: false, merged: 0, message: "Format respons server PHP tidak valid (field data kosong)." };
     }
@@ -3579,6 +3620,13 @@ async function runPullOrRestore(mode) {
     saveDb();
     return { ok: true, merged, message: cfg.last_message };
   } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return {
+        ok: false,
+        merged: 0,
+        message: "Waktu tunggu habis (timeout) saat mengunduh data dari server PHP."
+      };
+    }
     const msg = err instanceof Error ? err.message : "Koneksi gagal";
     return { ok: false, merged: 0, message: `Gagal menghubungi server PHP: ${msg}` };
   } finally {
@@ -5777,7 +5825,7 @@ import writeXlsxFile2 from "write-excel-file/node";
 var router6 = Router6();
 router6.get("/api/laporan", requireAuth, requireRoles("superadmin", "admin", "bendahara", "kepsek"), (req, res) => {
   const db = getDb();
-  const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const today = getServerTodayYmd();
   const start = String(req.query.start || today);
   const end = String(req.query.end || start);
   const jenjang = String(req.query.jenjang || "ALL");
@@ -5882,7 +5930,7 @@ router6.get("/api/laporan/spp", requireAuth, requireRoles("superadmin", "admin",
     return;
   }
   if (mode === "tanggal") {
-    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const today = getServerTodayYmd();
     const start = String(req.query.start || today);
     const end = String(req.query.end || start);
     const rows2 = enrichPembayaran(listPembayaran({ jenis: "SPP", start, end, orderBy: "asc" }));
@@ -5965,7 +6013,7 @@ router6.get("/api/laporan/lain", requireAuth, requireRoles("superadmin", "admin"
       orderBy: "asc"
     });
   } else {
-    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const today = getServerTodayYmd();
     const start = String(req.query.start || today);
     const end = String(req.query.end || start);
     const jenjang = String(req.query.jenjang || "ALL");
@@ -5990,7 +6038,7 @@ router6.get("/api/laporan/lain", requireAuth, requireRoles("superadmin", "admin"
 router6.get("/api/laporan/keseluruhan", requireAuth, requireRoles("superadmin", "admin", "bendahara", "kepsek"), (req, res) => {
   const db = getDb();
   const mode = String(req.query.mode || "total_harian");
-  const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const today = getServerTodayYmd();
   const tanggal = String(req.query.tanggal || today);
   const start = mode === "total_harian" || mode === "transaksi_harian" ? tanggal : String(req.query.start || today);
   const end = mode === "total_harian" || mode === "transaksi_harian" ? tanggal : String(req.query.end || start);
@@ -6090,7 +6138,7 @@ router6.get("/api/laporan/keseluruhan", requireAuth, requireRoles("superadmin", 
 router6.get("/api/laporan/kas", requireAuth, requireRoles("superadmin", "admin", "bendahara", "kepsek"), (req, res) => {
   const db = getDb();
   const kind = req.query.kind === "pemasukan" ? "pemasukan" : "pengeluaran";
-  const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const today = getServerTodayYmd();
   const start = String(req.query.start || today);
   const end = String(req.query.end || start);
   const jenis = String(req.query.jenis || "ALL");
@@ -6116,7 +6164,7 @@ router6.get("/api/laporan/kas", requireAuth, requireRoles("superadmin", "admin",
 router6.get("/api/laporan/export/xlsx", requireAuth, requireRoles("superadmin", "admin", "bendahara", "kepsek"), async (req, res) => {
   try {
     const db = getDb();
-    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const today = getServerTodayYmd();
     const start = String(req.query.start || today);
     const end = String(req.query.end || start);
     const pays = enrichPembayaran(listPembayaran({ start, end, orderBy: "asc" }));
@@ -8193,6 +8241,68 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
       message: `Selesai ${item.name} (+${summary.inserted} baru, ~${summary.updated} perbarui)`
     });
     await yieldEventLoop();
+  }
+  const kelasSourceSummaries = summaries.filter(
+    (s) => (s.target === "siswa" || s.target === "kelas_siswa") && (s.inserted > 0 || s.updated > 0)
+  );
+  let autoAddedKelas = 0;
+  let autoLinkedKelas = 0;
+  if (kelasSourceSummaries.length > 0) {
+    if (!Array.isArray(db.kelas)) db.kelas = [];
+    const byName = /* @__PURE__ */ new Map();
+    const usedIds = /* @__PURE__ */ new Set();
+    for (const k of db.kelas) {
+      usedIds.add(k.id);
+      const key = k.nama.trim().toLowerCase();
+      if (key && !byName.has(key)) byName.set(key, k);
+    }
+    const ensureKelas = (rawNama, rawJenjang) => {
+      const nama = rawNama.trim().slice(0, 40);
+      if (!nama || nama === "-") return;
+      const key = nama.toLowerCase();
+      const existing = byName.get(key);
+      if (existing) {
+        if (!existing.id_jenjang && rawJenjang) {
+          existing.id_jenjang = rawJenjang;
+          queueForCloud("kelas", existing.id, existing);
+          autoLinkedKelas++;
+        }
+        return;
+      }
+      const baseId = buildKelasId(nama);
+      let candidate = baseId;
+      let seq = 2;
+      while (usedIds.has(candidate)) {
+        candidate = `${baseId.slice(0, 16)}-${seq}`;
+        seq++;
+      }
+      usedIds.add(candidate);
+      const rec = {
+        id: candidate,
+        nama,
+        id_jenjang: rawJenjang || "",
+        is_active: true
+      };
+      db.kelas.push(rec);
+      byName.set(key, rec);
+      queueForCloud("kelas", rec.id, rec);
+      autoAddedKelas++;
+    };
+    for (const s of db.siswa) {
+      if (s.deleted_at) continue;
+      ensureKelas(s.kelas, s.id_jenjang || "");
+    }
+    for (const ks of db.kelas_siswa) {
+      if (ks.deleted_at) continue;
+      ensureKelas(ks.nama_kelas, "");
+    }
+    if (autoAddedKelas > 0 || autoLinkedKelas > 0) {
+      const lastTarget = kelasSourceSummaries[kelasSourceSummaries.length - 1];
+      const parts = [];
+      if (autoAddedKelas > 0) parts.push(`+${autoAddedKelas} kelas baru`);
+      if (autoLinkedKelas > 0) parts.push(`${autoLinkedKelas} kelas dilengkapi jenjang`);
+      lastTarget.adjustments.push(`Master Data Kelas disinkronkan otomatis (${parts.join(", ")})`);
+    }
   }
   await flushSyncBatchIfNeeded(true);
   if (enqueueForCloud && skippedQueueUnchanged > 0) {
