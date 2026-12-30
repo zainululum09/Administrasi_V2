@@ -64,19 +64,12 @@ const runtimePkg = {
     dotenv: rootPkg.dependencies.dotenv,
     zod: rootPkg.dependencies.zod,
     'write-excel-file': rootPkg.dependencies['write-excel-file'],
-    'sql.js': rootPkg.dependencies['sql.js'],
   },
 };
 fs.writeFileSync(path.join(bundleDir, 'package.json'), JSON.stringify(runtimePkg, null, 2));
 
 console.log('Menginstal dependensi runtime produksi di app-bundle...');
 execSync('npm install --omit=dev --no-audit --no-fund', { cwd: bundleDir, stdio: 'inherit' });
-
-// Verify sql.js WASM binary exists in bundle
-const wasmPath = path.join(bundleDir, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm');
-if (!fs.existsSync(wasmPath)) {
-  throw new Error('File sql-wasm.wasm tidak ditemukan di app-bundle/node_modules/sql.js/dist/.');
-}
 
 // Embed portable Windows node.exe runtime so target PCs do NOT need Node.js installed
 const runtimeDir = path.resolve(__dirname, 'runtime');

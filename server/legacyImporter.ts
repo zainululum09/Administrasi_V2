@@ -12,6 +12,13 @@ import type {
 } from '../src/types';
 import { enqueueSyncBatch, getDb, saveDb, writeAudit, type SyncBatchEntry } from './db';
 import { validateSyncEndpointUrl } from './security';
+import {
+  findActiveSppDuplicate,
+  getKasById,
+  getPembayaranById,
+  upsertKasBatch,
+  upsertPembayaranBatch,
+} from './txRepo';
 
 export type LegacyTargetTable =
   | 'skip'
@@ -1768,14 +1775,17 @@ export async function normalizeAndImportTables(
         siswaByNis.set(s.nis, s);
         siswaByNis.set(normalizeNisKey(s.nis), s);
       }
-      const payIdxById = new Map<string, number>();
-      const paySppIdxByKey = new Map<string, number>();
-      db.pembayaran.forEach((p, i) => {
-        payIdxById.set(p.id, i);
-        if (!p.deleted_at && p.jenis === 'SPP' && p.id_bulan) {
-          paySppIdxByKey.set(`${normalizeNisKey(p.nis)}\0${p.id_tahun}\0${p.id_bulan}`, i);
-        }
-      });
+      const PAY_FLUSH_CHUNK = 500;
+      const payBatch: Pembayaran[] = [];
+      const pendingPayById = new Map<string, Pembayaran>();
+      const pendingPayBySppKey = new Map<string, Pembayaran>();
+      const flushPayBatch = () => {
+        if (payBatch.length === 0) return;
+        upsertPembayaranBatch(payBatch);
+        payBatch.length = 0;
+        pendingPayById.clear();
+        pendingPayBySppKey.clear();
+      };
 
       const isStorTable = item.name.toLowerCase().includes('stor');
       const dateKeys = isStorTable
@@ -1867,11 +1877,14 @@ export async function normalizeAndImportTables(
               };
 
               const sppKey = idBulan && jenis === 'SPP' ? `${trimmedNis}\0${rec.id_tahun}\0${idBulan}` : null;
-              const existingIdx = payIdxById.get(rec.id) ?? (sppKey ? paySppIdxByKey.get(sppKey) : undefined) ?? -1;
+              const prev =
+                pendingPayById.get(rec.id) ??
+                (sppKey ? pendingPayBySppKey.get(sppKey) : undefined) ??
+                getPembayaranById(rec.id, true) ??
+                (idBulan && jenis === 'SPP' ? findActiveSppDuplicate(rec.nis, rec.id_tahun, idBulan) : null);
               let changed = true;
               let finalRec = rec;
-              if (existingIdx >= 0) {
-                const prev = db.pembayaran[existingIdx];
+              if (prev) {
                 finalRec = { ...rec, id: prev.id };
                 changed =
                   prev.kode_transaksi !== finalRec.kode_transaksi ||
@@ -1884,16 +1897,19 @@ export async function normalizeAndImportTables(
                   prev.tanggal !== finalRec.tanggal ||
                   prev.keterangan !== finalRec.keterangan ||
                   prev.deleted_at !== null;
-                db.pembayaran[existingIdx] = changed ? finalRec : prev;
-                if (sppKey) paySppIdxByKey.set(sppKey, existingIdx);
+                if (changed) {
+                  payBatch.push(finalRec);
+                  pendingPayById.set(finalRec.id, finalRec);
+                  if (sppKey) pendingPayBySppKey.set(sppKey, finalRec);
+                }
                 summary.updated++;
               } else {
-                const newIdx = db.pembayaran.length;
-                payIdxById.set(rec.id, newIdx);
-                if (sppKey) paySppIdxByKey.set(sppKey, newIdx);
-                db.pembayaran.push(rec);
+                payBatch.push(rec);
+                pendingPayById.set(rec.id, rec);
+                if (sppKey) pendingPayBySppKey.set(sppKey, rec);
                 summary.inserted++;
               }
+              if (payBatch.length >= PAY_FLUSH_CHUNK) flushPayBatch();
               if (changed) {
                 queueForCloud('pembayaran', finalRec.id, finalRec as unknown as Record<string, unknown>);
                 if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
@@ -1920,6 +1936,7 @@ export async function normalizeAndImportTables(
           await yieldEventLoop();
         }
       }
+      flushPayBatch();
       doneRows = tableStartDoneRows + rows.length;
       if (usedTglUpdate) addAdj('Tanggal transaksi diambil dari kolom tglupdate');
       if (convertedBulan) addAdj('Nama/angka bulan SPP dikonversi ke kode akademik 001A–012L');
@@ -1933,10 +1950,17 @@ export async function normalizeAndImportTables(
         addAdj(`${yearSkipped} transaksi pembayaran dilewati (di luar filter Tahun Ajaran / Tahun)`);
       }
     } else if (item.target === 'pemasukan' || item.target === 'pengeluaran') {
-      const list = item.target === 'pemasukan' ? db.pemasukan : db.pengeluaran;
-      const kasIdxMap = new Map<string, number>();
-      list.forEach((x, i) => kasIdxMap.set(x.id, i));
-      const defaultKode = item.target === 'pemasukan' ? 'LL' : 'PU';
+      const kasTarget = item.target;
+      const KAS_FLUSH_CHUNK = 500;
+      const kasBatch: KasEntry[] = [];
+      const pendingKasById = new Map<string, KasEntry>();
+      const flushKasBatch = () => {
+        if (kasBatch.length === 0) return;
+        upsertKasBatch(kasTarget, kasBatch);
+        kasBatch.length = 0;
+        pendingKasById.clear();
+      };
+      const defaultKode = kasTarget === 'pemasukan' ? 'LL' : 'PU';
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
         const nominal = pickNum(r, ['nominal', 'jumlah', 'nilai', 'biaya'], 0);
@@ -1960,25 +1984,28 @@ export async function normalizeAndImportTables(
             updated_at: ts,
             deleted_at: null,
           };
-          const idx = kasIdxMap.get(rec.id) ?? -1;
+          const prev = pendingKasById.get(rec.id) ?? getKasById(kasTarget, rec.id, true);
           let changed = true;
-          if (idx >= 0) {
-            const prev = list[idx];
+          if (prev) {
             changed =
               prev.id_jenis !== rec.id_jenis ||
               prev.nominal !== rec.nominal ||
               prev.tanggal !== rec.tanggal ||
               prev.keterangan !== rec.keterangan ||
               prev.deleted_at !== null;
-            list[idx] = changed ? rec : prev;
+            if (changed) {
+              kasBatch.push(rec);
+              pendingKasById.set(rec.id, rec);
+            }
             summary.updated++;
           } else {
-            kasIdxMap.set(rec.id, list.length);
-            list.push(rec);
+            kasBatch.push(rec);
+            pendingKasById.set(rec.id, rec);
             summary.inserted++;
           }
+          if (kasBatch.length >= KAS_FLUSH_CHUNK) flushKasBatch();
           if (changed) {
-            queueForCloud(item.target, rec.id, rec as unknown as Record<string, unknown>);
+            queueForCloud(kasTarget, rec.id, rec as unknown as Record<string, unknown>);
             if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
           } else if (enqueueForCloud) {
             skippedQueueUnchanged++;
@@ -2001,6 +2028,7 @@ export async function normalizeAndImportTables(
           await yieldEventLoop();
         }
       }
+      flushKasBatch();
       doneRows = tableStartDoneRows + rows.length;
       addAdj('Menambahkan UUID unik, updated_at, dan penanda soft-delete');
     } else if (item.target === 'school_profile') {

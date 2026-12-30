@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
-import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { readSheet } from 'read-excel-file/browser';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import { IS_PROD, apiDownload, apiFetch, formatRupiah } from '../lib/api';
+import { SiswaFormModal, type SiswaFormState } from './siswa/SiswaFormModal';
+import { SiswaTemplateModal } from './siswa/SiswaTemplateModal';
 import { TablePagination, usePagination } from './TablePagination';
 import type { MasterData, Siswa } from '../types';
 
@@ -67,14 +68,14 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
   // Add/Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNis, setEditingNis] = useState<string | null>(null);
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<SiswaFormState>({
     nis: '',
     nama: '',
     id_jenjang: master.jenjang[0]?.id || 'J02',
     kelas: '',
     spp_nominal: '185000',
     angkatan: String(new Date().getFullYear()),
-    kelamin: '' as '' | 'L' | 'P',
+    kelamin: '',
     ttl: '',
   });
 
@@ -817,246 +818,22 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         />
       </div>
 
-      {/* Modal Add / Edit */}
-      {modalOpen &&
-        createPortal(
-          <div
-            className="ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setModalOpen(false);
-            }}
-          >
-            <div className="ks-modal-enter my-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  {editingNis ? 'Edit Data Siswa' : 'Tambah Siswa Baru'}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSave} className="space-y-4 p-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">NIS</label>
-                  <input
-                    required
-                    disabled={Boolean(editingNis)}
-                    value={form.nis}
-                    onChange={(e) => setForm({ ...form, nis: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm disabled:bg-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Jenjang</label>
-                  <select
-                    value={form.id_jenjang}
-                    onChange={(e) => setForm({ ...form, id_jenjang: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    {master.jenjang
-                      .filter((j) => j.is_active !== false || j.id === form.id_jenjang)
-                      .map((j) => (
-                        <option key={j.id} value={j.id}>
-                          {j.id} — {j.nama}{j.is_active === false ? ' (Nonaktif)' : ''}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Nama Lengkap</label>
-                  <input
-                    required
-                    value={form.nama}
-                    onChange={(e) => setForm({ ...form, nama: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Kelas</label>
-                  <input
-                    required
-                    list="master-kelas-options"
-                    value={form.kelas}
-                    onChange={(e) => setForm({ ...form, kelas: e.target.value })}
-                    placeholder="Contoh: 11 BDR 1"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Nominal SPP / Bulan (Rp)</label>
-                  <input
-                    type="number"
-                    required
-                    min={0}
-                    value={form.spp_nominal}
-                    onChange={(e) => setForm({ ...form, spp_nominal: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Angkatan</label>
-                  <input
-                    type="number"
-                    required
-                    value={form.angkatan}
-                    onChange={(e) => setForm({ ...form, angkatan: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Jenis Kelamin (Opsional)</label>
-                  <select
-                    value={form.kelamin}
-                    onChange={(e) => setForm({ ...form, kelamin: e.target.value as '' | 'L' | 'P' })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    <option value="">-</option>
-                    <option value="L">Laki-laki (L)</option>
-                    <option value="P">Perempuan (P)</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Tempat, Tanggal Lahir (Opsional)
-                  </label>
-                  <input
-                    value={form.ttl}
-                    onChange={(e) => setForm({ ...form, ttl: e.target.value })}
-                    placeholder="Contoh: Bogor, 12 Mei 2010"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="ks-btn-primary rounded-xl px-4 py-2 text-xs font-semibold"
-                >
-                  Simpan
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
+      <SiswaFormModal
+        open={modalOpen}
+        editingNis={editingNis}
+        form={form}
+        master={master}
+        onChange={setForm}
+        onClose={() => setModalOpen(false)}
+        onSubmit={handleSave}
+      />
 
-      {/* Modal Unduh Template Data Siswa & Mapping Kelas */}
-      {templateOpen &&
-        createPortal(
-          <div
-            className="ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setTemplateOpen(false);
-            }}
-          >
-            <div className="ks-modal-enter my-auto w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Unduh Template Excel (.xlsx)</h3>
-                {!IS_PROD && (
-                  <p className="text-xs text-slate-500">
-                    File Excel asli dilengkapi sheet <strong>Referensi Kode</strong> untuk jenjang aktif & tahun ajaran.
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setTemplateOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4 p-5">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="text-xs font-bold text-slate-900">1. Template Data Siswa (.xlsx)</div>
-                  {!IS_PROD && (
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                      Kolom: <span className="font-mono">nis, nama, id_jenjang, kelas, spp_nominal, angkatan, kelamin, ttl</span>
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void apiDownload('/api/siswa/template/siswa', 'template-data-siswa.xlsx')}
-                    className="ks-btn-primary mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Unduh Excel Siswa
-                  </button>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="text-xs font-bold text-slate-900">2. Mapping Kelas Siswa (.xlsx Dropdown)</div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                    Berisi daftar seluruh siswa & kelas saat ini + dropdown <strong>Kelas Baru</strong> & <strong>TA &gt; aktif</strong>. Cukup ubah lalu impor kembali file yang sama.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void apiDownload(
-                        '/api/siswa/mapping/export/xlsx',
-                        `mapping-kelas-${new Date().toISOString().slice(0, 10)}.xlsx`
-                      )
-                    }
-                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-600 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Ekspor Excel Mapping
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
-                <div>
-                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                    Referensi Kode Jenjang Aktif
-                  </div>
-                  <div className="space-y-1 text-xs">
-                    {activeJenjang.map((j) => (
-                      <div key={j.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1">
-                        <span className="font-mono font-semibold text-indigo-700">{j.id}</span>
-                        <span className="text-slate-700">{j.nama}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                    Referensi Kode Tahun Ajaran
-                  </div>
-                  <div className="space-y-1 text-xs">
-                    {master.tahun_ajaran.map((t) => (
-                      <div key={t.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1">
-                        <span className="font-mono font-semibold text-teal-700">{t.id}</span>
-                        <span className="text-slate-700">
-                          {t.label}
-                          {t.is_active ? ' · Aktif' : ''}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
+      <SiswaTemplateModal
+        open={templateOpen}
+        activeJenjang={activeJenjang}
+        tahunAjaran={master.tahun_ajaran}
+        onClose={() => setTemplateOpen(false)}
+      />
     </div>
   );
 }

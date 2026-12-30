@@ -13,6 +13,12 @@ import {
   markQueueBatchFailed,
   markQueueBatchSynced,
 } from './syncQueueDb';
+import {
+  countKas,
+  countPembayaran,
+  forEachKasChunk,
+  forEachPembayaranChunk,
+} from './txRepo';
 
 const INTERVAL_MS: Record<IntervalMode, number | null> = {
   manual: null,
@@ -469,30 +475,32 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
   const token = getEffectiveToken();
   if (!token) return { ok: false, pushed: 0, message: 'Token sinkronisasi belum diisi.' };
 
-  const items: Array<{ id: string; entity_type: string; entity_id: string; operation: 'upsert'; payload: unknown }> = [];
-  items.push({ id: `snap-prof`, entity_type: 'school_profile', entity_id: '1', operation: 'upsert', payload: db.school_profile });
-  for (const r of db.jenjang) items.push({ id: `snap-j-${r.id}`, entity_type: 'jenjang', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.tahun_ajaran) items.push({ id: `snap-t-${r.id}`, entity_type: 'tahun_ajaran', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.jenis_bayar) items.push({ id: `snap-jb-${r.id}`, entity_type: 'jenis_bayar', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.jenis_masuk) items.push({ id: `snap-jm-${r.id}`, entity_type: 'jenis_masuk', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.jenis_keluar) items.push({ id: `snap-jk-${r.id}`, entity_type: 'jenis_keluar', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.siswa) items.push({ id: `snap-s-${r.nis}`, entity_type: 'siswa', entity_id: r.nis, operation: 'upsert', payload: r });
-  for (const r of db.kelas_siswa) items.push({ id: `snap-ks-${r.id}`, entity_type: 'kelas_siswa', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.pembayaran) items.push({ id: `snap-p-${r.id}`, entity_type: 'pembayaran', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.pemasukan) items.push({ id: `snap-in-${r.id}`, entity_type: 'pemasukan', entity_id: r.id, operation: 'upsert', payload: r });
-  for (const r of db.pengeluaran) items.push({ id: `snap-out-${r.id}`, entity_type: 'pengeluaran', entity_id: r.id, operation: 'upsert', payload: r });
+  type SnapshotItem = { id: string; entity_type: string; entity_id: string; operation: 'upsert'; payload: unknown };
+  const masterItems: SnapshotItem[] = [];
+  masterItems.push({ id: `snap-prof`, entity_type: 'school_profile', entity_id: '1', operation: 'upsert', payload: db.school_profile });
+  for (const r of db.jenjang) masterItems.push({ id: `snap-j-${r.id}`, entity_type: 'jenjang', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.kelas || []) masterItems.push({ id: `snap-k-${r.id}`, entity_type: 'kelas', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.tahun_ajaran) masterItems.push({ id: `snap-t-${r.id}`, entity_type: 'tahun_ajaran', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.jenis_bayar) masterItems.push({ id: `snap-jb-${r.id}`, entity_type: 'jenis_bayar', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.jenis_masuk) masterItems.push({ id: `snap-jm-${r.id}`, entity_type: 'jenis_masuk', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.jenis_keluar) masterItems.push({ id: `snap-jk-${r.id}`, entity_type: 'jenis_keluar', entity_id: r.id, operation: 'upsert', payload: r });
+  for (const r of db.siswa) masterItems.push({ id: `snap-s-${r.nis}`, entity_type: 'siswa', entity_id: r.nis, operation: 'upsert', payload: r });
+  for (const r of db.kelas_siswa) masterItems.push({ id: `snap-ks-${r.id}`, entity_type: 'kelas_siswa', entity_id: r.id, operation: 'upsert', payload: r });
 
-  startProgress('snapshot', items.length, `Menyiapkan backup penuh (${items.length.toLocaleString('id-ID')} data)...`);
+  const totalCount =
+    masterItems.length + countPembayaran() + countKas('pemasukan') + countKas('pengeluaran');
+  startProgress('snapshot', totalCount, `Menyiapkan backup penuh (${totalCount.toLocaleString('id-ID')} data)...`);
 
+  let pushed = 0;
   try {
     const pushUrl = new URL(validated.url.toString());
     pushUrl.searchParams.set('action', 'push');
 
     const chunkSize = 250;
-    for (let i = 0; i < items.length; i += chunkSize) {
+    const sendChunk = async (chunk: SnapshotItem[]): Promise<{ ok: boolean; errorMessage?: string }> => {
+      if (chunk.length === 0) return { ok: true };
       await waitWhilePaused();
-      const chunk = items.slice(i, i + chunkSize);
-      progressMessage = `Mengirim backup ${Math.min(i + chunk.length, items.length).toLocaleString('id-ID')} dari ${items.length.toLocaleString('id-ID')} data...`;
+      progressMessage = `Mengirim backup ${Math.min(pushed + chunk.length, totalCount).toLocaleString('id-ID')} dari ${totalCount.toLocaleString('id-ID')} data...`;
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30000);
@@ -516,24 +524,73 @@ export async function runFullSnapshotPush(): Promise<{ ok: boolean; pushed: numb
         const errText = (await res.text().catch(() => '')).slice(0, 200);
         return {
           ok: false,
-          pushed: i,
-          message: `Backup penuh terhenti pada HTTP ${res.status}${errText ? `: ${errText}` : '.'}`,
+          errorMessage: `Backup penuh terhenti pada HTTP ${res.status}${errText ? `: ${errText}` : '.'}`,
         };
       }
-      progressDone = Math.min(i + chunk.length, items.length);
+      pushed += chunk.length;
+      progressDone = Math.min(pushed, totalCount);
       updateEta();
+      return { ok: true };
+    };
+
+    for (let i = 0; i < masterItems.length; i += chunkSize) {
+      const r = await sendChunk(masterItems.slice(i, i + chunkSize));
+      if (!r.ok) return { ok: false, pushed, message: r.errorMessage! };
     }
+
+    let abortedMsg: string | null = null;
+    await forEachPembayaranChunk(chunkSize, async (rows) => {
+      if (abortedMsg) return;
+      const chunk: SnapshotItem[] = rows.map((p) => ({
+        id: `snap-p-${p.id}`,
+        entity_type: 'pembayaran',
+        entity_id: p.id,
+        operation: 'upsert',
+        payload: p,
+      }));
+      const r = await sendChunk(chunk);
+      if (!r.ok) abortedMsg = r.errorMessage!;
+    });
+    if (abortedMsg) return { ok: false, pushed, message: abortedMsg };
+
+    await forEachKasChunk('pemasukan', chunkSize, async (rows) => {
+      if (abortedMsg) return;
+      const chunk: SnapshotItem[] = rows.map((m) => ({
+        id: `snap-in-${m.id}`,
+        entity_type: 'pemasukan',
+        entity_id: m.id,
+        operation: 'upsert',
+        payload: m,
+      }));
+      const r = await sendChunk(chunk);
+      if (!r.ok) abortedMsg = r.errorMessage!;
+    });
+    if (abortedMsg) return { ok: false, pushed, message: abortedMsg };
+
+    await forEachKasChunk('pengeluaran', chunkSize, async (rows) => {
+      if (abortedMsg) return;
+      const chunk: SnapshotItem[] = rows.map((k) => ({
+        id: `snap-out-${k.id}`,
+        entity_type: 'pengeluaran',
+        entity_id: k.id,
+        operation: 'upsert',
+        payload: k,
+      }));
+      const r = await sendChunk(chunk);
+      if (!r.ok) abortedMsg = r.errorMessage!;
+    });
+    if (abortedMsg) return { ok: false, pushed, message: abortedMsg };
 
     const now = new Date().toISOString();
     markAllActiveQueueSynced(now);
     cfg.last_sync_at = now;
     cfg.last_status = 'ok';
-    cfg.last_message = `Backup penuh selesai: ${items.length} record diamankan ke aaPanel.`;
+    cfg.last_message = `Backup penuh selesai: ${pushed} record diamankan ke aaPanel.`;
     saveDb();
-    return { ok: true, pushed: items.length, message: cfg.last_message };
+    return { ok: true, pushed, message: cfg.last_message };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Koneksi gagal';
-    return { ok: false, pushed: 0, message: `Backup penuh gagal: ${msg}` };
+    return { ok: false, pushed, message: `Backup penuh gagal: ${msg}` };
   } finally {
     resetProgress();
   }

@@ -1,7 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import initSqlJs, { type Database as SqlJsDatabase, type SqlJsStatic } from 'sql.js';
 import type {
   ArchiveInfo,
   AuditLog,
@@ -14,23 +12,23 @@ import type {
   Kelas,
   KelasSiswa,
   Pembayaran,
+  PrintSettings,
   SchoolProfile,
   Siswa,
   TahunAjaran,
   UserRole,
 } from '../src/types';
 import type { DatabaseSchema, InternalSyncConfig, StoredUser } from './db';
-import { writeFileAtomicSafe } from './sqliteWrite';
+import { getSqliteDiskSize, openSqliteFile, openSqliteWithRecovery, type SqliteHandle, type SqlParam } from './sqliteDriver';
 
 export const APP_DB_FILENAME = 'kassekolah.sqlite';
 const ARCHIVE_DIR_NAME = 'archives';
 const TA_ID_PATTERN = /^[A-Za-z0-9_-]{2,20}$/;
 
-let SQL: SqlJsStatic | null = null;
-let appDb: SqlJsDatabase | null = null;
+let appDb: SqliteHandle | null = null;
 let activeDbPath = '';
 
-// Snapshot caches for incremental diff-based SQLite writes
+// Lightweight signature caches for incremental SQLite row updates
 let lastMetaSig = '';
 let lastProfileSig = '';
 let lastSyncConfigSig = '';
@@ -43,39 +41,45 @@ function resetSnapshots(): void {
   tableRowSnapshots.clear();
 }
 
-function locateWasmFile(): string {
-  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(moduleDir, 'node_modules/sql.js/dist/sql-wasm.wasm'),
-    path.resolve(moduleDir, '../node_modules/sql.js/dist/sql-wasm.wasm'),
-    path.resolve(process.cwd(), 'node_modules/sql.js/dist/sql-wasm.wasm'),
-    path.resolve(process.cwd(), 'app-bundle/node_modules/sql.js/dist/sql-wasm.wasm'),
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+function fastSig(vals: ReadonlyArray<SqlParam>): string {
+  let out = '';
+  for (let i = 0; i < vals.length; i++) {
+    const v = vals[i];
+    if (v === null || v === undefined) {
+      out += '\u0001\u0000';
+    } else if (typeof v === 'number') {
+      out += `${v}\u0000`;
+    } else {
+      const s = String(v);
+      out += `${s.length}:${s}\u0000`;
+    }
   }
-  return path.resolve(process.cwd(), 'node_modules/sql.js/dist/sql-wasm.wasm');
+  return out;
 }
 
-async function ensureSqlEngine(): Promise<SqlJsStatic> {
-  if (SQL) return SQL;
-  const wasmPath = locateWasmFile();
-  const wasmBinary = fs.existsSync(wasmPath) ? fs.readFileSync(wasmPath) : undefined;
-  SQL = await initSqlJs(
-    wasmBinary
-      ? {
-          wasmBinary: wasmBinary.buffer.slice(
-            wasmBinary.byteOffset,
-            wasmBinary.byteOffset + wasmBinary.byteLength
-          ),
-        }
-      : undefined
-  );
-  return SQL;
+function asStr(v: unknown, fallback = ''): string {
+  return v == null ? fallback : String(v);
 }
 
-function ensureSchema(db: SqlJsDatabase): void {
-  db.run(`
+function asNullStr(v: unknown): string | null {
+  return v == null ? null : String(v);
+}
+
+function asNum(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function ensureColumnExists(db: SqliteHandle, table: string, column: string, ddl: string): void {
+  const cols = db.all(`PRAGMA table_info(${table})`);
+  const exists = cols.some((c) => asStr(c.name) === column);
+  if (!exists) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
+}
+
+function ensureSchema(db: SqliteHandle): void {
+  db.exec(`
     CREATE TABLE IF NOT EXISTS app_meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -90,6 +94,7 @@ function ensureSchema(db: SqlJsDatabase): void {
       header_kop TEXT NOT NULL DEFAULT '',
       footer_kwitansi TEXT NOT NULL DEFAULT '',
       logo_url TEXT NOT NULL DEFAULT '',
+      print_settings_json TEXT,
       updated_at TEXT NOT NULL
     );
 
@@ -122,6 +127,17 @@ function ensureSchema(db: SqlJsDatabase): void {
       nis_link TEXT,
       active INTEGER NOT NULL DEFAULT 1,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      username TEXT NOT NULL,
+      nama_lengkap TEXT NOT NULL,
+      role TEXT NOT NULL,
+      nis_link TEXT,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS jenjang (
@@ -248,22 +264,29 @@ function ensureSchema(db: SqlJsDatabase): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_siswa_jenjang ON siswa (id_jenjang);
+    CREATE INDEX IF NOT EXISTS idx_siswa_kelas ON siswa (kelas);
     CREATE INDEX IF NOT EXISTS idx_ks_nis_tahun ON kelas_siswa (nis, id_tahun);
     CREATE INDEX IF NOT EXISTS idx_pay_nis_tanggal ON pembayaran (nis, tanggal);
+    CREATE INDEX IF NOT EXISTS idx_pay_nis_tahun_jenis ON pembayaran (deleted_at, nis, id_tahun, jenis, id_bulan);
     CREATE INDEX IF NOT EXISTS idx_pay_kode ON pembayaran (kode_transaksi);
     CREATE INDEX IF NOT EXISTS idx_pay_tanggal ON pembayaran (tanggal);
+    CREATE INDEX IF NOT EXISTS idx_pay_active_tgl_upd ON pembayaran (deleted_at, tanggal DESC, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_pay_tahun ON pembayaran (id_tahun);
-    CREATE INDEX IF NOT EXISTS idx_in_tanggal ON pemasukan (tanggal);
-    CREATE INDEX IF NOT EXISTS idx_out_tanggal ON pengeluaran (tanggal);
+    CREATE INDEX IF NOT EXISTS idx_pay_tahun_jenis ON pembayaran (id_tahun, jenis, deleted_at);
+    CREATE INDEX IF NOT EXISTS idx_pay_jenjang ON pembayaran (deleted_at, id_jenjang);
+    CREATE INDEX IF NOT EXISTS idx_in_tanggal ON pemasukan (deleted_at, tanggal DESC);
+    CREATE INDEX IF NOT EXISTS idx_out_tanggal ON pengeluaran (deleted_at, tanggal DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
   `);
+
+  // Backward-compatible column upgrades for existing .sqlite files
+  ensureColumnExists(db, 'school_profile', 'print_settings_json', 'print_settings_json TEXT');
 }
 
-function flushToDisk(): void {
-  if (!appDb || !activeDbPath) return;
-  fs.mkdirSync(path.dirname(activeDbPath), { recursive: true });
-  const data = appDb.export();
-  writeFileAtomicSafe(activeDbPath, data);
+export function getAppDbHandle(): SqliteHandle | null {
+  return appDb;
 }
 
 export function getAppDbPath(): string {
@@ -271,12 +294,7 @@ export function getAppDbPath(): string {
 }
 
 export function getAppDbFileSize(): number {
-  if (!activeDbPath) return 0;
-  try {
-    return fs.existsSync(activeDbPath) ? fs.statSync(activeDbPath).size : 0;
-  } catch {
-    return 0;
-  }
+  return getSqliteDiskSize(activeDbPath);
 }
 
 export function getArchiveDir(): string {
@@ -303,7 +321,6 @@ export async function openAppDb(dataDir: string): Promise<{ exists: boolean; pat
   activeDbPath = path.join(resolvedDir, APP_DB_FILENAME);
   resetSnapshots();
 
-  const sql = await ensureSqlEngine();
   if (appDb) {
     try {
       appDb.close();
@@ -313,60 +330,28 @@ export async function openAppDb(dataDir: string): Promise<{ exists: boolean; pat
     appDb = null;
   }
 
-  const existed = fs.existsSync(activeDbPath);
-  if (existed) {
-    const fileBuf = fs.readFileSync(activeDbPath);
-    try {
-      appDb = new sql.Database(new Uint8Array(fileBuf));
-    } catch {
-      const backupPath = `${activeDbPath}.corrupt-${Date.now()}`;
-      try {
-        fs.copyFileSync(activeDbPath, backupPath);
-      } catch {
-        // ignore backup error
-      }
-      appDb = new sql.Database();
-      ensureSchema(appDb);
-      flushToDisk();
-      return { exists: false, path: activeDbPath };
-    }
-  } else {
-    appDb = new sql.Database();
-  }
-
+  const { handle, existed } = openSqliteWithRecovery(activeDbPath);
+  appDb = handle;
   ensureSchema(appDb);
   return { exists: existed, path: activeDbPath };
 }
 
-function getRows(db: SqlJsDatabase, sql: string): unknown[][] {
-  const res = db.exec(sql);
-  return res.length ? res[0].values : [];
-}
-
-function getSingleNum(db: SqlJsDatabase, pragmaSql: string): number {
-  const rows = getRows(db, pragmaSql);
-  if (!rows.length || !rows[0].length) return 0;
-  return asNum(rows[0][0], 0);
-}
-
-function asStr(v: unknown, fallback = ''): string {
-  return v == null ? fallback : String(v);
-}
-
-function asNullStr(v: unknown): string | null {
-  return v == null ? null : String(v);
-}
-
-function asNum(v: unknown, fallback = 0): number {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
+export function closeAppDb(): void {
+  if (!appDb) return;
+  try {
+    appDb.close();
+  } catch {
+    // ignore close error
+  }
+  appDb = null;
+  resetSnapshots();
 }
 
 export function hasAppDbData(): boolean {
   if (!appDb) return false;
-  const metaRows = getRows(appDb, "SELECT key, value FROM app_meta WHERE key = 'version'");
-  const profileRows = getRows(appDb, 'SELECT id FROM school_profile LIMIT 1');
-  return metaRows.length > 0 && profileRows.length > 0;
+  const metaRow = appDb.get("SELECT value FROM app_meta WHERE key = 'version'");
+  const profileRow = appDb.get('SELECT id FROM school_profile LIMIT 1');
+  return Boolean(metaRow && profileRow);
 }
 
 function primeSnapshot(table: string, entries: Array<[string, string]>): void {
@@ -378,23 +363,24 @@ function primeSnapshot(table: string, entries: Array<[string, string]>): void {
 }
 
 function diffAndSyncTable<T>(
-  db: SqlJsDatabase,
+  db: SqliteHandle,
   table: string,
   pkCol: string,
   rows: T[],
   keyOf: (row: T) => string,
-  valuesOf: (row: T) => Array<string | number | null>,
+  valuesOf: (row: T) => SqlParam[],
   upsertSql: string,
   forceFull: boolean
 ): boolean {
   const prevMap = tableRowSnapshots.get(table);
   const nextMap = new Map<string, string>();
-  const toUpsert: Array<Array<string | number | null>> = [];
+  const toUpsert: SqlParam[][] = [];
 
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
     const k = keyOf(row);
     const vals = valuesOf(row);
-    const sig = JSON.stringify(vals);
+    const sig = fastSig(vals);
     nextMap.set(k, sig);
     if (forceFull || !prevMap || prevMap.get(k) !== sig) {
       toUpsert.push(vals);
@@ -414,34 +400,39 @@ function diffAndSyncTable<T>(
   if (!changed) return false;
 
   if (forceFull || !prevMap) {
-    // Full table sync when snapshot isn't primed yet
     db.run(`DELETE FROM ${table}`);
     if (toUpsert.length > 0) {
       const stmt = db.prepare(upsertSql);
-      for (const vals of toUpsert) {
-        stmt.run(vals);
+      for (let i = 0; i < toUpsert.length; i++) {
+        stmt.run(...toUpsert[i]);
       }
-      stmt.free();
     }
   } else {
     if (toDelete.length > 0) {
       const delStmt = db.prepare(`DELETE FROM ${table} WHERE ${pkCol} = ?`);
-      for (const k of toDelete) {
-        delStmt.run([k]);
+      for (let i = 0; i < toDelete.length; i++) {
+        delStmt.run(toDelete[i]);
       }
-      delStmt.free();
     }
     if (toUpsert.length > 0) {
       const upsertStmt = db.prepare(upsertSql);
-      for (const vals of toUpsert) {
-        upsertStmt.run(vals);
+      for (let i = 0; i < toUpsert.length; i++) {
+        upsertStmt.run(...toUpsert[i]);
       }
-      upsertStmt.free();
     }
   }
 
   tableRowSnapshots.set(table, nextMap);
   return true;
+}
+
+function parsePrintSettings(raw: unknown): PrintSettings | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    return JSON.parse(raw) as PrintSettings;
+  } catch {
+    return undefined;
+  }
 }
 
 export function readSchemaFromSqlite(fallback: DatabaseSchema): DatabaseSchema {
@@ -450,174 +441,169 @@ export function readSchemaFromSqlite(fallback: DatabaseSchema): DatabaseSchema {
   resetSnapshots();
 
   const meta = new Map<string, string>();
-  for (const row of getRows(db, 'SELECT key, value FROM app_meta')) {
-    meta.set(asStr(row[0]), asStr(row[1]));
+  for (const row of db.all('SELECT key, value FROM app_meta')) {
+    meta.set(asStr(row.key), asStr(row.value));
   }
 
-  const profileRows = getRows(
-    db,
-    'SELECT id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, updated_at FROM school_profile LIMIT 1'
+  const profileRow = db.get(
+    'SELECT id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, print_settings_json, updated_at FROM school_profile LIMIT 1'
   );
-  const school_profile: SchoolProfile = profileRows.length
+  const parsedPrintSettings = profileRow ? parsePrintSettings(profileRow.print_settings_json) : undefined;
+  const school_profile: SchoolProfile = profileRow
     ? {
-        id: asNum(profileRows[0][0], 1),
-        app_name: asStr(profileRows[0][1], 'KasSekolah').trim() || 'KasSekolah',
-        nama_sekolah: asStr(profileRows[0][2], fallback.school_profile.nama_sekolah),
-        alamat_singkat: asStr(profileRows[0][3]),
-        telepon: asStr(profileRows[0][4]),
-        header_kop: asStr(profileRows[0][5]),
-        footer_kwitansi: asStr(profileRows[0][6]),
-        logo_url: asStr(profileRows[0][7]),
-        updated_at: asStr(profileRows[0][8], fallback.school_profile.updated_at),
+        id: asNum(profileRow.id, 1),
+        app_name: asStr(profileRow.app_name, 'KasSekolah').trim() || 'KasSekolah',
+        nama_sekolah: asStr(profileRow.nama_sekolah, fallback.school_profile.nama_sekolah),
+        alamat_singkat: asStr(profileRow.alamat_singkat),
+        telepon: asStr(profileRow.telepon),
+        header_kop: asStr(profileRow.header_kop),
+        footer_kwitansi: asStr(profileRow.footer_kwitansi),
+        logo_url: asStr(profileRow.logo_url),
+        print_settings: parsedPrintSettings || fallback.school_profile.print_settings,
+        updated_at: asStr(profileRow.updated_at, fallback.school_profile.updated_at),
       }
     : fallback.school_profile;
 
-  const syncRows = getRows(
-    db,
+  const syncRow = db.get(
     'SELECT endpoint_url, api_token, interval_mode, auto_sync_enabled, offline_simulation, last_sync_at, last_pull_at, last_status, last_message, device_id, queue_db_dir FROM sync_config LIMIT 1'
   );
-  const sync_config: InternalSyncConfig = syncRows.length
+  const sync_config: InternalSyncConfig = syncRow
     ? {
-        endpoint_url: asStr(syncRows[0][0]),
-        api_token: asStr(syncRows[0][1]),
-        interval_mode: (asStr(syncRows[0][2], '15m') as IntervalMode) || '15m',
-        auto_sync_enabled: asNum(syncRows[0][3]) === 1,
-        offline_simulation: asNum(syncRows[0][4]) === 1,
-        last_sync_at: asNullStr(syncRows[0][5]),
-        last_pull_at: asNullStr(syncRows[0][6]),
-        last_status: (asStr(syncRows[0][7], 'idle') as InternalSyncConfig['last_status']) || 'idle',
-        last_message: asStr(syncRows[0][8]),
-        device_id: asStr(syncRows[0][9], fallback.sync_config.device_id),
-        ...(syncRows[0][10] != null && String(syncRows[0][10]).trim()
-          ? { queue_db_dir: String(syncRows[0][10]) }
+        endpoint_url: asStr(syncRow.endpoint_url),
+        api_token: asStr(syncRow.api_token),
+        interval_mode: (asStr(syncRow.interval_mode, '15m') as IntervalMode) || '15m',
+        auto_sync_enabled: asNum(syncRow.auto_sync_enabled) === 1,
+        offline_simulation: asNum(syncRow.offline_simulation) === 1,
+        last_sync_at: asNullStr(syncRow.last_sync_at),
+        last_pull_at: asNullStr(syncRow.last_pull_at),
+        last_status: (asStr(syncRow.last_status, 'idle') as InternalSyncConfig['last_status']) || 'idle',
+        last_message: asStr(syncRow.last_message),
+        device_id: asStr(syncRow.device_id, fallback.sync_config.device_id),
+        ...(syncRow.queue_db_dir != null && String(syncRow.queue_db_dir).trim()
+          ? { queue_db_dir: String(syncRow.queue_db_dir) }
           : {}),
       }
     : fallback.sync_config;
 
   const receipt_seq: Record<string, number> = {};
   const receiptSeqSnap: Array<[string, string]> = [];
-  for (const row of getRows(db, 'SELECT date_key, seq FROM receipt_seq')) {
-    const k = asStr(row[0]);
-    const v = asNum(row[1]);
+  for (const row of db.all('SELECT date_key, seq FROM receipt_seq')) {
+    const k = asStr(row.date_key);
+    const v = asNum(row.seq);
     receipt_seq[k] = v;
-    receiptSeqSnap.push([k, JSON.stringify([k, v])]);
+    receiptSeqSnap.push([k, fastSig([k, v])]);
   }
   primeSnapshot('receipt_seq', receiptSeqSnap);
 
-  const users: StoredUser[] = getRows(
-    db,
-    'SELECT id, username, nama_lengkap, password_hash, role, nis_link, active, updated_at FROM users'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    username: asStr(r[1]),
-    nama_lengkap: asStr(r[2]),
-    password_hash: asStr(r[3]),
-    role: asStr(r[4]) as UserRole,
-    nis_link: asNullStr(r[5]),
-    active: asNum(r[6], 1) === 1,
-    updated_at: asStr(r[7]),
-  }));
+  const users: StoredUser[] = db
+    .all('SELECT id, username, nama_lengkap, password_hash, role, nis_link, active, updated_at FROM users')
+    .map((r) => ({
+      id: asStr(r.id),
+      username: asStr(r.username),
+      nama_lengkap: asStr(r.nama_lengkap),
+      password_hash: asStr(r.password_hash),
+      role: asStr(r.role) as UserRole,
+      nis_link: asNullStr(r.nis_link),
+      active: asNum(r.active, 1) === 1,
+      updated_at: asStr(r.updated_at),
+    }));
   primeSnapshot(
     'users',
     users.map((u) => [
       u.id,
-      JSON.stringify([u.id, u.username, u.nama_lengkap, u.password_hash, u.role, u.nis_link ?? null, u.active ? 1 : 0, u.updated_at || '']),
+      fastSig([u.id, u.username, u.nama_lengkap, u.password_hash, u.role, u.nis_link ?? null, u.active ? 1 : 0, u.updated_at || '']),
     ])
   );
 
-  const jenjang: Jenjang[] = getRows(db, 'SELECT id, nama, is_active FROM jenjang').map((r) => ({
-    id: asStr(r[0]),
-    nama: asStr(r[1]),
-    is_active: asNum(r[2], 1) === 1,
+  const jenjang: Jenjang[] = db.all('SELECT id, nama, is_active FROM jenjang').map((r) => ({
+    id: asStr(r.id),
+    nama: asStr(r.nama),
+    is_active: asNum(r.is_active, 1) === 1,
   }));
-  primeSnapshot('jenjang', jenjang.map((j) => [j.id, JSON.stringify([j.id, j.nama, j.is_active !== false ? 1 : 0])]));
+  primeSnapshot('jenjang', jenjang.map((j) => [j.id, fastSig([j.id, j.nama, j.is_active !== false ? 1 : 0])]));
 
-  const kelas: Kelas[] = getRows(db, 'SELECT id, nama, id_jenjang, is_active FROM kelas ORDER BY nama ASC').map((r) => ({
-    id: asStr(r[0]),
-    nama: asStr(r[1]),
-    id_jenjang: asStr(r[2]),
-    is_active: asNum(r[3], 1) === 1,
-  }));
-  primeSnapshot('kelas', kelas.map((k) => [k.id, JSON.stringify([k.id, k.nama, k.id_jenjang || '', k.is_active !== false ? 1 : 0])]));
+  const kelas: Kelas[] = db
+    .all('SELECT id, nama, id_jenjang, is_active FROM kelas ORDER BY nama ASC')
+    .map((r) => ({
+      id: asStr(r.id),
+      nama: asStr(r.nama),
+      id_jenjang: asStr(r.id_jenjang),
+      is_active: asNum(r.is_active, 1) === 1,
+    }));
+  primeSnapshot('kelas', kelas.map((k) => [k.id, fastSig([k.id, k.nama, k.id_jenjang || '', k.is_active !== false ? 1 : 0])]));
 
-  const tahun_ajaran: TahunAjaran[] = getRows(
-    db,
-    'SELECT id, label, is_active FROM tahun_ajaran'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    label: asStr(r[1]),
-    is_active: asNum(r[2], 0) === 1,
-  }));
-  primeSnapshot('tahun_ajaran', tahun_ajaran.map((t) => [t.id, JSON.stringify([t.id, t.label, t.is_active ? 1 : 0])]));
+  const tahun_ajaran: TahunAjaran[] = db
+    .all('SELECT id, label, is_active FROM tahun_ajaran')
+    .map((r) => ({
+      id: asStr(r.id),
+      label: asStr(r.label),
+      is_active: asNum(r.is_active, 0) === 1,
+    }));
+  primeSnapshot('tahun_ajaran', tahun_ajaran.map((t) => [t.id, fastSig([t.id, t.label, t.is_active ? 1 : 0])]));
 
-  const bulan_akademik: BulanAkademik[] = getRows(
-    db,
-    'SELECT id, urutan, nama FROM bulan_akademik ORDER BY urutan ASC'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    urutan: asNum(r[1]),
-    nama: asStr(r[2]),
-  }));
-  primeSnapshot('bulan_akademik', bulan_akademik.map((b) => [b.id, JSON.stringify([b.id, b.urutan, b.nama])]));
+  const bulan_akademik: BulanAkademik[] = db
+    .all('SELECT id, urutan, nama FROM bulan_akademik ORDER BY urutan ASC')
+    .map((r) => ({
+      id: asStr(r.id),
+      urutan: asNum(r.urutan),
+      nama: asStr(r.nama),
+    }));
+  primeSnapshot('bulan_akademik', bulan_akademik.map((b) => [b.id, fastSig([b.id, b.urutan, b.nama])]));
 
-  const jenis_bayar: JenisBayar[] = getRows(
-    db,
-    'SELECT id, nama, nominal_default, ket, is_spp FROM jenis_bayar'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    nama: asStr(r[1]),
-    nominal_default: asNum(r[2]),
-    ket: asStr(r[3]),
-    is_spp: asNum(r[4], 0) === 1,
-  }));
+  const jenis_bayar: JenisBayar[] = db
+    .all('SELECT id, nama, nominal_default, ket, is_spp FROM jenis_bayar')
+    .map((r) => ({
+      id: asStr(r.id),
+      nama: asStr(r.nama),
+      nominal_default: asNum(r.nominal_default),
+      ket: asStr(r.ket),
+      is_spp: asNum(r.is_spp, 0) === 1,
+    }));
   primeSnapshot(
     'jenis_bayar',
-    jenis_bayar.map((j) => [j.id, JSON.stringify([j.id, j.nama, j.nominal_default || 0, j.ket || '', j.is_spp ? 1 : 0])])
+    jenis_bayar.map((j) => [j.id, fastSig([j.id, j.nama, j.nominal_default || 0, j.ket || '', j.is_spp ? 1 : 0])])
   );
 
-  const jenis_masuk: JenisKas[] = getRows(
-    db,
-    'SELECT id, nama, nominal_default, ket FROM jenis_masuk'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    nama: asStr(r[1]),
-    nominal_default: asNum(r[2]),
-    ket: asStr(r[3]),
-  }));
-  primeSnapshot('jenis_masuk', jenis_masuk.map((j) => [j.id, JSON.stringify([j.id, j.nama, j.nominal_default || 0, j.ket || ''])]));
+  const jenis_masuk: JenisKas[] = db
+    .all('SELECT id, nama, nominal_default, ket FROM jenis_masuk')
+    .map((r) => ({
+      id: asStr(r.id),
+      nama: asStr(r.nama),
+      nominal_default: asNum(r.nominal_default),
+      ket: asStr(r.ket),
+    }));
+  primeSnapshot('jenis_masuk', jenis_masuk.map((j) => [j.id, fastSig([j.id, j.nama, j.nominal_default || 0, j.ket || ''])]));
 
-  const jenis_keluar: JenisKas[] = getRows(
-    db,
-    'SELECT id, nama, nominal_default, ket FROM jenis_keluar'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    nama: asStr(r[1]),
-    nominal_default: asNum(r[2]),
-    ket: asStr(r[3]),
-  }));
-  primeSnapshot('jenis_keluar', jenis_keluar.map((j) => [j.id, JSON.stringify([j.id, j.nama, j.nominal_default || 0, j.ket || ''])]));
+  const jenis_keluar: JenisKas[] = db
+    .all('SELECT id, nama, nominal_default, ket FROM jenis_keluar')
+    .map((r) => ({
+      id: asStr(r.id),
+      nama: asStr(r.nama),
+      nominal_default: asNum(r.nominal_default),
+      ket: asStr(r.ket),
+    }));
+  primeSnapshot('jenis_keluar', jenis_keluar.map((j) => [j.id, fastSig([j.id, j.nama, j.nominal_default || 0, j.ket || ''])]));
 
-  const siswa: Siswa[] = getRows(
-    db,
-    'SELECT nis, nama, id_jenjang, kelas, spp_nominal, angkatan, ttl, kelamin, created_at, updated_at, deleted_at FROM siswa'
-  ).map((r) => ({
-    nis: asStr(r[0]),
-    nama: asStr(r[1]),
-    id_jenjang: asStr(r[2]),
-    kelas: asStr(r[3]),
-    spp_nominal: asNum(r[4]),
-    angkatan: asNum(r[5]),
-    ttl: asStr(r[6]),
-    kelamin: r[7] === 'L' || r[7] === 'P' ? r[7] : '',
-    created_at: asStr(r[8]),
-    updated_at: asStr(r[9]),
-    deleted_at: asNullStr(r[10]),
-  }));
+  const siswa: Siswa[] = db
+    .all('SELECT nis, nama, id_jenjang, kelas, spp_nominal, angkatan, ttl, kelamin, created_at, updated_at, deleted_at FROM siswa')
+    .map((r) => ({
+      nis: asStr(r.nis),
+      nama: asStr(r.nama),
+      id_jenjang: asStr(r.id_jenjang),
+      kelas: asStr(r.kelas),
+      spp_nominal: asNum(r.spp_nominal),
+      angkatan: asNum(r.angkatan),
+      ttl: asStr(r.ttl),
+      kelamin: r.kelamin === 'L' || r.kelamin === 'P' ? r.kelamin : '',
+      created_at: asStr(r.created_at),
+      updated_at: asStr(r.updated_at),
+      deleted_at: asNullStr(r.deleted_at),
+    }));
   primeSnapshot(
     'siswa',
     siswa.map((s) => [
       s.nis,
-      JSON.stringify([
+      fastSig([
         s.nis, s.nama, s.id_jenjang, s.kelas, s.spp_nominal || 0, s.angkatan || 0,
         s.ttl || '', s.kelamin === 'L' || s.kelamin === 'P' ? s.kelamin : '',
         s.created_at || '', s.updated_at || '', s.deleted_at ?? null,
@@ -625,127 +611,36 @@ export function readSchemaFromSqlite(fallback: DatabaseSchema): DatabaseSchema {
     ])
   );
 
-  const kelas_siswa: KelasSiswa[] = getRows(
-    db,
-    'SELECT id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at FROM kelas_siswa'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    nis: asStr(r[1]),
-    id_tahun: asStr(r[2]),
-    nama_kelas: asStr(r[3]),
-    tgl_upload: asStr(r[4]),
-    updated_at: asStr(r[5]),
-    deleted_at: asNullStr(r[6]),
-  }));
+  const kelas_siswa: KelasSiswa[] = db
+    .all('SELECT id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at FROM kelas_siswa')
+    .map((r) => ({
+      id: asStr(r.id),
+      nis: asStr(r.nis),
+      id_tahun: asStr(r.id_tahun),
+      nama_kelas: asStr(r.nama_kelas),
+      tgl_upload: asStr(r.tgl_upload),
+      updated_at: asStr(r.updated_at),
+      deleted_at: asNullStr(r.deleted_at),
+    }));
   primeSnapshot(
     'kelas_siswa',
     kelas_siswa.map((k) => [
       k.id,
-      JSON.stringify([k.id, k.nis, k.id_tahun, k.nama_kelas, k.tgl_upload || '', k.updated_at || '', k.deleted_at ?? null]),
+      fastSig([k.id, k.nis, k.id_tahun, k.nama_kelas, k.tgl_upload || '', k.updated_at || '', k.deleted_at ?? null]),
     ])
   );
 
-  const pembayaran: Pembayaran[] = getRows(
-    db,
-    'SELECT id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pembayaran'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    kode_transaksi: asStr(r[1]),
-    id_bayar: asStr(r[2]),
-    nis: asStr(r[3]),
-    id_jenjang: asStr(r[4]),
-    ket_kelas: asStr(r[5]),
-    id_tahun: asStr(r[6]),
-    jenis: asStr(r[7]),
-    id_bulan: asNullStr(r[8]),
-    nominal: asNum(r[9]),
-    tanggal: asStr(r[10]),
-    keterangan: asStr(r[11]),
-    user_id: asStr(r[12]),
-    updated_at: asStr(r[13]),
-    deleted_at: asNullStr(r[14]),
-  }));
-  primeSnapshot(
-    'pembayaran',
-    pembayaran.map((p) => [
-      p.id,
-      JSON.stringify([
-        p.id, p.kode_transaksi, p.id_bayar, p.nis, p.id_jenjang, p.ket_kelas,
-        p.id_tahun, p.jenis, p.id_bulan ?? null, p.nominal || 0, p.tanggal,
-        p.keterangan || '', p.user_id, p.updated_at || '', p.deleted_at ?? null,
-      ]),
-    ])
-  );
+  // High-volume transaction tables (pembayaran, pemasukan, pengeluaran, audit_logs)
+  // are queried on-demand from SQLite via server/txRepo.ts to keep RAM flat & startup instant.
+  const pembayaran: Pembayaran[] = [];
+  const pemasukan: KasEntry[] = [];
+  const pengeluaran: KasEntry[] = [];
+  const audit_logs: AuditLog[] = [];
 
-  const pemasukan: KasEntry[] = getRows(
-    db,
-    'SELECT id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pemasukan'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    id_jenis: asStr(r[1]),
-    nominal: asNum(r[2]),
-    tanggal: asStr(r[3]),
-    keterangan: asStr(r[4]),
-    user_id: asStr(r[5]),
-    updated_at: asStr(r[6]),
-    deleted_at: asNullStr(r[7]),
-  }));
-  primeSnapshot(
-    'pemasukan',
-    pemasukan.map((m) => [
-      m.id,
-      JSON.stringify([m.id, m.id_jenis, m.nominal || 0, m.tanggal, m.keterangan || '', m.user_id, m.updated_at || '', m.deleted_at ?? null]),
-    ])
-  );
-
-  const pengeluaran: KasEntry[] = getRows(
-    db,
-    'SELECT id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pengeluaran'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    id_jenis: asStr(r[1]),
-    nominal: asNum(r[2]),
-    tanggal: asStr(r[3]),
-    keterangan: asStr(r[4]),
-    user_id: asStr(r[5]),
-    updated_at: asStr(r[6]),
-    deleted_at: asNullStr(r[7]),
-  }));
-  primeSnapshot(
-    'pengeluaran',
-    pengeluaran.map((o) => [
-      o.id,
-      JSON.stringify([o.id, o.id_jenis, o.nominal || 0, o.tanggal, o.keterangan || '', o.user_id, o.updated_at || '', o.deleted_at ?? null]),
-    ])
-  );
-
-  const audit_logs: AuditLog[] = getRows(
-    db,
-    'SELECT id, user_id, username, nama_user, role, aksi, entitas, detail, created_at FROM audit_logs ORDER BY created_at DESC'
-  ).map((r) => ({
-    id: asStr(r[0]),
-    user_id: asStr(r[1]),
-    username: asStr(r[2]),
-    nama_user: asStr(r[3]),
-    role: asStr(r[4]) as UserRole,
-    aksi: asStr(r[5]),
-    entitas: asStr(r[6]),
-    detail: asStr(r[7]),
-    created_at: asStr(r[8]),
-  }));
-  primeSnapshot(
-    'audit_logs',
-    audit_logs.map((a) => [
-      a.id,
-      JSON.stringify([a.id, a.user_id, a.username, a.nama_user, a.role, a.aksi, a.entitas, a.detail, a.created_at || '']),
-    ])
-  );
-
-  // Prime singleton signatures
   const metaVersion = asNum(meta.get('version'), 1);
   const setupClaimed = meta.get('setup_claimed') === '1' || users.length > 0;
-  lastMetaSig = JSON.stringify([String(metaVersion), setupClaimed ? '1' : '0']);
-  lastProfileSig = JSON.stringify([
+  lastMetaSig = fastSig([String(metaVersion), setupClaimed ? '1' : '0']);
+  lastProfileSig = fastSig([
     school_profile.id ?? 1,
     school_profile.app_name || 'KasSekolah',
     school_profile.nama_sekolah || '',
@@ -754,9 +649,10 @@ export function readSchemaFromSqlite(fallback: DatabaseSchema): DatabaseSchema {
     school_profile.header_kop || '',
     school_profile.footer_kwitansi || '',
     school_profile.logo_url || '',
+    school_profile.print_settings ? JSON.stringify(school_profile.print_settings) : null,
     school_profile.updated_at || '',
   ]);
-  lastSyncConfigSig = JSON.stringify([
+  lastSyncConfigSig = fastSig([
     sync_config.endpoint_url || '',
     sync_config.api_token || '',
     sync_config.interval_mode || '15m',
@@ -798,389 +694,205 @@ export function writeSchemaToSqlite(schema: DatabaseSchema, forceFull = false): 
   const db = appDb;
   const fallbackTs = new Date().toISOString();
 
-  let anyChanged = false;
-  db.run('BEGIN TRANSACTION');
   try {
-    // 1. app_meta (singleton)
-    const metaVals = [String(schema.version ?? 1), schema.setup_claimed ? '1' : '0'];
-    const metaSig = JSON.stringify(metaVals);
-    if (forceFull || metaSig !== lastMetaSig) {
-      db.run('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)', ['version', metaVals[0]]);
-      db.run('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)', ['setup_claimed', metaVals[1]]);
-      lastMetaSig = metaSig;
-      anyChanged = true;
-    }
+    db.transaction(() => {
+      // 1. app_meta
+      const metaVals: SqlParam[] = [String(schema.version ?? 1), schema.setup_claimed ? '1' : '0'];
+      const metaSig = fastSig(metaVals);
+      if (forceFull || metaSig !== lastMetaSig) {
+        db.run('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)', ['version', metaVals[0]]);
+        db.run('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)', ['setup_claimed', metaVals[1]]);
+        lastMetaSig = metaSig;
+      }
 
-    // 2. school_profile (singleton)
-    const sp = schema.school_profile;
-    const profileVals: Array<string | number> = [
-      sp.id ?? 1,
-      sp.app_name || 'KasSekolah',
-      sp.nama_sekolah || '',
-      sp.alamat_singkat || '',
-      sp.telepon || '',
-      sp.header_kop || '',
-      sp.footer_kwitansi || '',
-      sp.logo_url || '',
-      sp.updated_at || fallbackTs,
-    ];
-    const profileSig = JSON.stringify(profileVals);
-    if (forceFull || profileSig !== lastProfileSig) {
-      db.run('DELETE FROM school_profile');
-      db.run(
-        `INSERT INTO school_profile
-          (id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        profileVals
-      );
-      lastProfileSig = profileSig;
-      anyChanged = true;
-    }
+      // 2. school_profile (including print_settings_json!)
+      const sp = schema.school_profile;
+      const printJson = sp.print_settings ? JSON.stringify(sp.print_settings) : null;
+      const profileVals: SqlParam[] = [
+        sp.id ?? 1,
+        sp.app_name || 'KasSekolah',
+        sp.nama_sekolah || '',
+        sp.alamat_singkat || '',
+        sp.telepon || '',
+        sp.header_kop || '',
+        sp.footer_kwitansi || '',
+        sp.logo_url || '',
+        printJson,
+        sp.updated_at || fallbackTs,
+      ];
+      const profileSig = fastSig(profileVals);
+      if (forceFull || profileSig !== lastProfileSig) {
+        db.run('DELETE FROM school_profile');
+        db.run(
+          `INSERT INTO school_profile
+            (id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, print_settings_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          profileVals
+        );
+        lastProfileSig = profileSig;
+      }
 
-    // 3. sync_config (singleton)
-    const sc = schema.sync_config;
-    const syncVals: Array<string | number | null> = [
-      sc.endpoint_url || '',
-      sc.api_token || '',
-      sc.interval_mode || '15m',
-      sc.auto_sync_enabled ? 1 : 0,
-      sc.offline_simulation ? 1 : 0,
-      sc.last_sync_at ?? null,
-      sc.last_pull_at ?? null,
-      sc.last_status || 'idle',
-      sc.last_message || '',
-      sc.device_id || '',
-      sc.queue_db_dir ?? null,
-    ];
-    const syncSig = JSON.stringify(syncVals);
-    if (forceFull || syncSig !== lastSyncConfigSig) {
-      db.run('DELETE FROM sync_config');
-      db.run(
-        `INSERT INTO sync_config
-          (id, endpoint_url, api_token, interval_mode, auto_sync_enabled, offline_simulation, last_sync_at, last_pull_at, last_status, last_message, device_id, queue_db_dir)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        syncVals
-      );
-      lastSyncConfigSig = syncSig;
-      anyChanged = true;
-    }
+      // 3. sync_config
+      const sc = schema.sync_config;
+      const syncVals: SqlParam[] = [
+        sc.endpoint_url || '',
+        sc.api_token || '',
+        sc.interval_mode || '15m',
+        sc.auto_sync_enabled ? 1 : 0,
+        sc.offline_simulation ? 1 : 0,
+        sc.last_sync_at ?? null,
+        sc.last_pull_at ?? null,
+        sc.last_status || 'idle',
+        sc.last_message || '',
+        sc.device_id || '',
+        sc.queue_db_dir ?? null,
+      ];
+      const syncSig = fastSig(syncVals);
+      if (forceFull || syncSig !== lastSyncConfigSig) {
+        db.run('DELETE FROM sync_config');
+        db.run(
+          `INSERT INTO sync_config
+            (id, endpoint_url, api_token, interval_mode, auto_sync_enabled, offline_simulation, last_sync_at, last_pull_at, last_status, last_message, device_id, queue_db_dir)
+           VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          syncVals
+        );
+        lastSyncConfigSig = syncSig;
+      }
 
-    // 4. Incremental row-level diffing for all relational tables
-    const seqEntries = Object.entries(schema.receipt_seq || {});
-    if (
+      // 4. Incremental row-level diffing directly to native WAL SQLite
       diffAndSyncTable(
-        db,
-        'receipt_seq',
-        'date_key',
-        seqEntries,
+        db, 'receipt_seq', 'date_key',
+        Object.entries(schema.receipt_seq || {}),
         ([k]) => k,
         ([k, v]) => [k, Number(v) || 0],
         'INSERT OR REPLACE INTO receipt_seq (date_key, seq) VALUES (?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'users',
-        'id',
-        schema.users,
-        (u) => u.id,
-        (u) => [
-          u.id,
-          u.username,
-          u.nama_lengkap,
-          u.password_hash,
-          u.role,
-          u.nis_link ?? null,
-          u.active ? 1 : 0,
-          u.updated_at || fallbackTs,
-        ],
-        `INSERT OR REPLACE INTO users (id, username, nama_lengkap, password_hash, role, nis_link, active, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        db, 'users', 'id', schema.users, (u) => u.id,
+        (u) => [u.id, u.username, u.nama_lengkap, u.password_hash, u.role, u.nis_link ?? null, u.active ? 1 : 0, u.updated_at || fallbackTs],
+        `INSERT OR REPLACE INTO users (id, username, nama_lengkap, password_hash, role, nis_link, active, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'jenjang',
-        'id',
-        schema.jenjang,
-        (j) => j.id,
+        db, 'jenjang', 'id', schema.jenjang, (j) => j.id,
         (j) => [j.id, j.nama, j.is_active !== false ? 1 : 0],
         'INSERT OR REPLACE INTO jenjang (id, nama, is_active) VALUES (?, ?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'kelas',
-        'id',
-        schema.kelas || [],
-        (k) => k.id,
+        db, 'kelas', 'id', schema.kelas || [], (k) => k.id,
         (k) => [k.id, k.nama, k.id_jenjang || '', k.is_active !== false ? 1 : 0],
         'INSERT OR REPLACE INTO kelas (id, nama, id_jenjang, is_active) VALUES (?, ?, ?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'tahun_ajaran',
-        'id',
-        schema.tahun_ajaran,
-        (t) => t.id,
+        db, 'tahun_ajaran', 'id', schema.tahun_ajaran, (t) => t.id,
         (t) => [t.id, t.label, t.is_active ? 1 : 0],
         'INSERT OR REPLACE INTO tahun_ajaran (id, label, is_active) VALUES (?, ?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'bulan_akademik',
-        'id',
-        schema.bulan_akademik,
-        (b) => b.id,
+        db, 'bulan_akademik', 'id', schema.bulan_akademik, (b) => b.id,
         (b) => [b.id, b.urutan, b.nama],
         'INSERT OR REPLACE INTO bulan_akademik (id, urutan, nama) VALUES (?, ?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'jenis_bayar',
-        'id',
-        schema.jenis_bayar,
-        (j) => j.id,
+        db, 'jenis_bayar', 'id', schema.jenis_bayar, (j) => j.id,
         (j) => [j.id, j.nama, j.nominal_default || 0, j.ket || '', j.is_spp ? 1 : 0],
         'INSERT OR REPLACE INTO jenis_bayar (id, nama, nominal_default, ket, is_spp) VALUES (?, ?, ?, ?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'jenis_masuk',
-        'id',
-        schema.jenis_masuk,
-        (j) => j.id,
+        db, 'jenis_masuk', 'id', schema.jenis_masuk, (j) => j.id,
         (j) => [j.id, j.nama, j.nominal_default || 0, j.ket || ''],
         'INSERT OR REPLACE INTO jenis_masuk (id, nama, nominal_default, ket) VALUES (?, ?, ?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'jenis_keluar',
-        'id',
-        schema.jenis_keluar,
-        (j) => j.id,
+        db, 'jenis_keluar', 'id', schema.jenis_keluar, (j) => j.id,
         (j) => [j.id, j.nama, j.nominal_default || 0, j.ket || ''],
         'INSERT OR REPLACE INTO jenis_keluar (id, nama, nominal_default, ket) VALUES (?, ?, ?, ?)',
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'siswa',
-        'nis',
-        schema.siswa,
-        (s) => s.nis,
+        db, 'siswa', 'nis', schema.siswa, (s) => s.nis,
         (s) => [
-          s.nis,
-          s.nama,
-          s.id_jenjang,
-          s.kelas,
-          s.spp_nominal || 0,
-          s.angkatan || 0,
-          s.ttl || '',
-          s.kelamin === 'L' || s.kelamin === 'P' ? s.kelamin : '',
-          s.created_at || fallbackTs,
-          s.updated_at || fallbackTs,
-          s.deleted_at ?? null,
+          s.nis, s.nama, s.id_jenjang, s.kelas, s.spp_nominal || 0, s.angkatan || 0,
+          s.ttl || '', s.kelamin === 'L' || s.kelamin === 'P' ? s.kelamin : '',
+          s.created_at || fallbackTs, s.updated_at || fallbackTs, s.deleted_at ?? null,
         ],
         `INSERT OR REPLACE INTO siswa (nis, nama, id_jenjang, kelas, spp_nominal, angkatan, ttl, kelamin, created_at, updated_at, deleted_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
       diffAndSyncTable(
-        db,
-        'kelas_siswa',
-        'id',
-        schema.kelas_siswa,
-        (k) => k.id,
-        (k) => [
-          k.id,
-          k.nis,
-          k.id_tahun,
-          k.nama_kelas,
-          k.tgl_upload || '',
-          k.updated_at || fallbackTs,
-          k.deleted_at ?? null,
-        ],
+        db, 'kelas_siswa', 'id', schema.kelas_siswa, (k) => k.id,
+        (k) => [k.id, k.nis, k.id_tahun, k.nama_kelas, k.tgl_upload || '', k.updated_at || fallbackTs, k.deleted_at ?? null],
         `INSERT OR REPLACE INTO kelas_siswa (id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
+      );
 
-    if (
-      diffAndSyncTable(
-        db,
-        'pembayaran',
-        'id',
-        schema.pembayaran,
-        (p) => p.id,
-        (p) => [
-          p.id,
-          p.kode_transaksi,
-          p.id_bayar,
-          p.nis,
-          p.id_jenjang,
-          p.ket_kelas,
-          p.id_tahun,
-          p.jenis,
-          p.id_bulan ?? null,
-          p.nominal || 0,
-          p.tanggal,
-          p.keterangan || '',
-          p.user_id,
-          p.updated_at || fallbackTs,
-          p.deleted_at ?? null,
-        ],
-        `INSERT OR REPLACE INTO pembayaran (id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
-
-    if (
-      diffAndSyncTable(
-        db,
-        'pemasukan',
-        'id',
-        schema.pemasukan,
-        (m) => m.id,
-        (m) => [
-          m.id,
-          m.id_jenis,
-          m.nominal || 0,
-          m.tanggal,
-          m.keterangan || '',
-          m.user_id,
-          m.updated_at || fallbackTs,
-          m.deleted_at ?? null,
-        ],
-        `INSERT OR REPLACE INTO pemasukan (id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
-
-    if (
-      diffAndSyncTable(
-        db,
-        'pengeluaran',
-        'id',
-        schema.pengeluaran,
-        (o) => o.id,
-        (o) => [
-          o.id,
-          o.id_jenis,
-          o.nominal || 0,
-          o.tanggal,
-          o.keterangan || '',
-          o.user_id,
-          o.updated_at || fallbackTs,
-          o.deleted_at ?? null,
-        ],
-        `INSERT OR REPLACE INTO pengeluaran (id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
-
-    if (
-      diffAndSyncTable(
-        db,
-        'audit_logs',
-        'id',
-        schema.audit_logs,
-        (a) => a.id,
-        (a) => [
-          a.id,
-          a.user_id,
-          a.username,
-          a.nama_user,
-          a.role,
-          a.aksi,
-          a.entitas,
-          a.detail,
-          a.created_at || fallbackTs,
-        ],
-        `INSERT OR REPLACE INTO audit_logs (id, user_id, username, nama_user, role, aksi, entitas, detail, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        forceFull
-      )
-    ) {
-      anyChanged = true;
-    }
-
-    db.run('COMMIT');
+      // High-volume transaction tables are persisted directly via server/txRepo.ts.
+      // Only write them here when forceFull is explicitly requested with non-empty arrays (legacy migration/seed).
+      if (forceFull) {
+        if (schema.pembayaran.length > 0) {
+          const stmt = db.prepare(
+            `INSERT OR REPLACE INTO pembayaran (id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const p of schema.pembayaran) {
+            stmt.run(
+              p.id, p.kode_transaksi, p.id_bayar, p.nis, p.id_jenjang, p.ket_kelas,
+              p.id_tahun, p.jenis, p.id_bulan ?? null, p.nominal || 0, p.tanggal,
+              p.keterangan || '', p.user_id, p.updated_at || fallbackTs, p.deleted_at ?? null
+            );
+          }
+        }
+        if (schema.pemasukan.length > 0) {
+          const stmt = db.prepare(
+            `INSERT OR REPLACE INTO pemasukan (id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const m of schema.pemasukan) {
+            stmt.run(m.id, m.id_jenis, m.nominal || 0, m.tanggal, m.keterangan || '', m.user_id, m.updated_at || fallbackTs, m.deleted_at ?? null);
+          }
+        }
+        if (schema.pengeluaran.length > 0) {
+          const stmt = db.prepare(
+            `INSERT OR REPLACE INTO pengeluaran (id, id_jenis, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const o of schema.pengeluaran) {
+            stmt.run(o.id, o.id_jenis, o.nominal || 0, o.tanggal, o.keterangan || '', o.user_id, o.updated_at || fallbackTs, o.deleted_at ?? null);
+          }
+        }
+        if (schema.audit_logs.length > 0) {
+          const stmt = db.prepare(
+            `INSERT OR REPLACE INTO audit_logs (id, user_id, username, nama_user, role, aksi, entitas, detail, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const a of schema.audit_logs) {
+            stmt.run(a.id, a.user_id, a.username, a.nama_user, a.role, a.aksi, a.entitas, a.detail, a.created_at || fallbackTs);
+          }
+        }
+      }
+    });
   } catch (err) {
-    db.run('ROLLBACK');
     resetSnapshots();
     throw err;
-  }
-
-  if (anyChanged) {
-    flushToDisk();
   }
 }
 
@@ -1201,9 +913,9 @@ export function getAppDbPageStats(): {
       reclaimable_bytes: 0,
     };
   }
-  const pageCount = getSingleNum(appDb, 'PRAGMA page_count');
-  const pageSize = getSingleNum(appDb, 'PRAGMA page_size') || 4096;
-  const freelistCount = getSingleNum(appDb, 'PRAGMA freelist_count');
+  const pageCount = appDb.scalarNumber('PRAGMA page_count');
+  const pageSize = appDb.scalarNumber('PRAGMA page_size') || 4096;
+  const freelistCount = appDb.scalarNumber('PRAGMA freelist_count');
   return {
     file_size_bytes: fileSize,
     page_count: pageCount,
@@ -1218,16 +930,92 @@ export function vacuumAppDb(): { before_bytes: number; after_bytes: number; save
   if (!appDb || !activeDbPath) {
     return { before_bytes: before, after_bytes: before, saved_bytes: 0 };
   }
-  appDb.run('VACUUM');
-  flushToDisk();
+  appDb.exec('VACUUM;');
+  appDb.checkpoint('TRUNCATE');
   const after = getAppDbFileSize();
   return { before_bytes: before, after_bytes: after, saved_bytes: Math.max(0, before - after) };
 }
 
-// ---------- Archive Engine (per Tahun Ajaran SQLite file) ----------
+// ---------- Persistent Session Storage Helpers ----------
 
-function ensureArchiveSchema(adb: SqlJsDatabase): void {
-  adb.run(`
+export interface PersistedSessionRow {
+  token: string;
+  userId: string;
+  username: string;
+  namaLengkap: string;
+  role: UserRole;
+  nisLink: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export function upsertSessionRow(rec: PersistedSessionRow): void {
+  if (!appDb) return;
+  try {
+    appDb.run(
+      `INSERT OR REPLACE INTO sessions (token, user_id, username, nama_lengkap, role, nis_link, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [rec.token, rec.userId, rec.username, rec.namaLengkap, rec.role, rec.nisLink, rec.createdAt, rec.expiresAt]
+    );
+  } catch {
+    // ignore transient session persist errors
+  }
+}
+
+export function readSessionRow(token: string): PersistedSessionRow | null {
+  if (!appDb) return null;
+  try {
+    const r = appDb.get(
+      'SELECT token, user_id, username, nama_lengkap, role, nis_link, created_at, expires_at FROM sessions WHERE token = ?',
+      [token]
+    );
+    if (!r) return null;
+    return {
+      token: asStr(r.token),
+      userId: asStr(r.user_id),
+      username: asStr(r.username),
+      namaLengkap: asStr(r.nama_lengkap),
+      role: asStr(r.role) as UserRole,
+      nisLink: asNullStr(r.nis_link),
+      createdAt: asNum(r.created_at),
+      expiresAt: asNum(r.expires_at),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function deleteSessionRow(token: string): void {
+  if (!appDb) return;
+  try {
+    appDb.run('DELETE FROM sessions WHERE token = ?', [token]);
+  } catch {
+    // ignore
+  }
+}
+
+export function deleteSessionRowsForUser(userId: string): void {
+  if (!appDb) return;
+  try {
+    appDb.run('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  } catch {
+    // ignore
+  }
+}
+
+export function pruneExpiredSessionRows(nowMs: number): number {
+  if (!appDb) return 0;
+  try {
+    return appDb.run('DELETE FROM sessions WHERE expires_at <= ?', [nowMs]).changes;
+  } catch {
+    return 0;
+  }
+}
+
+// ---------- Archive Engine (per Tahun Ajaran native SQLite file) ----------
+
+function ensureArchiveSchema(adb: SqliteHandle): void {
+  adb.exec(`
     CREATE TABLE IF NOT EXISTS archive_meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -1268,7 +1056,6 @@ function ensureArchiveSchema(adb: SqlJsDatabase): void {
 export async function listArchiveFiles(): Promise<ArchiveInfo[]> {
   const dir = getArchiveDir();
   if (!fs.existsSync(dir)) return [];
-  const sql = await ensureSqlEngine();
   const entries = fs.readdirSync(dir).filter((f) => /^archive_[A-Za-z0-9_-]{2,20}\.sqlite$/.test(f));
   const list: ArchiveInfo[] = [];
 
@@ -1292,22 +1079,20 @@ export async function listArchiveFiles(): Promise<ArchiveInfo[]> {
     let ksCount = 0;
 
     try {
-      const buf = fs.readFileSync(fullPath);
-      const adb = new sql.Database(new Uint8Array(buf));
+      const adb = openSqliteFile(fullPath);
       try {
-        for (const r of getRows(adb, 'SELECT key, value FROM archive_meta')) {
-          const k = asStr(r[0]);
-          const v = asStr(r[1]);
+        for (const r of adb.all('SELECT key, value FROM archive_meta')) {
+          const k = asStr(r.key);
+          const v = asStr(r.value);
           if (k === 'label' && v) label = v;
           if (k === 'archived_at' && v) archivedAt = v;
         }
-        payCount = getSingleNum(adb, 'SELECT COUNT(*) FROM pembayaran');
-        ksCount = getSingleNum(adb, 'SELECT COUNT(*) FROM kelas_siswa');
+        payCount = adb.scalarNumber('SELECT COUNT(*) FROM pembayaran');
+        ksCount = adb.scalarNumber('SELECT COUNT(*) FROM kelas_siswa');
       } finally {
         adb.close();
       }
     } catch {
-      // skip unreadable archive
       continue;
     }
 
@@ -1331,67 +1116,48 @@ export async function writeArchiveFile(
   pembayaranRows: Pembayaran[],
   kelasSiswaRows: KelasSiswa[]
 ): Promise<{ path: string; size_bytes: number; archived_at: string }> {
-  const sql = await ensureSqlEngine();
   const cleanId = idTahun.trim().toUpperCase();
   const filePath = resolveArchiveFilePath(cleanId);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 
   const archivedAt = new Date().toISOString();
-  let adb: SqlJsDatabase;
-  if (fs.existsSync(filePath)) {
-    const existingBuf = fs.readFileSync(filePath);
-    adb = new sql.Database(new Uint8Array(existingBuf));
-  } else {
-    adb = new sql.Database();
-  }
-
+  const adb = openSqliteFile(filePath);
   try {
     ensureArchiveSchema(adb);
-    adb.run('BEGIN TRANSACTION');
-    adb.run('INSERT OR REPLACE INTO archive_meta (key, value) VALUES (?, ?)', ['id_tahun', cleanId]);
-    adb.run('INSERT OR REPLACE INTO archive_meta (key, value) VALUES (?, ?)', ['label', label]);
-    adb.run('INSERT OR REPLACE INTO archive_meta (key, value) VALUES (?, ?)', ['archived_at', archivedAt]);
+    adb.transaction(() => {
+      adb.run('INSERT OR REPLACE INTO archive_meta (key, value) VALUES (?, ?)', ['id_tahun', cleanId]);
+      adb.run('INSERT OR REPLACE INTO archive_meta (key, value) VALUES (?, ?)', ['label', label]);
+      adb.run('INSERT OR REPLACE INTO archive_meta (key, value) VALUES (?, ?)', ['archived_at', archivedAt]);
 
-    if (pembayaranRows.length > 0) {
-      const stmt = adb.prepare(
-        `INSERT OR REPLACE INTO pembayaran (id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-      for (const p of pembayaranRows) {
-        stmt.run([
-          p.id, p.kode_transaksi, p.id_bayar, p.nis, p.id_jenjang, p.ket_kelas,
-          p.id_tahun, p.jenis, p.id_bulan ?? null, p.nominal || 0, p.tanggal,
-          p.keterangan || '', p.user_id, p.updated_at || archivedAt, p.deleted_at ?? null,
-        ]);
+      if (pembayaranRows.length > 0) {
+        const stmt = adb.prepare(
+          `INSERT OR REPLACE INTO pembayaran (id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const p of pembayaranRows) {
+          stmt.run(
+            p.id, p.kode_transaksi, p.id_bayar, p.nis, p.id_jenjang, p.ket_kelas,
+            p.id_tahun, p.jenis, p.id_bulan ?? null, p.nominal || 0, p.tanggal,
+            p.keterangan || '', p.user_id, p.updated_at || archivedAt, p.deleted_at ?? null
+          );
+        }
       }
-      stmt.free();
-    }
 
-    if (kelasSiswaRows.length > 0) {
-      const stmt = adb.prepare(
-        `INSERT OR REPLACE INTO kelas_siswa (id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      );
-      for (const k of kelasSiswaRows) {
-        stmt.run([
-          k.id, k.nis, k.id_tahun, k.nama_kelas, k.tgl_upload || '',
-          k.updated_at || archivedAt, k.deleted_at ?? null,
-        ]);
+      if (kelasSiswaRows.length > 0) {
+        const stmt = adb.prepare(
+          `INSERT OR REPLACE INTO kelas_siswa (id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const k of kelasSiswaRows) {
+          stmt.run(
+            k.id, k.nis, k.id_tahun, k.nama_kelas, k.tgl_upload || '',
+            k.updated_at || archivedAt, k.deleted_at ?? null
+          );
+        }
       }
-      stmt.free();
-    }
-
-    adb.run('COMMIT');
-    adb.run('VACUUM');
-    const exported = adb.export();
-    writeFileAtomicSafe(filePath, exported);
-  } catch (err) {
-    try {
-      adb.run('ROLLBACK');
-    } catch {
-      // ignore rollback error
-    }
-    throw err;
+    });
+    adb.exec('VACUUM;');
+    adb.checkpoint('TRUNCATE');
   } finally {
     adb.close();
   }
@@ -1412,54 +1178,51 @@ export async function readArchiveFile(idTahun: string): Promise<{
   if (!fs.existsSync(filePath)) {
     throw new Error(`File arsip untuk tahun ajaran ${cleanId} tidak ditemukan.`);
   }
-  const sql = await ensureSqlEngine();
-  const buf = fs.readFileSync(filePath);
-  const adb = new sql.Database(new Uint8Array(buf));
+  const adb = openSqliteFile(filePath);
   try {
+    ensureArchiveSchema(adb);
     let label = cleanId;
-    let archivedAt = '';
-    for (const r of getRows(adb, 'SELECT key, value FROM archive_meta')) {
-      const k = asStr(r[0]);
-      const v = asStr(r[1]);
+    let archived_at = '';
+    for (const r of adb.all('SELECT key, value FROM archive_meta')) {
+      const k = asStr(r.key);
+      const v = asStr(r.value);
       if (k === 'label' && v) label = v;
-      if (k === 'archived_at' && v) archivedAt = v;
+      if (k === 'archived_at' && v) archived_at = v;
     }
 
-    const pembayaran: Pembayaran[] = getRows(
-      adb,
-      'SELECT id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pembayaran ORDER BY tanggal DESC'
-    ).map((r) => ({
-      id: asStr(r[0]),
-      kode_transaksi: asStr(r[1]),
-      id_bayar: asStr(r[2]),
-      nis: asStr(r[3]),
-      id_jenjang: asStr(r[4]),
-      ket_kelas: asStr(r[5]),
-      id_tahun: asStr(r[6]),
-      jenis: asStr(r[7]),
-      id_bulan: asNullStr(r[8]),
-      nominal: asNum(r[9]),
-      tanggal: asStr(r[10]),
-      keterangan: asStr(r[11]),
-      user_id: asStr(r[12]),
-      updated_at: asStr(r[13]),
-      deleted_at: asNullStr(r[14]),
-    }));
+    const pembayaran: Pembayaran[] = adb
+      .all('SELECT id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun, jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at FROM pembayaran')
+      .map((r) => ({
+        id: asStr(r.id),
+        kode_transaksi: asStr(r.kode_transaksi),
+        id_bayar: asStr(r.id_bayar),
+        nis: asStr(r.nis),
+        id_jenjang: asStr(r.id_jenjang),
+        ket_kelas: asStr(r.ket_kelas),
+        id_tahun: asStr(r.id_tahun),
+        jenis: asStr(r.jenis),
+        id_bulan: asNullStr(r.id_bulan),
+        nominal: asNum(r.nominal),
+        tanggal: asStr(r.tanggal),
+        keterangan: asStr(r.keterangan),
+        user_id: asStr(r.user_id),
+        updated_at: asStr(r.updated_at),
+        deleted_at: asNullStr(r.deleted_at),
+      }));
 
-    const kelas_siswa: KelasSiswa[] = getRows(
-      adb,
-      'SELECT id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at FROM kelas_siswa'
-    ).map((r) => ({
-      id: asStr(r[0]),
-      nis: asStr(r[1]),
-      id_tahun: asStr(r[2]),
-      nama_kelas: asStr(r[3]),
-      tgl_upload: asStr(r[4]),
-      updated_at: asStr(r[5]),
-      deleted_at: asNullStr(r[6]),
-    }));
+    const kelas_siswa: KelasSiswa[] = adb
+      .all('SELECT id, nis, id_tahun, nama_kelas, tgl_upload, updated_at, deleted_at FROM kelas_siswa')
+      .map((r) => ({
+        id: asStr(r.id),
+        nis: asStr(r.nis),
+        id_tahun: asStr(r.id_tahun),
+        nama_kelas: asStr(r.nama_kelas),
+        tgl_upload: asStr(r.tgl_upload),
+        updated_at: asStr(r.updated_at),
+        deleted_at: asNullStr(r.deleted_at),
+      }));
 
-    return { id_tahun: cleanId, label, archived_at: archivedAt, pembayaran, kelas_siswa };
+    return { id_tahun: cleanId, label, archived_at, pembayaran, kelas_siswa };
   } finally {
     adb.close();
   }
@@ -1468,6 +1231,9 @@ export async function readArchiveFile(idTahun: string): Promise<{
 export function deleteArchiveFile(idTahun: string): boolean {
   const filePath = resolveArchiveFilePath(idTahun);
   if (!fs.existsSync(filePath)) return false;
-  fs.unlinkSync(filePath);
+  for (const suffix of ['', '-wal', '-shm']) {
+    const candidate = `${filePath}${suffix}`;
+    if (fs.existsSync(candidate)) fs.unlinkSync(candidate);
+  }
   return true;
 }

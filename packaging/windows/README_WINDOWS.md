@@ -24,7 +24,7 @@ packaging\windows\release\KasSekolah-Setup-2.0.0.exe
 ```
 
 Isi paket `app-bundle` yang sudah disertakan otomatis:
-- Frontend hasil build (`dist/`) & backend (`server.mjs`) + dependensi produksi (`express`, `dotenv`, `zod`, `write-excel-file`, `sql.js`).
+- Frontend hasil build (`dist/`) & backend (`server.mjs`) + dependensi produksi (`express`, `dotenv`, `zod`, `write-excel-file`) dengan SQLite bawaan Node.js 22 (`node:sqlite`, mode WAL).
 - Folder `sync-aapanel/` terbaru (`api_sync.php` dengan dukungan `Authorization` & `X-Sync-Token`, `.htaccess`, `config.example.php`, `schema_mysql.sql`, `README_AAPANEL.md`).
 - File `.env.example` dan `DOKUMENTASI_MIGRASI.md`.
 

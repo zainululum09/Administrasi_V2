@@ -144,8 +144,24 @@ if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         foreach ($body['items'] as $item) {
             $type = (string)($item['entity_type'] ?? '');
+            $op = (string)($item['operation'] ?? 'upsert');
+            $entityId = (string)($item['entity_id'] ?? '');
             $p = $item['payload'] ?? [];
             if (!is_array($p)) continue;
+
+            // Master delete symmetry
+            if ($op === 'delete' && in_array($type, ['jenjang', 'kelas', 'tahun_ajaran', 'jenis_bayar', 'jenis_masuk', 'jenis_keluar'], true)) {
+                $delId = $entityId !== '' ? $entityId : (string)($p['id'] ?? '');
+                if ($delId !== '') {
+                    if ($type === 'jenis_bayar' && strtoupper($delId) === 'SPP') {
+                        continue;
+                    }
+                    $delStmt = $pdo->prepare("DELETE FROM {$type} WHERE id = :id");
+                    $delStmt->execute([':id' => $delId]);
+                    $processed++;
+                }
+                continue;
+            }
 
             if ($type === 'school_profile') {
                 $logoUrl = (string)($p['logo_url'] ?? '');
@@ -186,6 +202,18 @@ if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([
                     ':id' => (string)($p['id'] ?? ''),
                     ':nama' => (string)($p['nama'] ?? ''),
+                    ':active' => array_key_exists('is_active', $p) ? (!empty($p['is_active']) ? 1 : 0) : 1,
+                ]);
+                $processed++;
+            } elseif ($type === 'kelas') {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO kelas (id, nama, id_jenjang, is_active) VALUES (:id, :nama, :jenjang, :active)
+                     ON DUPLICATE KEY UPDATE nama=VALUES(nama), id_jenjang=VALUES(id_jenjang), is_active=VALUES(is_active)'
+                );
+                $stmt->execute([
+                    ':id' => (string)($p['id'] ?? ''),
+                    ':nama' => (string)($p['nama'] ?? ''),
+                    ':jenjang' => (string)($p['id_jenjang'] ?? ''),
                     ':active' => array_key_exists('is_active', $p) ? (!empty($p['is_active']) ? 1 : 0) : 1,
                 ]);
                 $processed++;
@@ -377,12 +405,23 @@ if (($action === 'pull' || $action === 'restore') && $_SERVER['REQUEST_METHOD'] 
         return $r;
     }, $fetchTable('jenjang', false));
 
+    $kelasRows = [];
+    try {
+        $kelasRows = array_map(function ($r) {
+            $r['is_active'] = !array_key_exists('is_active', $r) || !empty($r['is_active']);
+            return $r;
+        }, $fetchTable('kelas', false));
+    } catch (Throwable $e) {
+        $kelasRows = [];
+    }
+
     echo json_encode([
         'ok' => true,
         'server_time' => gmdate('c'),
         'data' => [
             'school_profile' => $profile,
             'jenjang' => $jenjangRows,
+            'kelas' => $kelasRows,
             'tahun_ajaran' => $tahunRows,
             'jenis_bayar' => $jenisBayarRows,
             'jenis_masuk' => $fetchTable('jenis_masuk', false),
@@ -417,6 +456,7 @@ if ($action === 'truncate' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         'jenis_masuk'  => 'DELETE FROM jenis_masuk',
         'jenis_keluar' => 'DELETE FROM jenis_keluar',
         'jenjang'      => 'DELETE FROM jenjang',
+        'kelas'        => 'DELETE FROM kelas',
         'tahun_ajaran' => 'DELETE FROM tahun_ajaran WHERE is_active = 0 OR is_active IS NULL',
     ];
 

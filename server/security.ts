@@ -1,6 +1,13 @@
 import crypto from 'crypto';
 import net from 'net';
 import type { UserRole } from '../src/types';
+import {
+  deleteSessionRow,
+  deleteSessionRowsForUser,
+  pruneExpiredSessionRows,
+  readSessionRow,
+  upsertSessionRow,
+} from './appDb';
 
 export interface SessionRecord {
   token: string;
@@ -15,10 +22,30 @@ export interface SessionRecord {
 
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 jam
 export const SESSION_COOKIE_NAME = 'kassekolah_sid';
+const SESSION_CLEANUP_INTERVAL_MS = 1000 * 60 * 15; // 15 menit
 const sessions = new Map<string, SessionRecord>();
 
 // Derive secret once in memory; never hardcoded
 const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+export function pruneExpiredSessions(nowMs = Date.now()): number {
+  let removed = 0;
+  for (const [key, val] of sessions.entries()) {
+    if (nowMs >= val.expiresAt) {
+      sessions.delete(key);
+      removed++;
+    }
+  }
+  removed += pruneExpiredSessionRows(nowMs);
+  return removed;
+}
+
+const cleanupTimer = setInterval(() => {
+  pruneExpiredSessions();
+}, SESSION_CLEANUP_INTERVAL_MS);
+if (typeof cleanupTimer.unref === 'function') {
+  cleanupTimer.unref();
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -66,28 +93,37 @@ export function createSession(user: {
     expiresAt: now + SESSION_TTL_MS,
   };
   sessions.set(token, rec);
+  upsertSessionRow(rec);
   return rec;
 }
 
 export function getSession(token: string | undefined | null): SessionRecord | null {
   if (!token) return null;
-  const rec = sessions.get(token);
+  let rec = sessions.get(token) || null;
+  if (!rec) {
+    rec = readSessionRow(token);
+    if (rec) sessions.set(token, rec);
+  }
   if (!rec) return null;
-  if (Date.now() > rec.expiresAt) {
+  if (Date.now() >= rec.expiresAt) {
     sessions.delete(token);
+    deleteSessionRow(token);
     return null;
   }
   return rec;
 }
 
 export function deleteSession(token: string | undefined | null): void {
-  if (token) sessions.delete(token);
+  if (!token) return;
+  sessions.delete(token);
+  deleteSessionRow(token);
 }
 
 export function deleteSessionsForUser(userId: string): void {
   for (const [key, val] of sessions.entries()) {
     if (val.userId === userId) sessions.delete(key);
   }
+  deleteSessionRowsForUser(userId);
 }
 
 export function parseBearerToken(headerValue: string | undefined): string | null {
@@ -148,7 +184,6 @@ export function validateSyncEndpointUrl(rawUrl: string): { ok: true; url: URL } 
   const host = parsed.hostname.toLowerCase();
   const allowLocal = process.env.ALLOW_LOCAL_SYNC_TARGET === 'true';
 
-  // Always block cloud metadata IP
   if (host === '169.254.169.254' || host === 'metadata.google.internal') {
     return { ok: false, reason: 'Alamat host tidak diizinkan.' };
   }

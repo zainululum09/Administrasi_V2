@@ -36,6 +36,13 @@ import {
   getQueueDbDir,
   type StoredSyncQueueItem,
 } from './syncQueueDb';
+import {
+  insertAuditLog,
+  mergeKasBatch,
+  mergePembayaranBatch,
+  upsertKasBatch,
+  upsertPembayaranBatch,
+} from './txRepo';
 
 export type { StoredSyncQueueItem };
 
@@ -548,21 +555,20 @@ export function writeAudit(
   entitas: string,
   detail: string
 ): void {
-  const db = getDb();
-  db.audit_logs.unshift({
-    id: crypto.randomUUID(),
-    user_id: actor.userId,
-    username: actor.username,
-    nama_user: actor.namaLengkap,
-    role: actor.role,
-    aksi,
-    entitas,
-    detail,
-    created_at: nowIso(),
-  });
-  if (db.audit_logs.length > 1000) {
-    db.audit_logs = db.audit_logs.slice(0, 1000);
-  }
+  insertAuditLog(
+    {
+      id: crypto.randomUUID(),
+      user_id: actor.userId,
+      username: actor.username,
+      nama_user: actor.namaLengkap,
+      role: actor.role,
+      aksi,
+      entitas,
+      detail,
+      created_at: nowIso(),
+    },
+    1000
+  );
 }
 
 export function seedSyntheticDemoData(actor: {
@@ -635,6 +641,7 @@ export function seedSyntheticDemoData(actor: {
 
   // Create synthetic SPP & other payments across the last 7 days
   const months = db.bulan_akademik.slice(0, 6); // Juli - Desember
+  const seededPays: Pembayaran[] = [];
   sampleStudents.forEach((s, idx) => {
     const paidMonths = idx % 3 === 0 ? 6 : idx % 3 === 1 ? 5 : 4;
     const payDate = idx < 5 ? todayStr() : shiftDays((idx % 6) + 1);
@@ -662,7 +669,7 @@ export function seedSyntheticDemoData(actor: {
         updated_at: ts,
         deleted_at: null,
       };
-      db.pembayaran.push(pay);
+      seededPays.push(pay);
       if (tgl === todayStr()) {
         enqueueSync('pembayaran', pay.id, 'upsert', pay as unknown as Record<string, unknown>);
       }
@@ -688,7 +695,7 @@ export function seedSyntheticDemoData(actor: {
         updated_at: ts,
         deleted_at: null,
       };
-      db.pembayaran.push(pay);
+      seededPays.push(pay);
     }
 
     if (idx % 4 === 1) {
@@ -712,7 +719,7 @@ export function seedSyntheticDemoData(actor: {
         updated_at: ts,
         deleted_at: null,
       };
-      db.pembayaran.push(pay);
+      seededPays.push(pay);
     }
 
     if (idx % 5 === 0) {
@@ -734,9 +741,10 @@ export function seedSyntheticDemoData(actor: {
         updated_at: ts,
         deleted_at: null,
       };
-      db.pembayaran.push(pay);
+      seededPays.push(pay);
     }
   });
+  upsertPembayaranBatch(seededPays);
 
   // Synthetic Pemasukan & Pengeluaran
   const sampleIn: Array<[string, number, number, string]> = [
@@ -744,6 +752,7 @@ export function seedSyntheticDemoData(actor: {
     ['LL', 650000, 4, 'Sewa kantin periode Desember'],
     ['LL', 300000, 0, 'Donasi operasional perpustakaan'],
   ];
+  const seededIn: KasEntry[] = [];
   for (const [id_jenis, nominal, daysAgo, keterangan] of sampleIn) {
     const entry: KasEntry = {
       id: crypto.randomUUID(),
@@ -755,9 +764,10 @@ export function seedSyntheticDemoData(actor: {
       updated_at: ts,
       deleted_at: null,
     };
-    db.pemasukan.push(entry);
+    seededIn.push(entry);
     if (daysAgo === 0) enqueueSync('pemasukan', entry.id, 'upsert', entry as unknown as Record<string, unknown>);
   }
+  upsertKasBatch('pemasukan', seededIn);
 
   const sampleOut: Array<[string, number, number, string]> = [
     ['PU', 320000, 0, 'Pembelian kertas HVS & thermal 80mm'],
@@ -769,6 +779,7 @@ export function seedSyntheticDemoData(actor: {
     ['P2', 410000, 5, 'Cetak brosur sosialisasi PPDB'],
     ['MI', 220000, 6, 'Perlengkapan kebersihan unit MI'],
   ];
+  const seededOut: KasEntry[] = [];
   for (const [id_jenis, nominal, daysAgo, keterangan] of sampleOut) {
     const entry: KasEntry = {
       id: crypto.randomUUID(),
@@ -780,9 +791,10 @@ export function seedSyntheticDemoData(actor: {
       updated_at: ts,
       deleted_at: null,
     };
-    db.pengeluaran.push(entry);
+    seededOut.push(entry);
     if (daysAgo === 0) enqueueSync('pengeluaran', entry.id, 'upsert', entry as unknown as Record<string, unknown>);
   }
+  upsertKasBatch('pengeluaran', seededOut);
 
   writeAudit(actor, 'SEED_DEMO', 'sistem', `Memuat ${sampleStudents.length} data siswa contoh & transaksi simulasi.`);
   saveDb();
@@ -799,6 +811,7 @@ export function applyRemoteRecords(bundle: {
   jenis_masuk?: JenisKas[];
   jenis_keluar?: JenisKas[];
   jenjang?: Jenjang[];
+  kelas?: Kelas[];
   tahun_ajaran?: TahunAjaran[];
 }): number {
   const db = getDb();
@@ -840,9 +853,15 @@ export function applyRemoteRecords(bundle: {
   }
   mergeByKey(db.siswa, bundle.siswa, (r) => r.nis);
   mergeByKey(db.kelas_siswa, bundle.kelas_siswa, (r) => r.id);
-  mergeByKey(db.pembayaran, bundle.pembayaran, (r) => r.id);
-  mergeByKey(db.pemasukan, bundle.pemasukan, (r) => r.id);
-  mergeByKey(db.pengeluaran, bundle.pengeluaran, (r) => r.id);
+  if (Array.isArray(bundle.pembayaran) && bundle.pembayaran.length > 0) {
+    merged += mergePembayaranBatch(bundle.pembayaran);
+  }
+  if (Array.isArray(bundle.pemasukan) && bundle.pemasukan.length > 0) {
+    merged += mergeKasBatch('pemasukan', bundle.pemasukan);
+  }
+  if (Array.isArray(bundle.pengeluaran) && bundle.pengeluaran.length > 0) {
+    merged += mergeKasBatch('pengeluaran', bundle.pengeluaran);
+  }
 
   const mergeSimple = <T extends { id: string }>(target: T[], incoming: T[] | undefined) => {
     if (!Array.isArray(incoming)) return;
@@ -860,6 +879,8 @@ export function applyRemoteRecords(bundle: {
   };
 
   mergeSimple(db.jenjang, bundle.jenjang);
+  if (!Array.isArray(db.kelas)) db.kelas = [];
+  mergeSimple(db.kelas, bundle.kelas);
   mergeSimple(db.tahun_ajaran, bundle.tahun_ajaran);
   mergeSimple(db.jenis_bayar, bundle.jenis_bayar);
   mergeSimple(db.jenis_masuk, bundle.jenis_masuk);

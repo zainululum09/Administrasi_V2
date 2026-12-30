@@ -1,0 +1,445 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import {
+  closeAppDb,
+  getAppDbHandle,
+  openAppDb,
+  pruneExpiredSessionRows,
+  readSchemaFromSqlite,
+  readSessionRow,
+  upsertSessionRow,
+  writeSchemaToSqlite,
+} from '../server/appDb';
+import type { DatabaseSchema } from '../server/db';
+import {
+  createSession,
+  deleteSession,
+  getSession,
+  hashPassword,
+  pruneExpiredSessions,
+  validateSyncEndpointUrl,
+  verifyPassword,
+} from '../server/security';
+import { getSqliteDiskSize, openSqliteWithRecovery } from '../server/sqliteDriver';
+import {
+  clearAllQueue,
+  closeSyncQueueDb,
+  enqueueQueueItem,
+  enqueueQueueItemsBatch,
+  getQueueCounts,
+  initSyncQueueDb,
+  listAllPendingOrFailedQueue,
+} from '../server/syncQueueDb';
+import {
+  countAuditLogs,
+  countPembayaran,
+  findActiveSppDuplicate,
+  forEachPembayaranChunk,
+  getDashboardPayStats,
+  getPembayaranById,
+  insertAuditLog,
+  insertPembayaran,
+  listAuditLogs,
+  listPembayaran,
+  mergePembayaranBatch,
+  pruneAuditLogsBefore,
+} from '../server/txRepo';
+import { DEFAULT_PRINT_SETTINGS } from '../src/types';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kassekolah-test-'));
+
+function buildMinimalSchema(): DatabaseSchema {
+  const now = new Date().toISOString();
+  return {
+    version: 1,
+    setup_claimed: true,
+    school_profile: {
+      id: 1,
+      app_name: 'KasSekolah',
+      nama_sekolah: 'SD Uji Coba',
+      alamat_singkat: 'Jl. Pendidikan No. 1',
+      telepon: '021-5550100',
+      header_kop: 'YAYASAN PENDIDIKAN',
+      footer_kwitansi: 'Terima kasih.',
+      logo_url: '',
+      print_settings: {
+        thermal: {
+          ...DEFAULT_PRINT_SETTINGS.thermal,
+          paper_width_mm: 58,
+          content_width_mm: 52,
+          margin_left_mm: 3,
+        },
+        a4: {
+          ...DEFAULT_PRINT_SETTINGS.a4,
+          margin_top_mm: 15,
+          show_kop: false,
+        },
+      },
+      updated_at: now,
+    },
+    users: [],
+    jenjang: [{ id: 'J01', nama: 'SD', is_active: true }],
+    kelas: [{ id: 'K01', nama: '1A', id_jenjang: 'J01', is_active: true }],
+    tahun_ajaran: [{ id: 'TH2627', label: '2026/2027', is_active: true }],
+    bulan_akademik: [{ id: '07', urutan: 1, nama: 'Juli' }],
+    jenis_bayar: [{ id: 'SPP', nama: 'SPP Bulanan', nominal_default: 200000, ket: '', is_spp: true }],
+    jenis_masuk: [],
+    jenis_keluar: [],
+    siswa: [],
+    kelas_siswa: [],
+    pembayaran: [],
+    pemasukan: [],
+    pengeluaran: [],
+    audit_logs: [],
+    sync_config: {
+      endpoint_url: '',
+      api_token: '',
+      interval_mode: '15m',
+      auto_sync_enabled: false,
+      offline_simulation: false,
+      last_sync_at: null,
+      last_pull_at: null,
+      last_status: 'idle',
+      last_message: '',
+      device_id: 'test-device',
+    },
+    receipt_seq: {},
+  };
+}
+
+after(() => {
+  closeSyncQueueDb();
+  closeAppDb();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe('Native node:sqlite WAL driver', () => {
+  it('supports CRUD, nested savepoint rollback/commit, checkpoint, and disk size', () => {
+    const dbPath = path.join(tmpDir, 'driver.sqlite');
+    const { handle, existed } = openSqliteWithRecovery(dbPath);
+    assert.equal(existed, false);
+
+    handle.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL)');
+    handle.transaction(() => {
+      handle.run('INSERT INTO items (id, label) VALUES (?, ?)', [1, 'outer']);
+      assert.throws(() => {
+        handle.transaction(() => {
+          handle.run('INSERT INTO items (id, label) VALUES (?, ?)', [2, 'inner-fail']);
+          throw new Error('force rollback');
+        });
+      }, /force rollback/);
+      handle.transaction(() => {
+        handle.run('INSERT INTO items (id, label) VALUES (?, ?)', [3, 'inner-ok']);
+      });
+    });
+
+    const rows = handle.all('SELECT id, label FROM items ORDER BY id');
+    assert.deepEqual(rows, [
+      { id: 1, label: 'outer' },
+      { id: 3, label: 'inner-ok' },
+    ]);
+
+    handle.checkpoint('TRUNCATE');
+    assert.ok(getSqliteDiskSize(dbPath) > 0);
+    handle.close();
+  });
+});
+
+describe('appDb persistence (print_settings, kelas, sessions)', () => {
+  it('persists school_profile.print_settings_json and kelas across close/reopen', async () => {
+    const dataDir = path.join(tmpDir, 'appdb');
+    await openAppDb(dataDir);
+
+    const schema = buildMinimalSchema();
+    writeSchemaToSqlite(schema, true);
+    closeAppDb();
+
+    await openAppDb(dataDir);
+    const restored = readSchemaFromSqlite(buildMinimalSchema());
+    assert.equal(restored.school_profile.print_settings?.thermal.paper_width_mm, 58);
+    assert.equal(restored.school_profile.print_settings?.thermal.margin_left_mm, 3);
+    assert.equal(restored.school_profile.print_settings?.a4.margin_top_mm, 15);
+    assert.equal(restored.school_profile.print_settings?.a4.show_kop, false);
+    assert.equal(restored.kelas.length, 1);
+    assert.equal(restored.kelas[0].nama, '1A');
+  });
+
+  it('stores, reads, and prunes persistent SQLite sessions', () => {
+    const now = Date.now();
+    upsertSessionRow({
+      token: 'tok-expired',
+      userId: 'u1',
+      username: 'admin',
+      namaLengkap: 'Admin',
+      role: 'admin',
+      nisLink: null,
+      createdAt: now - 5000,
+      expiresAt: now - 1000,
+    });
+    upsertSessionRow({
+      token: 'tok-valid',
+      userId: 'u1',
+      username: 'admin',
+      namaLengkap: 'Admin',
+      role: 'admin',
+      nisLink: null,
+      createdAt: now,
+      expiresAt: now + 60_000,
+    });
+
+    const pruned = pruneExpiredSessionRows(now);
+    assert.equal(pruned, 1);
+    assert.equal(readSessionRow('tok-expired'), null);
+    assert.equal(readSessionRow('tok-valid')?.username, 'admin');
+  });
+
+  it('handles 5,000 pembayaran rows with fast indexed query', () => {
+    const db = getAppDbHandle();
+    assert.ok(db, 'appDb handle should be open');
+
+    const totalRows = 5000;
+    const expectedSum = totalRows * 150000;
+    const stmt = db.prepare(`
+      INSERT INTO pembayaran (
+        id, kode_transaksi, id_bayar, nis, id_jenjang, ket_kelas, id_tahun,
+        jenis, id_bulan, nominal, tanggal, keterangan, user_id, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+    `);
+    const now = new Date().toISOString();
+
+    db.transaction(() => {
+      for (let i = 0; i < totalRows; i++) {
+        stmt.run(
+          `PAY-${i}`,
+          `KS-${i}`,
+          `BAY-${i}`,
+          `100${i % 500}`,
+          'J01',
+          '1A',
+          'TH2627',
+          'SPP',
+          String((i % 12) + 1).padStart(2, '0'),
+          150000,
+          '2026-10-15',
+          '',
+          'u1',
+          now
+        );
+      }
+    });
+
+    const start = performance.now();
+    const row = db.get(
+      `SELECT COUNT(*) AS cnt, SUM(nominal) AS total FROM pembayaran WHERE id_tahun = ? AND jenis = ? AND deleted_at IS NULL`,
+      ['TH2627', 'SPP']
+    );
+    const elapsedMs = performance.now() - start;
+
+    assert.equal(Number(row?.cnt), totalRows);
+    assert.equal(Number(row?.total), expectedSum);
+    assert.ok(elapsedMs < 200, `Indexed aggregation took ${elapsedMs.toFixed(1)}ms (expected < 200ms)`);
+  });
+});
+
+describe('syncQueueDb master & batch operations', () => {
+  it('enqueues master upsert/delete (including kelas) and counts accurately', async () => {
+    const qDir = path.join(tmpDir, 'queue');
+    await initSyncQueueDb(qDir);
+    clearAllQueue();
+
+    enqueueQueueItem({
+      id: 'q1',
+      entity_type: 'kelas',
+      entity_id: 'K01',
+      operation: 'upsert',
+      payload: { id: 'K01', nama: '1A', id_jenjang: 'J01', is_active: true },
+      status: 'pending',
+      attempts: 0,
+      last_error: null,
+      created_at: new Date().toISOString(),
+      synced_at: null,
+    });
+
+    enqueueQueueItemsBatch([
+      {
+        id: 'q2',
+        entity_type: 'kelas',
+        entity_id: 'K02',
+        operation: 'delete',
+        payload: { id: 'K02' },
+        status: 'pending',
+        attempts: 0,
+        last_error: null,
+        created_at: new Date().toISOString(),
+        synced_at: null,
+      },
+      {
+        id: 'q3',
+        entity_type: 'jenjang',
+        entity_id: 'J09',
+        operation: 'delete',
+        payload: { id: 'J09' },
+        status: 'pending',
+        attempts: 0,
+        last_error: null,
+        created_at: new Date().toISOString(),
+        synced_at: null,
+      },
+    ]);
+
+    const counts = getQueueCounts();
+    assert.equal(counts.pending_count, 3);
+    const pending = listAllPendingOrFailedQueue();
+    assert.ok(pending.some((p) => p.entity_type === 'kelas' && p.operation === 'upsert'));
+    assert.ok(pending.some((p) => p.entity_type === 'kelas' && p.operation === 'delete'));
+    assert.ok(pending.some((p) => p.entity_type === 'jenjang' && p.operation === 'delete'));
+  });
+});
+
+describe('security helpers', () => {
+  it('hashes and verifies passwords with scrypt timingSafeEqual', () => {
+    const hash = hashPassword('Rahasia123!');
+    assert.equal(verifyPassword('Rahasia123!', hash), true);
+    assert.equal(verifyPassword('SalahPassword', hash), false);
+    assert.equal(verifyPassword('Rahasia123!', 'malformed'), false);
+  });
+
+  it('validates sync endpoint URLs and blocks SSRF targets', () => {
+    const prev = process.env.ALLOW_LOCAL_SYNC_TARGET;
+    delete process.env.ALLOW_LOCAL_SYNC_TARGET;
+    try {
+      assert.equal(validateSyncEndpointUrl('https://school.example.com/api_sync.php').ok, true);
+      assert.equal(validateSyncEndpointUrl('javascript:alert(1)').ok, false);
+      assert.equal(validateSyncEndpointUrl('http://127.0.0.1/api_sync.php').ok, false);
+      assert.equal(validateSyncEndpointUrl('http://192.168.1.10/api_sync.php').ok, false);
+      assert.equal(validateSyncEndpointUrl('http://169.254.169.254/latest/meta-data/').ok, false);
+    } finally {
+      if (prev !== undefined) process.env.ALLOW_LOCAL_SYNC_TARGET = prev;
+    }
+  });
+
+  it('manages session lifecycle in memory + SQLite', () => {
+    const rec = createSession({
+      id: 'u-test',
+      username: 'tester',
+      nama_lengkap: 'Tester',
+      role: 'bendahara',
+      nis_link: null,
+    });
+    assert.equal(getSession(rec.token)?.userId, 'u-test');
+    deleteSession(rec.token);
+    assert.equal(getSession(rec.token), null);
+    assert.equal(typeof pruneExpiredSessions(), 'number');
+  });
+});
+
+describe('txRepo on-demand SQLite queries', () => {
+  it('keeps high-volume transaction arrays empty in RAM when reopening DB with 5,000 rows', () => {
+    const reopened = readSchemaFromSqlite(buildMinimalSchema());
+    assert.equal(reopened.pembayaran.length, 0);
+    assert.equal(reopened.pemasukan.length, 0);
+    assert.equal(reopened.pengeluaran.length, 0);
+    assert.equal(reopened.audit_logs.length, 0);
+    assert.equal(countPembayaran(), 5000);
+  });
+
+  it('supports insert, duplicate SPP detection, filtering, dashboard stats, and last-write-wins merge', async () => {
+    const olderTs = '2026-10-01T08:00:00.000Z';
+    const newerTs = '2026-10-02T08:00:00.000Z';
+
+    insertPembayaran({
+      id: 'TX-DUP-1',
+      kode_transaksi: 'TR202610010001',
+      id_bayar: 'NIS-Q-01-TH2627',
+      nis: 'NIS-Q',
+      id_jenjang: 'J01',
+      ket_kelas: '1A',
+      id_tahun: 'TH2627',
+      jenis: 'SPP',
+      id_bulan: '01',
+      nominal: 200000,
+      tanggal: '2026-10-01',
+      keterangan: 'SPP Juli',
+      user_id: 'u1',
+      updated_at: olderTs,
+      deleted_at: null,
+    });
+
+    assert.equal(findActiveSppDuplicate('NIS-Q', 'TH2627', '01')?.id, 'TX-DUP-1');
+    assert.equal(findActiveSppDuplicate('NIS-Q', 'TH2627', '02'), null);
+
+    const filtered = listPembayaran({ q: 'july-missing', matchedNis: ['NIS-Q'] });
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0].id, 'TX-DUP-1');
+
+    // Stale remote write must not overwrite newer/equal-or-later logic
+    const staleMerged = mergePembayaranBatch([
+      {
+        ...filtered[0],
+        nominal: 1,
+        updated_at: '2026-09-01T00:00:00.000Z',
+      },
+    ]);
+    assert.equal(staleMerged, 0);
+    assert.equal(getPembayaranById('TX-DUP-1')?.nominal, 200000);
+
+    // Newer remote write wins
+    const freshMerged = mergePembayaranBatch([
+      {
+        ...filtered[0],
+        nominal: 250000,
+        updated_at: newerTs,
+      },
+    ]);
+    assert.equal(freshMerged, 1);
+    assert.equal(getPembayaranById('TX-DUP-1')?.nominal, 250000);
+
+    const stats = getDashboardPayStats('2026-10-01', '2026-10', '2026-09-25');
+    assert.equal(stats.bayarHariIni, 250000);
+    assert.equal(stats.trxHariIni, 1);
+    assert.equal(stats.recent.length, 8);
+
+    let streamed = 0;
+    await forEachPembayaranChunk(1000, (rows) => {
+      streamed += rows.length;
+    });
+    assert.equal(streamed, countPembayaran());
+  });
+
+  it('inserts, lists, and prunes audit logs directly in SQLite', () => {
+    const oldIso = new Date(Date.now() - 120 * 86400 * 1000).toISOString();
+    const newIso = new Date().toISOString();
+    insertAuditLog({
+      id: 'AUD-OLD',
+      user_id: 'u1',
+      username: 'admin',
+      nama_user: 'Admin',
+      role: 'admin',
+      aksi: 'LOGIN',
+      entitas: 'auth',
+      detail: 'Old login',
+      created_at: oldIso,
+    });
+    insertAuditLog({
+      id: 'AUD-NEW',
+      user_id: 'u1',
+      username: 'admin',
+      nama_user: 'Admin',
+      role: 'admin',
+      aksi: 'LOGIN',
+      entitas: 'auth',
+      detail: 'New login',
+      created_at: newIso,
+    });
+
+    const cutoff = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+    const removed = pruneAuditLogsBefore(cutoff);
+    assert.equal(removed, 1);
+    assert.equal(countAuditLogs(), 1);
+    assert.equal(listAuditLogs()[0].id, 'AUD-NEW');
+  });
+});
+
