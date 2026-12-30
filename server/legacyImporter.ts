@@ -4,13 +4,14 @@ import type {
   JenisBayar,
   JenisKas,
   KasEntry,
+  Kelas,
   KelasSiswa,
   Pembayaran,
   Siswa,
   TahunAjaran,
   UserRole,
 } from '../src/types';
-import { enqueueSyncBatch, getDb, saveDb, writeAudit, type SyncBatchEntry } from './db';
+import { buildKelasId, enqueueSyncBatch, getDb, saveDb, writeAudit, type SyncBatchEntry } from './db';
 import { validateSyncEndpointUrl } from './security';
 import {
   findActiveSppDuplicate,
@@ -2295,6 +2296,74 @@ export async function normalizeAndImportTables(
       message: `Selesai ${item.name} (+${summary.inserted} baru, ~${summary.updated} perbarui)`,
     });
     await yieldEventLoop();
+  }
+
+  // Auto-sync Master Data Kelas immediately after importing siswa or kelas_siswa
+  // so dropdowns and Master Data -> Kelas update without restarting the server.
+  const kelasSourceSummaries = summaries.filter(
+    (s) => (s.target === 'siswa' || s.target === 'kelas_siswa') && (s.inserted > 0 || s.updated > 0)
+  );
+  let autoAddedKelas = 0;
+  let autoLinkedKelas = 0;
+  if (kelasSourceSummaries.length > 0) {
+    if (!Array.isArray(db.kelas)) db.kelas = [];
+    const byName = new Map<string, Kelas>();
+    const usedIds = new Set<string>();
+    for (const k of db.kelas) {
+      usedIds.add(k.id);
+      const key = k.nama.trim().toLowerCase();
+      if (key && !byName.has(key)) byName.set(key, k);
+    }
+
+    const ensureKelas = (rawNama: string, rawJenjang: string) => {
+      const nama = rawNama.trim().slice(0, 40);
+      if (!nama || nama === '-') return;
+      const key = nama.toLowerCase();
+      const existing = byName.get(key);
+      if (existing) {
+        if (!existing.id_jenjang && rawJenjang) {
+          existing.id_jenjang = rawJenjang;
+          queueForCloud('kelas', existing.id, existing as unknown as Record<string, unknown>);
+          autoLinkedKelas++;
+        }
+        return;
+      }
+      const baseId = buildKelasId(nama);
+      let candidate = baseId;
+      let seq = 2;
+      while (usedIds.has(candidate)) {
+        candidate = `${baseId.slice(0, 16)}-${seq}`;
+        seq++;
+      }
+      usedIds.add(candidate);
+      const rec: Kelas = {
+        id: candidate,
+        nama,
+        id_jenjang: rawJenjang || '',
+        is_active: true,
+      };
+      db.kelas.push(rec);
+      byName.set(key, rec);
+      queueForCloud('kelas', rec.id, rec as unknown as Record<string, unknown>);
+      autoAddedKelas++;
+    };
+
+    for (const s of db.siswa) {
+      if (s.deleted_at) continue;
+      ensureKelas(s.kelas, s.id_jenjang || '');
+    }
+    for (const ks of db.kelas_siswa) {
+      if (ks.deleted_at) continue;
+      ensureKelas(ks.nama_kelas, '');
+    }
+
+    if (autoAddedKelas > 0 || autoLinkedKelas > 0) {
+      const lastTarget = kelasSourceSummaries[kelasSourceSummaries.length - 1];
+      const parts: string[] = [];
+      if (autoAddedKelas > 0) parts.push(`+${autoAddedKelas} kelas baru`);
+      if (autoLinkedKelas > 0) parts.push(`${autoLinkedKelas} kelas dilengkapi jenjang`);
+      lastTarget.adjustments.push(`Master Data Kelas disinkronkan otomatis (${parts.join(', ')})`);
+    }
   }
 
   await flushSyncBatchIfNeeded(true);

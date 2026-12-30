@@ -582,4 +582,56 @@ describe('legacyImporter pemasukan/pengeluaran mapping', () => {
     assert.ok(outRows.some((r) => r.nominal === 250000 && r.id_jenis === 'PU' && r.keterangan === 'ATK Kantor'));
     assert.ok(outRows.some((r) => r.nominal === 300000 && r.id_jenis === 'MI' && r.keterangan === 'Listrik MI'));
   });
+
+  it('auto-syncs Master Data Kelas immediately after importing siswa and kelas_siswa', async () => {
+    const { getDb } = await import('../server/db');
+    const { normalizeAndImportTables } = await import('../server/legacyImporter');
+    const db = getDb();
+    db.kelas = [];
+    db.siswa = [];
+    db.kelas_siswa = [];
+
+    const parsedTables = new Map<string, Array<Map<string, string | number | null>>>();
+    parsedTables.set('jenjang', [
+      new Map<string, string | number | null>([
+        ['id', 'SMP'],
+        ['nama', 'SMP'],
+      ]),
+    ]);
+    parsedTables.set('siswa', [
+      new Map<string, string | number | null>([
+        ['nis', '262707001'],
+        ['nama', 'Siswa Satu'],
+        ['id_jenjang', 'SMP'],
+        ['kelas', '7 A'],
+        ['spp', 185000],
+        ['angkatan', 2026],
+      ]),
+    ]);
+    parsedTables.set('kelas_siswa', [
+      new Map<string, string | number | null>([
+        ['nis', '262707001'],
+        ['id_tahun', 'TH2627'],
+        ['nama_kelas', '8 B'],
+      ]),
+    ]);
+
+    await normalizeAndImportTables(
+      parsedTables,
+      [
+        { name: 'jenjang', target: 'jenjang' },
+        { name: 'siswa', target: 'siswa' },
+        { name: 'kelas_siswa', target: 'kelas_siswa' },
+      ],
+      'dump',
+      { userId: 'u-test', username: 'tester', namaLengkap: 'Tester', role: 'superadmin' },
+      false
+    );
+
+    const k7a = db.kelas.find((k) => k.nama === '7 A');
+    const k8b = db.kelas.find((k) => k.nama === '8 B');
+    assert.ok(k7a && k7a.id_jenjang === 'SMP' && k7a.is_active === true);
+    assert.ok(k8b && k8b.is_active === true);
+    assert.equal(db.kelas.length, 2);
+  });
 });

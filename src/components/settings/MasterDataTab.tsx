@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { Pencil, Plus, Save, Trash2, X } from 'lucide-react';
 import { confirmDialog, notifyError, notifySuccess } from '../../lib/alerts';
 import { apiFetch, formatRupiah } from '../../lib/api';
 import type { MasterData } from '../../types';
@@ -12,6 +13,15 @@ type MasterType =
   | 'kelas'
   | 'tahun_ajaran';
 
+const MASTER_TYPE_LABELS: Record<MasterType, string> = {
+  jenis_bayar: 'Jenis Bayar',
+  jenis_masuk: 'Jenis Masuk',
+  jenis_keluar: 'Jenis Keluar',
+  jenjang: 'Jenjang',
+  kelas: 'Kelas',
+  tahun_ajaran: 'Tahun Ajaran',
+};
+
 interface MasterDataTabProps {
   master: MasterData;
   onMsg: (msg: { type: 'ok' | 'err'; text: string } | null) => void;
@@ -20,74 +30,155 @@ interface MasterDataTabProps {
 
 export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabProps) {
   const [masterType, setMasterType] = useState<MasterType>('jenis_bayar');
+
+  // Create form state (inline at top)
   const [mId, setMId] = useState('');
   const [mNama, setMNama] = useState('');
   const [mNom, setMNom] = useState('0');
   const [mKet, setMKet] = useState('');
   const [mKelasJenjang, setMKelasJenjang] = useState('');
-  const [editingMasterId, setEditingMasterId] = useState<string | null>(null);
-  const [selectedMasterIds, setSelectedMasterIds] = useState<string[]>([]);
   const [mTaActive, setMTaActive] = useState(true);
+  const [creating, setCreating] = useState(false);
 
-  const resetMasterForm = () => {
+  // Edit modal state (for ALL master types)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [eNama, setENama] = useState('');
+  const [eNom, setENom] = useState('0');
+  const [eKet, setEKet] = useState('');
+  const [eKelasJenjang, setEKelasJenjang] = useState('');
+  const [eActive, setEActive] = useState(true);
+  const [eSaving, setESaving] = useState(false);
+  const [eError, setEError] = useState<string | null>(null);
+
+  const [selectedMasterIds, setSelectedMasterIds] = useState<string[]>([]);
+
+  const resetCreateForm = () => {
     setMId('');
     setMNama('');
     setMNom('0');
     setMKet('');
     setMKelasJenjang('');
     setMTaActive(true);
-    setEditingMasterId(null);
   };
+
+  const closeEditModal = () => {
+    setEditingId(null);
+    setENama('');
+    setENom('0');
+    setEKet('');
+    setEKelasJenjang('');
+    setEActive(true);
+    setEError(null);
+    setESaving(false);
+  };
+
+  useEffect(() => {
+    if (!editingId) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !eSaving) closeEditModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingId, eSaving]);
 
   const isMasterProtected = (item: { id: string; is_active?: boolean }) =>
     (masterType === 'jenis_bayar' && item.id === 'SPP') ||
     (masterType === 'tahun_ajaran' && Boolean(item.is_active));
 
-  const startEditMaster = (item: MasterData[MasterType][number]) => {
-    setEditingMasterId(item.id);
-    setMId(item.id);
-    setMNama('nama' in item ? item.nama : item.label);
-    setMNom('nominal_default' in item ? String(item.nominal_default ?? 0) : '0');
-    setMKet('ket' in item ? item.ket || '' : '');
-    setMKelasJenjang('id_jenjang' in item ? item.id_jenjang || '' : '');
-    setMTaActive('is_active' in item ? Boolean(item.is_active) : true);
+  const openEditModal = (item: MasterData[MasterType][number]) => {
+    setEditingId(item.id);
+    setENama('nama' in item ? item.nama : item.label);
+    setENom('nominal_default' in item ? String(item.nominal_default ?? 0) : '0');
+    setEKet('ket' in item ? item.ket || '' : '');
+    setEKelasJenjang('id_jenjang' in item ? item.id_jenjang || '' : '');
+    setEActive('is_active' in item ? item.is_active !== false : true);
+    setEError(null);
   };
 
   const addMasterItem = async (e: FormEvent) => {
     e.preventDefault();
+    if (creating) return;
     onMsg(null);
-    const idToSend = (editingMasterId || mId).trim();
+    setCreating(true);
+    const idToSend = mId.trim();
     try {
       const body =
         masterType === 'jenjang'
           ? { id: idToSend, nama: mNama.trim() }
           : masterType === 'kelas'
             ? {
-                ...(editingMasterId ? { id: editingMasterId } : mId.trim() ? { id: mId.trim() } : {}),
+                ...(idToSend ? { id: idToSend } : {}),
                 nama: mNama.trim(),
                 id_jenjang: mKelasJenjang,
               }
             : masterType === 'tahun_ajaran'
               ? { id: idToSend, label: mNama.trim(), is_active: mTaActive }
-              : { id: idToSend, nama: mNama.trim(), nominal_default: Number(mNom) || 0, ket: mKet.trim() };
+              : {
+                  id: idToSend,
+                  nama: mNama.trim(),
+                  nominal_default: Number(mNom) || 0,
+                  ket: mKet.trim(),
+                };
       await apiFetch(`/api/master/${masterType}`, {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      const wasEditing = Boolean(editingMasterId);
-      resetMasterForm();
-      const txt = wasEditing
-        ? 'Perubahan data master berhasil disimpan.'
-        : masterType === 'kelas'
-          ? 'Data kelas berhasil disimpan.'
-          : 'Data master berhasil disimpan.';
+      resetCreateForm();
+      const txt =
+        masterType === 'kelas' ? 'Data kelas berhasil disimpan.' : 'Data master berhasil disimpan.';
       onMsg({ type: 'ok', text: txt });
       onMasterUpdated();
-      notifySuccess(wasEditing ? 'Data master diperbarui' : 'Data master disimpan');
+      notifySuccess('Data master disimpan');
     } catch (err) {
       const text = err instanceof Error ? err.message : 'Gagal menyimpan data master.';
       onMsg({ type: 'err', text });
       notifyError('Gagal menyimpan data master', text);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const saveEditItem = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingId || eSaving) return;
+    setEError(null);
+    onMsg(null);
+    setESaving(true);
+    try {
+      const body =
+        masterType === 'jenjang'
+          ? { id: editingId, nama: eNama.trim(), is_active: eActive }
+          : masterType === 'kelas'
+            ? {
+                id: editingId,
+                nama: eNama.trim(),
+                id_jenjang: eKelasJenjang,
+                is_active: eActive,
+              }
+            : masterType === 'tahun_ajaran'
+              ? { id: editingId, label: eNama.trim(), is_active: eActive }
+              : {
+                  id: editingId,
+                  nama: eNama.trim(),
+                  nominal_default: Number(eNom) || 0,
+                  ket: eKet.trim(),
+                };
+      await apiFetch(`/api/master/${masterType}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      closeEditModal();
+      const txt = `Perubahan ${MASTER_TYPE_LABELS[masterType]} berhasil disimpan.`;
+      onMsg({ type: 'ok', text: txt });
+      onMasterUpdated();
+      notifySuccess('Data master diperbarui');
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Gagal menyimpan perubahan data master.';
+      setEError(text);
+      onMsg({ type: 'err', text });
+      notifyError('Gagal memperbarui data master', text);
+    } finally {
+      setESaving(false);
     }
   };
 
@@ -101,7 +192,8 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
           body: JSON.stringify({ is_active: !currentActive }),
         }
       );
-      const label = kind === 'jenjang' ? `Jenjang ${updated.id} (${updated.nama})` : `Kelas ${updated.nama}`;
+      const label =
+        kind === 'jenjang' ? `Jenjang ${updated.id} (${updated.nama})` : `Kelas ${updated.nama}`;
       const txt = `${label} kini ${updated.is_active ? 'Aktif' : 'Nonaktif'}.`;
       onMsg({ type: 'ok', text: txt });
       notifySuccess(`Status ${kind} diperbarui`, txt);
@@ -124,7 +216,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
     try {
       await apiFetch(`/api/master/${masterType}/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setSelectedMasterIds((prev) => prev.filter((x) => x !== id));
-      if (editingMasterId === id) resetMasterForm();
+      if (editingId === id) closeEditModal();
       notifySuccess('Data master dihapus', id);
       onMasterUpdated();
     } catch (err) {
@@ -152,7 +244,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
           body: JSON.stringify({ ids: selectedMasterIds }),
         }
       );
-      if (editingMasterId && selectedMasterIds.includes(editingMasterId)) resetMasterForm();
+      if (editingId && selectedMasterIds.includes(editingId)) closeEditModal();
       setSelectedMasterIds([]);
       const txt = `${res.deleted} data master dihapus${res.skipped > 0 ? ` (${res.skipped} dilewati karena dilindungi)` : ''}.`;
       onMsg({ type: 'ok', text: txt });
@@ -213,6 +305,12 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
   const allSelected =
     selectableIds.length > 0 && selectableIds.every((id) => selectedMasterIds.includes(id));
 
+  const editingRow = editingId ? masterRows.find((r) => r.id === editingId) : undefined;
+  const editingIsProtectedTa =
+    masterType === 'tahun_ajaran' && Boolean(editingRow && 'is_active' in editingRow && editingRow.is_active);
+  const isFinanceType =
+    masterType === 'jenis_bayar' || masterType === 'jenis_masuk' || masterType === 'jenis_keluar';
+
   return (
     <div className="ks-page-enter space-y-4">
       <div className="flex flex-wrap gap-2">
@@ -232,7 +330,8 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
             onClick={() => {
               setMasterType(k);
               setSelectedMasterIds([]);
-              resetMasterForm();
+              resetCreateForm();
+              closeEditModal();
             }}
             className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
               masterType === k
@@ -247,7 +346,9 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
 
       {masterType === 'kelas' && (
         <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 px-4 py-2.5 text-xs text-indigo-900">
-          Master <strong>Kelas</strong> berlaku lintas Tahun Ajaran (tidak terikat TA) dan dipakai otomatis sebagai <strong>dropdown Kelas Baru</strong> pada Mapping Kelas dan file Excel Mapping.
+          Master <strong>Kelas</strong> terisi otomatis dari migrasi <strong>siswa</strong> &amp;{' '}
+          <strong>kelas_siswa</strong>, berlaku lintas Tahun Ajaran, dan dipakai sebagai{' '}
+          <strong>dropdown Kelas Baru</strong> pada Mapping Kelas dan file Excel Mapping.
         </div>
       )}
 
@@ -258,11 +359,10 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
           </label>
           <input
             required={masterType !== 'kelas'}
-            disabled={Boolean(editingMasterId)}
-            value={editingMasterId || mId}
+            value={mId}
             onChange={(e) => setMId(e.target.value.toUpperCase())}
             placeholder={masterType === 'kelas' ? 'Otomatis' : 'EX'}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs disabled:bg-slate-100"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
           />
         </div>
         <div className="md:col-span-4">
@@ -314,7 +414,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
             </label>
           </div>
         )}
-        {masterType !== 'jenjang' && masterType !== 'kelas' && masterType !== 'tahun_ajaran' && (
+        {isFinanceType && (
           <>
             <div className="md:col-span-2">
               <label className="mb-1 block text-[11px] font-medium text-slate-600">Default (Rp)</label>
@@ -337,21 +437,13 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
           </>
         )}
         <div className="flex gap-2 md:col-span-2">
-          {editingMasterId && (
-            <button
-              type="button"
-              onClick={resetMasterForm}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              Batal
-            </button>
-          )}
           <button
             type="submit"
-            className="ks-btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold"
+            disabled={creating}
+            className="ks-btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-60"
           >
             <Plus className="h-3.5 w-3.5" />
-            {editingMasterId ? 'Update' : 'Simpan'}
+            {creating ? 'Menyimpan...' : 'Tambah'}
           </button>
         </div>
       </form>
@@ -532,7 +624,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                     <td className="whitespace-nowrap px-4 py-2.5 text-right">
                       <button
                         type="button"
-                        onClick={() => startEditMaster(item)}
+                        onClick={() => openEditModal(item)}
                         title="Edit data master"
                         aria-label="Edit data master"
                         className="mr-1.5 rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
@@ -558,6 +650,186 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
           </tbody>
         </table>
       </div>
+
+      {editingId &&
+        createPortal(
+          <div
+            className="no-print ks-backdrop-enter fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !eSaving) closeEditModal();
+            }}
+          >
+            <form
+              onSubmit={saveEditItem}
+              className="ks-modal-enter my-auto w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Edit {MASTER_TYPE_LABELS[masterType]}
+                  </h3>
+                  <p className="font-mono text-xs text-slate-500">{editingId}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={eSaving}
+                  onClick={closeEditModal}
+                  className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
+                  aria-label="Tutup"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3.5 px-5 py-4">
+                {eError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {eError}
+                  </div>
+                )}
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">Kode</label>
+                  <input
+                    disabled
+                    value={editingId}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 font-mono text-xs text-slate-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                    {masterType === 'tahun_ajaran'
+                      ? 'Label Tahun Ajaran'
+                      : masterType === 'kelas'
+                        ? 'Nama Kelas'
+                        : 'Nama'}
+                  </label>
+                  <input
+                    required
+                    autoFocus
+                    value={eNama}
+                    onChange={(e) => setENama(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                  />
+                </div>
+
+                {masterType === 'kelas' && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                      Jenjang (Opsional)
+                    </label>
+                    <select
+                      value={eKelasJenjang}
+                      onChange={(e) => setEKelasJenjang(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                    >
+                      <option value="">Umum / Tanpa Jenjang</option>
+                      {master.jenjang.map((j) => (
+                        <option key={j.id} value={j.id}>
+                          {j.id} — {j.nama}
+                          {j.is_active === false ? ' (Nonaktif)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {isFinanceType && (
+                  <>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        Default (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={eNom}
+                        onChange={(e) => setENom(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        Keterangan
+                      </label>
+                      <input
+                        value={eKet}
+                        onChange={(e) => setEKet(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {(masterType === 'jenjang' || masterType === 'kelas') && (
+                  <div className="pt-1">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={eActive}
+                        onChange={(e) => setEActive(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                      />
+                      Status Aktif
+                    </label>
+                  </div>
+                )}
+
+                {masterType === 'tahun_ajaran' && (
+                  <div className="pt-1">
+                    <label
+                      className={`inline-flex items-center gap-2 text-xs ${
+                        editingIsProtectedTa ? 'cursor-not-allowed text-slate-400' : 'cursor-pointer text-slate-700'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={eActive}
+                        disabled={editingIsProtectedTa}
+                        onChange={(e) => setEActive(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 disabled:opacity-50"
+                      />
+                      Jadikan Tahun Ajaran Aktif (default transaksi)
+                    </label>
+                    {editingIsProtectedTa && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Untuk menonaktifkan TA ini, aktifkan Tahun Ajaran lain terlebih dahulu.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {masterType === 'jenis_bayar' && editingId === 'SPP' && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                    Kode <strong>SPP</strong> adalah pos utama pembayaran bulanan dan tidak dapat dihapus.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3.5">
+                <button
+                  type="button"
+                  disabled={eSaving}
+                  onClick={closeEditModal}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={eSaving}
+                  className="ks-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-60"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {eSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
+
