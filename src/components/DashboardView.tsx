@@ -125,22 +125,22 @@ export function DashboardView({
 
       {/* Modern KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="ks-card ks-card-hover p-5">
-          <div className="text-xs font-medium text-slate-500">Pemasukan Hari Ini</div>
-          <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+        <div className="ks-card ks-card-hover border-transparent bg-emerald-600 bg-gradient-to-br from-emerald-600 to-teal-700 p-5 text-white">
+          <div className="text-xs font-medium text-emerald-100">Pemasukan Hari Ini</div>
+          <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRupiah(summary.masuk_hari_ini)}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-emerald-100/90">
             {summary.trx_hari_ini} kwitansi siswa · lokal
           </div>
         </div>
 
-        <div className="ks-card ks-card-hover p-5">
-          <div className="text-xs font-medium text-slate-500">Pengeluaran Hari Ini</div>
-          <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+        <div className="ks-card ks-card-hover border-transparent bg-rose-600 bg-gradient-to-br from-rose-600 to-orange-600 p-5 text-white">
+          <div className="text-xs font-medium text-rose-100">Pengeluaran Hari Ini</div>
+          <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRupiah(summary.keluar_hari_ini)}
           </div>
-          <div className="mt-1 text-xs text-slate-500">Belanja & operasional</div>
+          <div className="mt-1 text-xs text-rose-100/90">Belanja & operasional</div>
         </div>
 
         <div className="ks-card ks-card-hover border-transparent bg-blue-700 bg-gradient-to-br from-blue-700 to-teal-600 p-5 text-white">
@@ -153,13 +153,13 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="ks-card ks-card-hover p-5">
-          <div className="text-xs font-medium text-slate-500">Siswa Aktif & Antrean Cloud</div>
-          <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+        <div className="ks-card ks-card-hover border-transparent bg-indigo-700 bg-gradient-to-br from-indigo-700 to-violet-700 p-5 text-white">
+          <div className="text-xs font-medium text-indigo-100">Siswa Aktif & Antrean Cloud</div>
+          <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatAngka(summary.total_siswa)}
           </div>
           {summary.total_alumni ? (
-            <div className="mt-0.5 text-[11px] font-medium text-slate-500 tabular-nums">
+            <div className="mt-0.5 text-[11px] font-medium text-indigo-100/90 tabular-nums">
               + {formatAngka(summary.total_alumni)} alumni / lulus
             </div>
           ) : null}
@@ -168,8 +168,8 @@ export function DashboardView({
             onClick={onOpenSync}
             className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors ${
               data.sync_pending > 0
-                ? 'border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200'
-                : 'border-indigo-400 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                ? 'border-amber-200 bg-amber-300 text-slate-950 hover:bg-amber-200'
+                : 'border-white/40 bg-white/95 text-indigo-800 hover:bg-white'
             }`}
           >
             {data.sync_pending > 0

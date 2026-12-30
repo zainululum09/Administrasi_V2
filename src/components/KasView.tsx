@@ -129,166 +129,189 @@ export function KasView({ master, kind, canEdit, onSyncPendingChanged }: KasView
         </div>
       )}
 
-      {canEdit && (
-        <form onSubmit={handleSubmit} className="ks-card grid gap-3 p-5 md:grid-cols-12 md:items-end">
-          <div className="md:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-slate-700">Tanggal</label>
-            <input
-              type="date"
-              required
-              value={tanggal}
-              onChange={(e) => setTanggal(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs tabular-nums focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-700">Kategori</label>
-            <select
-              value={idJenis}
-              onChange={(e) => setIdJenis(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
-            >
-              {kategoriList.map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.id} — {k.nama}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="md:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-slate-700">Nominal (Rp)</label>
-            <input
-              type="number"
-              required
-              min={1000}
-              value={nominal}
-              onChange={(e) => setNominal(e.target.value)}
-              placeholder="150000"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs tabular-nums focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-700">Keterangan</label>
-            <input
-              required
-              value={keterangan}
-              onChange={(e) => setKeterangan(e.target.value)}
-              placeholder="Uraian singkat transaksi"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <div className="md:col-span-2">
+      <div className={`grid gap-5 ${canEdit ? 'xl:grid-cols-12 xl:items-start' : ''}`}>
+        {canEdit && (
+          <form onSubmit={handleSubmit} className="ks-card space-y-4 p-5 xl:sticky xl:top-20 xl:col-span-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-sm font-semibold text-slate-900">
+                {kind === 'pengeluaran' ? 'Catat Pengeluaran Baru' : 'Catat Pemasukan Baru'}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Lengkapi rincian transaksi lalu simpan ke database lokal.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="kas-tanggal" className="mb-1.5 block text-xs font-medium text-slate-700">
+                Tanggal
+              </label>
+              <input
+                id="kas-tanggal"
+                type="date"
+                required
+                value={tanggal}
+                onChange={(e) => setTanggal(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="kas-kategori" className="mb-1.5 block text-xs font-medium text-slate-700">
+                Kategori
+              </label>
+              <select
+                id="kas-kategori"
+                value={idJenis}
+                onChange={(e) => setIdJenis(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              >
+                {kategoriList.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.id} — {k.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="kas-nominal" className="mb-1.5 block text-xs font-medium text-slate-700">
+                Nominal (Rp)
+              </label>
+              <input
+                id="kas-nominal"
+                type="number"
+                required
+                min={1000}
+                value={nominal}
+                onChange={(e) => setNominal(e.target.value)}
+                placeholder="150000"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="kas-keterangan" className="mb-1.5 block text-xs font-medium text-slate-700">
+                Keterangan
+              </label>
+              <textarea
+                id="kas-keterangan"
+                rows={2}
+                required
+                value={keterangan}
+                onChange={(e) => setKeterangan(e.target.value)}
+                placeholder="Uraian lengkap transaksi..."
+                className="min-h-[64px] w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              />
+            </div>
             <button
               type="submit"
-              className="ks-btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
+              className="ks-btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold"
             >
-              <Plus className="h-3.5 w-3.5" />
-              Catat
+              <Plus className="h-4 w-4" />
+              {kind === 'pengeluaran' ? 'Simpan Pengeluaran' : 'Simpan Pemasukan'}
             </button>
-          </div>
-        </form>
-      )}
+          </form>
+        )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs">
-          <input
-            type="date"
-            value={start}
-            onChange={(e) => setStart(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 tabular-nums"
-          />
-          <span className="text-slate-400">s/d</span>
-          <input
-            type="date"
-            value={end}
-            onChange={(e) => setEnd(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 tabular-nums"
-          />
-          {(start || end) && (
-            <button
-              type="button"
-              onClick={() => {
-                setStart('');
-                setEnd('');
-              }}
-              className="rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-100"
-            >
-              Reset
-            </button>
-          )}
-        </div>
-        <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-          Total: {formatRupiah(total)}
-        </div>
-      </div>
-
-      <div className="ks-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-              <tr>
-                <th className="px-4 py-2.5">Tanggal</th>
-                <th className="px-4 py-2.5">Kategori</th>
-                <th className="px-4 py-2.5">Keterangan</th>
-                <th className="px-4 py-2.5">Petugas</th>
-                <th className="px-4 py-2.5 text-right">Nominal</th>
-                {canEdit && <th className="px-4 py-2.5 text-right">Aksi</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
-                    Memuat data...
-                  </td>
-                </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
-                    Belum ada catatan {kind}.
-                  </td>
-                </tr>
-              ) : (
-                pager.paginatedItems.map((r) => (
-                  <tr key={r.id} className="transition-colors hover:bg-indigo-50/30">
-                    <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600 tabular-nums">
-                      {formatTanggal(r.tanggal)}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-xs font-medium text-slate-800">
-                      {r.id_jenis} · {r.jenis_nama}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-slate-700">{r.keterangan}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500">{r.user_nama}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                      {formatRupiah(r.nominal)}
-                    </td>
-                    {canEdit && (
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(r)}
-                          className="rounded-lg border border-rose-200 bg-rose-50/70 p-1.5 text-rose-600 shadow-xs transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-700"
-                          aria-label="Hapus"
-                          title="Hapus catatan"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                ))
+        <div className={`space-y-4 ${canEdit ? 'xl:col-span-8' : ''}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="date"
+                value={start}
+                onChange={(e) => setStart(e.target.value)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 tabular-nums focus:border-indigo-500 focus:outline-none"
+              />
+              <span className="text-slate-400">s/d</span>
+              <input
+                type="date"
+                value={end}
+                onChange={(e) => setEnd(e.target.value)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 tabular-nums focus:border-indigo-500 focus:outline-none"
+              />
+              {(start || end) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStart('');
+                    setEnd('');
+                  }}
+                  className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 shadow-xs transition-colors hover:border-indigo-400 hover:bg-indigo-100"
+                >
+                  Reset
+                </button>
               )}
-            </tbody>
-          </table>
+            </div>
+            <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+              Total: {formatRupiah(total)}
+            </div>
+          </div>
+
+          <div className="ks-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2.5">Tanggal</th>
+                    <th className="px-4 py-2.5">Kategori</th>
+                    <th className="px-4 py-2.5">Keterangan</th>
+                    <th className="px-4 py-2.5">Petugas</th>
+                    <th className="px-4 py-2.5 text-right">Nominal</th>
+                    {canEdit && <th className="px-4 py-2.5 text-right">Aksi</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
+                        Memuat data...
+                      </td>
+                    </tr>
+                  ) : rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
+                        Belum ada catatan {kind}.
+                      </td>
+                    </tr>
+                  ) : (
+                    pager.paginatedItems.map((r) => (
+                      <tr key={r.id} className="transition-colors hover:bg-indigo-50/30">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600 tabular-nums">
+                          {formatTanggal(r.tanggal)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs font-medium text-slate-800">
+                          {r.id_jenis} · {r.jenis_nama}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-slate-700 whitespace-pre-line">{r.keterangan}</td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500">{r.user_nama}</td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                          {formatRupiah(r.nominal)}
+                        </td>
+                        {canEdit && (
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(r)}
+                              className="rounded-lg border border-rose-400 bg-rose-50 p-1.5 text-rose-700 shadow-xs transition-colors hover:border-rose-500 hover:bg-rose-100 hover:text-rose-800"
+                              aria-label="Hapus"
+                              title="Hapus catatan"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <TablePagination
+              page={pager.page}
+              pageSize={pager.pageSize}
+              totalItems={pager.totalItems}
+              totalPages={pager.totalPages}
+              onPageChange={pager.setPage}
+              onPageSizeChange={pager.setPageSize}
+            />
+          </div>
         </div>
-        <TablePagination
-          page={pager.page}
-          pageSize={pager.pageSize}
-          totalItems={pager.totalItems}
-          totalPages={pager.totalPages}
-          onPageChange={pager.setPage}
-          onPageSizeChange={pager.setPageSize}
-        />
       </div>
     </div>
   );

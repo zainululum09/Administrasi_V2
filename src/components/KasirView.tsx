@@ -563,12 +563,12 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                     <label className="mb-1.5 block text-xs font-medium text-slate-700">
                       Keterangan (Opsional)
                     </label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={otherKet}
                       onChange={(e) => setOtherKet(e.target.value)}
                       placeholder="Contoh: Cicilan DSP tahap 1 / Lunas PAS Semester 1"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                      className="min-h-[64px] w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                     />
                   </div>
                 </div>

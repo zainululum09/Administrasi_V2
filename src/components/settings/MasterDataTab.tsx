@@ -428,10 +428,11 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
             </div>
             <div className="md:col-span-2">
               <label className="mb-1 block text-[11px] font-medium text-slate-600">Keterangan</label>
-              <input
+              <textarea
+                rows={2}
                 value={mKet}
                 onChange={(e) => setMKet(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                className="min-h-[60px] w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
               />
             </div>
           </>
@@ -753,10 +754,11 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                       <label className="mb-1 block text-[11px] font-medium text-slate-600">
                         Keterangan
                       </label>
-                      <input
+                      <textarea
+                        rows={2}
                         value={eKet}
                         onChange={(e) => setEKet(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                        className="min-h-[64px] w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
                       />
                     </div>
                   </>
