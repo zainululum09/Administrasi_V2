@@ -3,14 +3,14 @@ import writeXlsxFile, { type Row } from 'write-excel-file/node';
 import type { Pembayaran } from '../../src/types';
 import { getDb } from '../db';
 import { requireAuth, requireRoles } from '../http/auth';
-import { XLSX_MIME, enrichPembayaran, xlsHeader } from '../http/receipts';
+import { XLSX_MIME, enrichPembayaran, getServerTodayYmd, xlsHeader } from '../http/receipts';
 import { getSppMatrixByYear, listKas, listPembayaran } from '../txRepo';
 
 const router = Router();
 
 router.get('/api/laporan', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
   const db = getDb();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getServerTodayYmd();
   const start = String(req.query.start || today);
   const end = String(req.query.end || start);
   const jenjang = String(req.query.jenjang || 'ALL');
@@ -134,7 +134,7 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
   }
 
   if (mode === 'tanggal') {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getServerTodayYmd();
     const start = String(req.query.start || today);
     const end = String(req.query.end || start);
     const rows = enrichPembayaran(listPembayaran({ jenis: 'SPP', start, end, orderBy: 'asc' }));
@@ -223,7 +223,7 @@ router.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin',
       orderBy: 'asc',
     });
   } else {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getServerTodayYmd();
     const start = String(req.query.start || today);
     const end = String(req.query.end || start);
     const jenjang = String(req.query.jenjang || 'ALL');
@@ -249,7 +249,7 @@ router.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin',
 router.get('/api/laporan/keseluruhan', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
   const db = getDb();
   const mode = String(req.query.mode || 'total_harian');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getServerTodayYmd();
   const tanggal = String(req.query.tanggal || today);
   const start = mode === 'total_harian' || mode === 'transaksi_harian' ? tanggal : String(req.query.start || today);
   const end = mode === 'total_harian' || mode === 'transaksi_harian' ? tanggal : String(req.query.end || start);
@@ -366,7 +366,7 @@ router.get('/api/laporan/keseluruhan', requireAuth, requireRoles('superadmin', '
 router.get('/api/laporan/kas', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
   const db = getDb();
   const kind = req.query.kind === 'pemasukan' ? 'pemasukan' : 'pengeluaran';
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getServerTodayYmd();
   const start = String(req.query.start || today);
   const end = String(req.query.end || start);
   const jenis = String(req.query.jenis || 'ALL');
@@ -395,7 +395,7 @@ router.get('/api/laporan/kas', requireAuth, requireRoles('superadmin', 'admin', 
 router.get('/api/laporan/export/xlsx', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), async (req, res) => {
   try {
     const db = getDb();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getServerTodayYmd();
     const start = String(req.query.start || today);
     const end = String(req.query.end || start);
     const pays = enrichPembayaran(listPembayaran({ start, end, orderBy: 'asc' }));
