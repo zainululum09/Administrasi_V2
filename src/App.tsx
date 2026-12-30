@@ -14,6 +14,7 @@ import {
   Trash2,
   UserCog,
   Users,
+  Wallet,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -113,7 +114,6 @@ export default function App() {
   const [laporanTab, setLaporanTab] = useState<ReportCategory>(initialNav.laporan || 'keseluruhan');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialNav.settings || 'profil');
 
-  const [arusKasOpen, setArusKasOpen] = useState(initialNav.page === 'kas');
   const [laporanOpen, setLaporanOpen] = useState(initialNav.page === 'laporan');
   const [settingsOpen, setSettingsOpen] = useState(initialNav.page === 'settings');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -182,9 +182,8 @@ export default function App() {
       setKasSubTab(safe.kas);
       setLaporanTab(safe.laporan);
       setSettingsTab(safe.settings);
-      if (safe.page === 'kas') setArusKasOpen(true);
-      if (safe.page === 'laporan') setLaporanOpen(true);
-      if (safe.page === 'settings') setSettingsOpen(true);
+      setLaporanOpen(safe.page === 'laporan');
+      setSettingsOpen(safe.page === 'settings');
       if (user) {
         syncBrowserUrl(safe, true);
       }
@@ -448,9 +447,8 @@ export default function App() {
           setKasSubTab(next.kas);
           setLaporanTab(next.laporan);
           setSettingsTab(next.settings);
-          if (next.page === 'kas') setArusKasOpen(true);
-          if (next.page === 'laporan') setLaporanOpen(true);
-          if (next.page === 'settings') setSettingsOpen(true);
+          setLaporanOpen(next.page === 'laporan');
+          setSettingsOpen(next.page === 'settings');
           syncBrowserUrl(next, true);
         }}
       />
@@ -501,9 +499,10 @@ export default function App() {
   ];
 
   const topNavItems: TopNavItem[] = [
-    { id: 'dashboard', label: user.role === 'siswa' ? 'Info SPP Saya' : 'Ringkasan', icon: LayoutDashboard, show: true },
+    { id: 'dashboard', label: user.role === 'siswa' ? 'Info SPP Saya' : 'Dashboard', icon: LayoutDashboard, show: true },
     { id: 'kasir', label: 'Kasir Pembayaran', icon: CreditCard, show: canPay },
     { id: 'siswa', label: 'Data Siswa', icon: Users, show: user.role !== 'siswa' },
+    { id: 'kas', label: 'Arus Kas', icon: Wallet, show: canViewKas },
   ];
 
   const headerTitle =
@@ -553,17 +552,11 @@ export default function App() {
     setReceiptModal(receipt);
   };
 
-  const selectKasSub = (sub: KasSubTab, closeDrawer = false) => {
-    setKasSubTab(sub);
-    setActivePage('kas');
-    setArusKasOpen(true);
-    if (closeDrawer) setMobileMenuOpen(false);
-  };
-
   const selectLaporanSub = (cat: ReportCategory, closeDrawer = false) => {
     setLaporanTab(cat);
     setActivePage('laporan');
     setLaporanOpen(true);
+    setSettingsOpen(false);
     if (closeDrawer) setMobileMenuOpen(false);
   };
 
@@ -571,17 +564,23 @@ export default function App() {
     setSettingsTab(tab);
     setActivePage('settings');
     setSettingsOpen(true);
+    setLaporanOpen(false);
+    if (closeDrawer) setMobileMenuOpen(false);
+  };
+
+  const selectTopPage = (page: PageId, closeDrawer = false) => {
+    setActivePage(page);
+    setLaporanOpen(page === 'laporan');
+    setSettingsOpen(page === 'settings');
     if (closeDrawer) setMobileMenuOpen(false);
   };
 
   const pageKey =
-    activePage === 'kas'
-      ? `kas-${kasSubTab}`
-      : activePage === 'laporan'
-        ? `laporan-${laporanTab}`
-        : activePage === 'settings'
-          ? `settings-${settingsTab}`
-          : activePage;
+    activePage === 'laporan'
+      ? `laporan-${laporanTab}`
+      : activePage === 'settings'
+        ? `settings-${settingsTab}`
+        : activePage;
 
   return (
     <>
@@ -594,27 +593,31 @@ export default function App() {
           topNavItems={topNavItems}
           settingsSubItems={settingsSubItems}
           activePage={activePage}
-          kasSubTab={kasSubTab}
           laporanTab={laporanTab}
           settingsTab={settingsTab}
-          canViewKas={canViewKas}
           canViewLaporan={canViewLaporan}
           canViewSync={canViewSync}
-          arusKasOpen={arusKasOpen}
           laporanOpen={laporanOpen}
           settingsOpen={settingsOpen}
           isActivelySyncing={isActivelySyncing}
           pendingTotal={pendingTotal}
           mobileMenuOpen={mobileMenuOpen}
-          onToggleArusKas={() => setArusKasOpen((prev) => !prev)}
-          onToggleLaporan={() => setLaporanOpen((prev) => !prev)}
-          onToggleSettings={() => setSettingsOpen((prev) => !prev)}
+          onToggleLaporan={() =>
+            setLaporanOpen((prev) => {
+              const next = !prev;
+              if (next) setSettingsOpen(false);
+              return next;
+            })
+          }
+          onToggleSettings={() =>
+            setSettingsOpen((prev) => {
+              const next = !prev;
+              if (next) setLaporanOpen(false);
+              return next;
+            })
+          }
           onCloseMobileMenu={() => setMobileMenuOpen(false)}
-          onSelectPage={(page, closeDrawer) => {
-            setActivePage(page);
-            if (closeDrawer) setMobileMenuOpen(false);
-          }}
-          onSelectKasSub={selectKasSub}
+          onSelectPage={selectTopPage}
           onSelectLaporanSub={selectLaporanSub}
           onSelectSettingsSub={selectSettingsSub}
           onLogout={() => void handleLogout()}
@@ -639,7 +642,7 @@ export default function App() {
               {canViewSync && (
                 <button
                   type="button"
-                  onClick={() => setActivePage('sync')}
+                  onClick={() => selectTopPage('sync')}
                   title={
                     isActivelySyncing
                       ? isSyncPaused
@@ -697,7 +700,7 @@ export default function App() {
               {canPay && activePage !== 'kasir' && (
                 <button
                   type="button"
-                  onClick={() => setActivePage('kasir')}
+                  onClick={() => selectTopPage('kasir')}
                   className="ks-btn-primary rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
                 >
                   Transaksi Baru
@@ -713,9 +716,10 @@ export default function App() {
               )}
               {activePage === 'dashboard' && user.role !== 'siswa' && (
                 <DashboardView
+                  master={master}
                   canPay={canPay}
-                  onOpenKasir={() => setActivePage('kasir')}
-                  onOpenSync={() => setActivePage('sync')}
+                  onOpenKasir={() => selectTopPage('kasir')}
+                  onOpenSync={() => selectTopPage('sync')}
                   onPrintReceipt={openReceipt}
                 />
               )}
@@ -739,6 +743,7 @@ export default function App() {
                   master={master}
                   kind={kasSubTab}
                   canEdit={canEditKas}
+                  onKindChange={setKasSubTab}
                   onSyncPendingChanged={() => void refreshSyncStatus()}
                 />
               )}

@@ -10,10 +10,11 @@ import {
   YAxis,
 } from 'recharts';
 import { apiFetch, formatAngka, formatRupiah, formatTanggal } from '../lib/api';
-import type { Pembayaran, ReceiptData } from '../types';
+import type { MasterData, Pembayaran, ReceiptData } from '../types';
 
 interface DashboardData {
   today: string;
+  tahun_ajaran?: string;
   summary: {
     total_siswa: number;
     total_alumni?: number;
@@ -31,6 +32,7 @@ interface DashboardData {
 }
 
 interface DashboardViewProps {
+  master: MasterData;
   onOpenKasir: () => void;
   onOpenSync: () => void;
   onPrintReceipt: (receipt: ReceiptData) => void;
@@ -38,20 +40,35 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({
+  master,
   onOpenKasir,
   onOpenSync,
   onPrintReceipt,
   canPay,
 }: DashboardViewProps) {
+  const defaultTa =
+    master.tahun_ajaran.find((t) => t.is_active)?.id || master.tahun_ajaran[0]?.id || 'ALL';
+  const [tahunFilter, setTahunFilter] = useState(defaultTa);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = async () => {
+  useEffect(() => {
+    if (
+      tahunFilter !== 'ALL' &&
+      master.tahun_ajaran.length > 0 &&
+      !master.tahun_ajaran.some((t) => t.id === tahunFilter)
+    ) {
+      setTahunFilter(defaultTa);
+    }
+  }, [master.tahun_ajaran, defaultTa, tahunFilter]);
+
+  const load = async (ta = tahunFilter) => {
     setLoading(true);
     setError('');
     try {
-      const res = await apiFetch<DashboardData>('/api/dashboard');
+      const qs = ta ? `?tahun=${encodeURIComponent(ta)}` : '';
+      const res = await apiFetch<DashboardData>(`/api/dashboard${qs}`);
       setData(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat ringkasan.');
@@ -61,8 +78,8 @@ export function DashboardView({
   };
 
   useEffect(() => {
-    void load();
-  }, []);
+    void load(tahunFilter);
+  }, [tahunFilter]);
 
   const handleReprint = async (kode: string) => {
     try {
@@ -97,7 +114,7 @@ export function DashboardView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">Ringkasan Keuangan</h1>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">Dashboard Keuangan</h1>
           <p className="mt-0.5 text-sm text-slate-500">
             Data lokal aktif · {formatTanggal(data.today)} · {summary.trx_hari_ini} transaksi hari ini
           </p>
@@ -219,8 +236,25 @@ export function DashboardView({
         </div>
 
         <div className="ks-card p-5 lg:col-span-4">
-          <h2 className="text-sm font-semibold text-slate-900">Ringkasan per Jenjang</h2>
-          <p className="mb-4 text-xs text-slate-500">Sebaran siswa dan total pembayaran tercatat</p>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Ringkasan per Jenjang</h2>
+              <p className="text-xs text-slate-500">Sebaran siswa aktif &amp; total pembayaran</p>
+            </div>
+            <select
+              aria-label="Filter Tahun Ajaran Ringkasan per Jenjang"
+              value={tahunFilter}
+              onChange={(e) => setTahunFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs outline-none focus:border-indigo-500"
+            >
+              {master.tahun_ajaran.map((t) => (
+                <option key={t.id} value={t.id}>
+                  TA {t.label}{t.is_active ? ' (Aktif)' : ''}
+                </option>
+              ))}
+              <option value="ALL">Semua TA</option>
+            </select>
+          </div>
           <div className="divide-y divide-slate-100">
             {data.by_jenjang.map((j) => (
               <div key={j.id} className="flex items-center justify-between py-2.5 text-sm">

@@ -1,6 +1,4 @@
 import {
-  ArrowDownCircle,
-  ArrowUpCircle,
   ChevronDown,
   FileText,
   LayoutDashboard,
@@ -8,7 +6,6 @@ import {
   LogOut,
   RefreshCw,
   Settings,
-  Wallet,
   X,
 } from 'lucide-react';
 import { ROLE_LABELS, type UserAccount } from '../../types';
@@ -60,24 +57,19 @@ interface AppSidebarProps {
   topNavItems: TopNavItem[];
   settingsSubItems: SettingsSubItem[];
   activePage: PageId;
-  kasSubTab: KasSubTab;
   laporanTab: ReportCategory;
   settingsTab: SettingsTab;
-  canViewKas: boolean;
   canViewLaporan: boolean;
   canViewSync: boolean;
-  arusKasOpen: boolean;
   laporanOpen: boolean;
   settingsOpen: boolean;
   isActivelySyncing: boolean;
   pendingTotal: number;
   mobileMenuOpen: boolean;
-  onToggleArusKas: () => void;
   onToggleLaporan: () => void;
   onToggleSettings: () => void;
   onCloseMobileMenu: () => void;
   onSelectPage: (page: PageId, closeDrawer: boolean) => void;
-  onSelectKasSub: (sub: KasSubTab, closeDrawer: boolean) => void;
   onSelectLaporanSub: (cat: ReportCategory, closeDrawer: boolean) => void;
   onSelectSettingsSub: (tab: SettingsTab, closeDrawer: boolean) => void;
   onLogout: () => void;
@@ -95,24 +87,19 @@ export function AppSidebar({
   topNavItems,
   settingsSubItems,
   activePage,
-  kasSubTab,
   laporanTab,
   settingsTab,
-  canViewKas,
   canViewLaporan,
   canViewSync,
-  arusKasOpen,
   laporanOpen,
   settingsOpen,
   isActivelySyncing,
   pendingTotal,
   mobileMenuOpen,
-  onToggleArusKas,
   onToggleLaporan,
   onToggleSettings,
   onCloseMobileMenu,
   onSelectPage,
-  onSelectKasSub,
   onSelectLaporanSub,
   onSelectSettingsSub,
   onLogout,
@@ -140,63 +127,6 @@ export function AppSidebar({
             </button>
           );
         })}
-
-      {/* Arus Kas expandable submenu */}
-      {canViewKas && (
-        <div className="pt-0.5">
-          <button
-            type="button"
-            onClick={onToggleArusKas}
-            aria-expanded={arusKasOpen}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
-              activePage === 'kas'
-                ? 'bg-white/15 text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]'
-                : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
-            }`}
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <Wallet className={`h-4 w-4 shrink-0 ${activePage === 'kas' ? 'text-teal-300' : 'text-blue-200/80'}`} />
-              <span className="truncate">Arus Kas</span>
-            </span>
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 text-blue-200/70 transition-transform duration-200 ease-in-out ${
-                arusKasOpen ? 'rotate-180 text-white' : ''
-              }`}
-            />
-          </button>
-
-          <div className="ks-collapse" data-open={arusKasOpen ? 'true' : 'false'}>
-            <div>
-              <div className="ml-4 mt-1 space-y-0.5 border-l border-white/15 pl-3">
-                <button
-                  type="button"
-                  onClick={() => onSelectKasSub('pengeluaran', closeOnSelect)}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
-                    activePage === 'kas' && kasSubTab === 'pengeluaran'
-                      ? 'bg-white text-indigo-950 shadow-sm'
-                      : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <ArrowUpCircle className={`h-3.5 w-3.5 shrink-0 ${activePage === 'kas' && kasSubTab === 'pengeluaran' ? 'text-indigo-700' : ''}`} />
-                  <span>Pengeluaran</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectKasSub('pemasukan', closeOnSelect)}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 ease-in-out whitespace-nowrap ${
-                    activePage === 'kas' && kasSubTab === 'pemasukan'
-                      ? 'bg-white text-indigo-950 shadow-sm'
-                      : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <ArrowDownCircle className={`h-3.5 w-3.5 shrink-0 ${activePage === 'kas' && kasSubTab === 'pemasukan' ? 'text-teal-600' : ''}`} />
-                  <span>Pemasukan</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Laporan expandable submenu */}
       {canViewLaporan && (

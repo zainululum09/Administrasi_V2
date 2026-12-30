@@ -107,7 +107,11 @@ router.get('/api/dashboard', requireAuth, (req, res) => {
     siswaCountByJenjang.set(s.id_jenjang, (siswaCountByJenjang.get(s.id_jenjang) || 0) + 1);
   }
 
-  const payStats = getDashboardPayStats(todayStr, monthPrefix, trendStartDate);
+  const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || 'ALL';
+  const rawTahun = String(req.query.tahun || '').trim();
+  const selectedTahun = rawTahun || activeTa;
+
+  const payStats = getDashboardPayStats(todayStr, monthPrefix, trendStartDate, selectedTahun);
   const inStats = getDashboardKasStats('pemasukan', todayStr, monthPrefix, trendStartDate);
   const outStats = getDashboardKasStats('pengeluaran', todayStr, monthPrefix, trendStartDate);
 
@@ -137,6 +141,7 @@ router.get('/api/dashboard', requireAuth, (req, res) => {
   const counts = getQueueCounts();
   res.json({
     today: todayStr,
+    tahun_ajaran: selectedTahun,
     summary: {
       total_siswa: totalSiswa,
       total_alumni: totalAlumni,

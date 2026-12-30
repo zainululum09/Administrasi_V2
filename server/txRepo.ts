@@ -321,7 +321,12 @@ export function getRecentReceiptRows(maxGroups: number): Pembayaran[] {
     .map(mapPembayaran);
 }
 
-export function getDashboardPayStats(todayStr: string, monthPrefix: string, trendStartDate: string) {
+export function getDashboardPayStats(
+  todayStr: string,
+  monthPrefix: string,
+  trendStartDate: string,
+  idTahun?: string
+) {
   const db = getAppDbHandle();
   if (!db) {
     return {
@@ -354,11 +359,20 @@ export function getDashboardPayStats(todayStr: string, monthPrefix: string, tren
     trendByDate.set(asStr(r.tanggal), asNum(r.total));
   }
   const totalByJenjang = new Map<string, number>();
-  for (const r of db.all(
-    `SELECT id_jenjang, COALESCE(SUM(nominal), 0) AS total
-     FROM pembayaran WHERE deleted_at IS NULL
-     GROUP BY id_jenjang`
-  )) {
+  const jenjangRows =
+    idTahun && idTahun !== 'ALL'
+      ? db.all(
+          `SELECT id_jenjang, COALESCE(SUM(nominal), 0) AS total
+           FROM pembayaran WHERE deleted_at IS NULL AND id_tahun = ?
+           GROUP BY id_jenjang`,
+          [idTahun]
+        )
+      : db.all(
+          `SELECT id_jenjang, COALESCE(SUM(nominal), 0) AS total
+           FROM pembayaran WHERE deleted_at IS NULL
+           GROUP BY id_jenjang`
+        );
+  for (const r of jenjangRows) {
     totalByJenjang.set(asStr(r.id_jenjang), asNum(r.total));
   }
   const recent = db

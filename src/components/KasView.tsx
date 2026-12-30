@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpCircle, Plus, Trash2 } from 'lucide-react';
 import { confirmDialog, notifyError, notifySuccess } from '../lib/alerts';
 import { apiFetch, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
@@ -9,10 +9,11 @@ interface KasViewProps {
   master: MasterData;
   kind: 'pengeluaran' | 'pemasukan';
   canEdit: boolean;
+  onKindChange?: (kind: 'pengeluaran' | 'pemasukan') => void;
   onSyncPendingChanged: () => void;
 }
 
-export function KasView({ master, kind, canEdit, onSyncPendingChanged }: KasViewProps) {
+export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChanged }: KasViewProps) {
   const [rows, setRows] = useState<KasEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [start, setStart] = useState('');
@@ -106,15 +107,43 @@ export function KasView({ master, kind, canEdit, onSyncPendingChanged }: KasView
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-          {kind === 'pengeluaran' ? 'Pengeluaran Operasional' : 'Pemasukan Lain'}
-        </h1>
-        <p className="mt-0.5 text-sm text-slate-500">
-          {kind === 'pengeluaran'
-            ? 'Pencatatan kasbon, belanja harian kantor, dan operasional unit sekolah.'
-            : 'Pencatatan pemasukan non-siswa seperti kembalian dana dan penerimaan lain-lain.'}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">Arus Kas</h1>
+          <p className="mt-0.5 text-sm text-slate-500">
+            {kind === 'pengeluaran'
+              ? 'Pencatatan kasbon, belanja harian kantor, dan operasional unit sekolah.'
+              : 'Pencatatan pemasukan non-siswa seperti kembalian dana dan penerimaan lain-lain.'}
+          </p>
+        </div>
+        {onKindChange && (
+          <div className="inline-flex rounded-xl border border-slate-300 bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => onKindChange('pengeluaran')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                kind === 'pengeluaran'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-white/80 hover:text-slate-900'
+              }`}
+            >
+              <ArrowUpCircle className="h-3.5 w-3.5" />
+              Pengeluaran
+            </button>
+            <button
+              type="button"
+              onClick={() => onKindChange('pemasukan')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                kind === 'pemasukan'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-white/80 hover:text-slate-900'
+              }`}
+            >
+              <ArrowDownCircle className="h-3.5 w-3.5" />
+              Pemasukan
+            </button>
+          </div>
+        )}
       </div>
 
       {msg && (
