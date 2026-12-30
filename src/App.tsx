@@ -45,6 +45,14 @@ import { SiswaView } from './components/SiswaView';
 import { SyncView } from './components/SyncView';
 import { apiFetch, formatEta, resolveLogoUrl, setAuthToken, setDocumentFavicon } from './lib/api';
 import {
+  DEFAULT_ROUTE,
+  getAllowedSettingsTabs,
+  normalizeRouteForRole,
+  parseRouteFromPathname,
+  syncBrowserUrl,
+  type NavRouteState,
+} from './lib/router';
+import {
   type MasterData,
   type ReceiptData,
   type SyncStatus,
@@ -67,8 +75,29 @@ function readStoredNavState(): {
   }
 }
 
+function readInitialRoute(): NavRouteState {
+  if (typeof window === 'undefined') return DEFAULT_ROUTE;
+  const fromUrl = parseRouteFromPathname(window.location.pathname);
+  const fromStorage = readStoredNavState();
+  if (fromUrl) {
+    return {
+      page: fromUrl.page || fromStorage.page || DEFAULT_ROUTE.page,
+      kas: fromUrl.kas || fromStorage.kas || DEFAULT_ROUTE.kas,
+      laporan: fromUrl.laporan || fromStorage.laporan || DEFAULT_ROUTE.laporan,
+      settings: fromUrl.settings || fromStorage.settings || DEFAULT_ROUTE.settings,
+    };
+  }
+  return {
+    page: fromStorage.page || DEFAULT_ROUTE.page,
+    kas: fromStorage.kas || DEFAULT_ROUTE.kas,
+    laporan: fromStorage.laporan || DEFAULT_ROUTE.laporan,
+    settings: fromStorage.settings || DEFAULT_ROUTE.settings,
+  };
+}
+
 export default function App() {
-  const initialNav = typeof window !== 'undefined' ? readStoredNavState() : {};
+  const initialNav = readInitialRoute();
+  const isPopStateRef = useRef(false);
   const [booting, setBooting] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
   const [appName, setAppName] = useState('KasSekolah');
@@ -119,7 +148,7 @@ export default function App() {
     };
   }, []);
 
-  // Persist non-sensitive UI navigation state so F5 stays on same menu
+  // Persist non-sensitive UI navigation state & keep browser URL synchronized
   useEffect(() => {
     try {
       window.sessionStorage.setItem(
@@ -129,7 +158,40 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-  }, [activePage, kasSubTab, laporanTab, settingsTab]);
+    if (!user) return;
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+    syncBrowserUrl({ page: activePage, kas: kasSubTab, laporan: laporanTab, settings: settingsTab });
+  }, [user, activePage, kasSubTab, laporanTab, settingsTab]);
+
+  // Handle browser Back / Forward buttons
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseRouteFromPathname(window.location.pathname);
+      const next: NavRouteState = {
+        page: parsed?.page || DEFAULT_ROUTE.page,
+        kas: parsed?.kas || kasSubTab,
+        laporan: parsed?.laporan || laporanTab,
+        settings: parsed?.settings || settingsTab,
+      };
+      const safe = user ? normalizeRouteForRole(next, user.role) : next;
+      isPopStateRef.current = true;
+      setActivePage(safe.page);
+      setKasSubTab(safe.kas);
+      setLaporanTab(safe.laporan);
+      setSettingsTab(safe.settings);
+      if (safe.page === 'kas') setArusKasOpen(true);
+      if (safe.page === 'laporan') setLaporanOpen(true);
+      if (safe.page === 'settings') setSettingsOpen(true);
+      if (user) {
+        syncBrowserUrl(safe, true);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [user, kasSubTab, laporanTab, settingsTab]);
 
   // On boot (including F5 reload), check app status and restore session from HttpOnly cookie
   useEffect(() => {
@@ -212,23 +274,22 @@ export default function App() {
     document.title = cleanSchool && cleanSchool !== cleanApp ? `${cleanApp} — ${cleanSchool}` : cleanApp;
   }, [appName, master?.profile.nama_sekolah, schoolName]);
 
-  // Keep settingsTab valid for the current user role after session restore
+  // Keep route and settingsTab valid for the current user role after session restore / direct URL entry
   useEffect(() => {
     if (!user) return;
-    const isSuper = user.role === 'superadmin';
-    const canUsers = isSuper || user.role === 'admin';
-    const canAudit = canUsers || user.role === 'kepsek';
-    const allowed: SettingsTab[] = [
-      ...(isSuper ? (['profil'] as SettingsTab[]) : []),
-      ...(canUsers ? (['cetak', 'master', 'users'] as SettingsTab[]) : []),
-      ...(canAudit ? (['audit'] as SettingsTab[]) : []),
-      ...(isSuper ? (['migrasi', 'optimasi', 'kosongkan'] as SettingsTab[]) : []),
-      'password',
-    ];
-    if (!allowed.includes(settingsTab)) {
-      setSettingsTab(allowed[0]);
+    const current: NavRouteState = {
+      page: activePage,
+      kas: kasSubTab,
+      laporan: laporanTab,
+      settings: settingsTab,
+    };
+    const safe = normalizeRouteForRole(current, user.role);
+    if (safe.page !== activePage) setActivePage(safe.page);
+    if (safe.settings !== settingsTab) setSettingsTab(safe.settings);
+    if (safe.page !== activePage || safe.settings !== settingsTab) {
+      syncBrowserUrl(safe, true);
     }
-  }, [user, settingsTab]);
+  }, [user, activePage, kasSubTab, laporanTab, settingsTab]);
 
   // Continuous background UI sync-status polling (faster while actively syncing)
   const isActivelySyncing = Boolean(syncStatus?.is_syncing);
@@ -346,6 +407,7 @@ export default function App() {
     setSyncStatus(null);
     setSetupRequired(false);
     setActivePage('dashboard');
+    syncBrowserUrl(DEFAULT_ROUTE, true);
     try {
       window.sessionStorage.removeItem(NAV_STATE_KEY);
     } catch {
@@ -372,7 +434,24 @@ export default function App() {
         onAuthenticated={(u) => {
           setSetupRequired(false);
           setUser(u);
-          setActivePage(u.role === 'ttusaha' ? 'siswa' : 'dashboard');
+          const fromUrl = parseRouteFromPathname(window.location.pathname);
+          const next = normalizeRouteForRole(
+            {
+              page: fromUrl?.page || (u.role === 'ttusaha' ? 'siswa' : 'dashboard'),
+              kas: fromUrl?.kas || kasSubTab,
+              laporan: fromUrl?.laporan || laporanTab,
+              settings: fromUrl?.settings || getAllowedSettingsTabs(u.role)[0],
+            },
+            u.role
+          );
+          setActivePage(next.page);
+          setKasSubTab(next.kas);
+          setLaporanTab(next.laporan);
+          setSettingsTab(next.settings);
+          if (next.page === 'kas') setArusKasOpen(true);
+          if (next.page === 'laporan') setLaporanOpen(true);
+          if (next.page === 'settings') setSettingsOpen(true);
+          syncBrowserUrl(next, true);
         }}
       />
     );

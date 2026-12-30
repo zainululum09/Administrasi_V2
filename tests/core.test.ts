@@ -47,6 +47,12 @@ import {
   mergePembayaranBatch,
   pruneAuditLogsBefore,
 } from '../server/txRepo';
+import {
+  DEFAULT_ROUTE,
+  buildPathFromRoute,
+  normalizeRouteForRole,
+  parseRouteFromPathname,
+} from '../src/lib/router';
 import { DEFAULT_PRINT_SETTINGS } from '../src/types';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kassekolah-test-'));
@@ -440,6 +446,52 @@ describe('txRepo on-demand SQLite queries', () => {
     assert.equal(removed, 1);
     assert.equal(countAuditLogs(), 1);
     assert.equal(listAuditLogs()[0].id, 'AUD-NEW');
+  });
+});
+
+describe('URL router', () => {
+  it('parses and builds routes cleanly', () => {
+    assert.equal(parseRouteFromPathname('/'), null);
+    assert.equal(parseRouteFromPathname('/unknown/foo'), null);
+    assert.deepEqual(parseRouteFromPathname('/kasir/'), { page: 'kasir' });
+    assert.deepEqual(parseRouteFromPathname('/kas/pemasukan'), { page: 'kas', kas: 'pemasukan' });
+    assert.deepEqual(parseRouteFromPathname('/laporan/spp'), { page: 'laporan', laporan: 'spp' });
+    assert.deepEqual(parseRouteFromPathname('/pengaturan/migrasi'), { page: 'settings', settings: 'migrasi' });
+
+    assert.equal(buildPathFromRoute(DEFAULT_ROUTE), '/');
+    assert.equal(buildPathFromRoute({ ...DEFAULT_ROUTE, page: 'kas', kas: 'pemasukan' }), '/kas/pemasukan');
+    assert.equal(buildPathFromRoute({ ...DEFAULT_ROUTE, page: 'laporan', laporan: 'spp' }), '/laporan/spp');
+    assert.equal(buildPathFromRoute({ ...DEFAULT_ROUTE, page: 'settings', settings: 'migrasi' }), '/settings/migrasi');
+  });
+
+  it('normalizes unauthorized routes based on user role', () => {
+    const siswaAttempt = normalizeRouteForRole(
+      { page: 'kasir', kas: 'pengeluaran', laporan: 'spp', settings: 'migrasi' },
+      'siswa'
+    );
+    assert.equal(siswaAttempt.page, 'dashboard');
+    assert.equal(siswaAttempt.settings, 'password');
+
+    const ttusahaAttempt = normalizeRouteForRole(
+      { page: 'laporan', kas: 'pengeluaran', laporan: 'spp', settings: 'users' },
+      'ttusaha'
+    );
+    assert.equal(ttusahaAttempt.page, 'siswa');
+    assert.equal(ttusahaAttempt.settings, 'password');
+
+    const bendaharaAttempt = normalizeRouteForRole(
+      { page: 'settings', kas: 'pemasukan', laporan: 'spp', settings: 'migrasi' },
+      'bendahara'
+    );
+    assert.equal(bendaharaAttempt.page, 'settings');
+    assert.equal(bendaharaAttempt.settings, 'password');
+
+    const superAttempt = normalizeRouteForRole(
+      { page: 'settings', kas: 'pemasukan', laporan: 'spp', settings: 'migrasi' },
+      'superadmin'
+    );
+    assert.equal(superAttempt.page, 'settings');
+    assert.equal(superAttempt.settings, 'migrasi');
   });
 });
 
