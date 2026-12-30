@@ -23,25 +23,19 @@ function formatRupiahDesimalCompact(value: number): string {
   }).format(num)}`;
 }
 
-function formatSppKelasLabel(jenjang: string, kelas: string, semester?: string): string {
-  const semShort =
-    semester === 'Ganjil' ? 'Sem.1' : semester === 'Genap' ? 'Sem.2' : semester ? semester : '';
-  const cleanKelas = (kelas || '').trim();
+function formatKelasLabel(jenjang: string, kelas: string, semester?: string): string {
   const cleanJenjang = (jenjang || '').trim();
+  const cleanKelas = (kelas || '').trim();
+  const semShort =
+    semester === 'Ganjil' ? 'Sem.1' : semester === 'Genap' ? 'Sem.2' : (semester || '').trim();
 
-  // Derive "Kelas 7" from kelas like "7 G" or "7G" unless jenjang already starts with "Kelas".
-  let gradeLabel = cleanJenjang;
-  if (!/^kelas\b/i.test(cleanJenjang)) {
-    const gradeMatch = /^(\d{1,2})\b|^(\d{1,2})[A-Za-z]/.exec(cleanKelas);
-    const gradeNum = gradeMatch?.[1] || gradeMatch?.[2];
-    if (gradeNum) gradeLabel = `Kelas ${gradeNum}`;
-  }
+  const parts = [
+    cleanJenjang && cleanJenjang !== '-' ? cleanJenjang : '',
+    cleanKelas && cleanKelas !== '-' ? cleanKelas : '',
+    semShort,
+  ].filter(Boolean);
 
-  const head = [gradeLabel, semShort].filter(Boolean).join(' ');
-  if (cleanKelas && cleanKelas !== '-') {
-    return `${head}  ( ${cleanKelas} )`;
-  }
-  return head || '-';
+  return parts.length > 0 ? parts.join(' - ') : '-';
 }
 
 function formatTahunAjaranSpaced(raw: string): string {
@@ -197,7 +191,7 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
               <td className="py-0.5 align-top font-semibold">Kelas</td>
               <td className="py-0.5 align-top font-bold">:</td>
               <td className="py-0.5 align-top font-semibold">
-                {formatSppKelasLabel(receipt.jenjang, receipt.kelas, receipt.semester)}
+                {formatKelasLabel(receipt.jenjang, receipt.kelas, receipt.semester)}
               </td>
             </tr>
           </tbody>
@@ -263,21 +257,19 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
             <tr>
               <td className="w-[68px] py-0.5 align-top font-semibold">NIS</td>
               <td className="w-[10px] py-0.5 align-top font-bold">:</td>
-              <td className="py-0.5 align-top">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-semibold tabular-nums">{receipt.nis}</span>
-                  {receipt.kelas && receipt.kelas !== '-' && (
-                    <span className="shrink-0 font-bold whitespace-nowrap">
-                      ( {receipt.kelas} )
-                    </span>
-                  )}
-                </div>
-              </td>
+              <td className="py-0.5 align-top font-semibold tabular-nums">{receipt.nis}</td>
             </tr>
             <tr>
               <td className="py-0.5 align-top font-semibold">Nama</td>
               <td className="py-0.5 align-top font-bold">:</td>
               <td className="py-0.5 align-top font-semibold uppercase">{receipt.nama_siswa}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 align-top font-semibold">Kelas</td>
+              <td className="py-0.5 align-top font-bold">:</td>
+              <td className="py-0.5 align-top font-semibold">
+                {formatKelasLabel(receipt.jenjang, receipt.kelas)}
+              </td>
             </tr>
           </tbody>
         </table>
@@ -348,7 +340,7 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
             <td className="py-0.5 align-top font-semibold">Kelas</td>
             <td className="py-0.5 align-top font-bold">:</td>
             <td className="py-0.5 align-top font-semibold">
-              {formatSppKelasLabel(receipt.jenjang, receipt.kelas, receipt.semester)}
+              {formatKelasLabel(receipt.jenjang, receipt.kelas)}
             </td>
           </tr>
         </tbody>
