@@ -142,7 +142,7 @@ export function DashboardView({
           <div className="mt-1 text-xs text-slate-500">Belanja & operasional</div>
         </div>
 
-        <div className="ks-card ks-card-hover bg-gradient-to-br from-blue-700 to-teal-600 p-5 text-white border-transparent">
+        <div className="ks-card ks-card-hover border-transparent bg-blue-700 bg-gradient-to-br from-blue-700 to-teal-600 p-5 text-white">
           <div className="text-xs font-medium text-blue-100">Saldo Bersih Bulan Ini</div>
           <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRupiah(summary.saldo_bulan_ini)}
