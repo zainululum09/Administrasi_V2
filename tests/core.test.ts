@@ -495,3 +495,91 @@ describe('URL router', () => {
   });
 });
 
+describe('legacyImporter pemasukan/pengeluaran mapping', () => {
+  it('imports diverse legacy column aliases, SQL decimal strings, and warns on unrecognized columns', async () => {
+    const importerDir = path.join(tmpDir, 'importer');
+    fs.mkdirSync(importerDir, { recursive: true });
+    process.env.DATA_DIR = importerDir;
+
+    const { initMainDb } = await import('../server/db');
+    const { normalizeAndImportTables } = await import('../server/legacyImporter');
+    const { listKas } = await import('../server/txRepo');
+
+    await initMainDb();
+
+    const parsedTables = new Map<string, Array<Map<string, string | number | null>>>();
+    parsedTables.set('pemasukan', [
+      new Map<string, string | number | null>([
+        ['id_masuk', 1],
+        ['kd_masuk', 'LL'],
+        ['tgl_masuk', '2026-12-10'],
+        ['jml_masuk', '195000.00'],
+        ['ket_masuk', 'Sumbangan Donatur'],
+      ]),
+      new Map<string, string | number | null>([
+        ['id_masuk', 2],
+        ['kd_masuk', 'KB'],
+        ['tgl_masuk', '15-12-2026'],
+        ['jml_masuk', 'Rp. 1.250.000,00'],
+        ['ket_masuk', 'Kembalian Kas'],
+      ]),
+    ]);
+    parsedTables.set('pengeluaran', [
+      new Map<string, string | number | null>([
+        ['id_keluar', 10],
+        ['jns_keluar', 'PU'],
+        ['tgl_keluar', '2026-12-20'],
+        ['debet', 0],
+        ['kredit', '250.000,00'],
+        ['keperluan', 'ATK Kantor'],
+      ]),
+      new Map<string, string | number | null>([
+        ['id_keluar', 11],
+        ['jns_keluar', 'MI'],
+        ['tgl_keluar', '2026-12-21'],
+        ['debet', '300000'],
+        ['kredit', 0],
+        ['keperluan', 'Listrik MI'],
+      ]),
+    ]);
+    parsedTables.set('kas_keluar', [
+      new Map<string, string | number | null>([
+        ['id_x', 1],
+        ['kolom_aneh', 'abc'],
+      ]),
+    ]);
+
+    const result = await normalizeAndImportTables(
+      parsedTables,
+      [
+        { name: 'pemasukan', target: 'pemasukan' },
+        { name: 'pengeluaran', target: 'pengeluaran' },
+        { name: 'kas_keluar', target: 'pengeluaran' },
+      ],
+      'dump',
+      { userId: 'u-test', username: 'tester', namaLengkap: 'Tester', role: 'superadmin' },
+      false
+    );
+
+    const pemasukanSummary = result.tables.find((s) => s.source_table === 'pemasukan');
+    const pengeluaranSummary = result.tables.find((s) => s.source_table === 'pengeluaran');
+    const unknownSummary = result.tables.find((s) => s.source_table === 'kas_keluar');
+
+    assert.equal(pemasukanSummary?.inserted, 2);
+    assert.equal(pemasukanSummary?.skipped, 0);
+    assert.equal(pengeluaranSummary?.inserted, 2);
+    assert.equal(pengeluaranSummary?.skipped, 0);
+    assert.equal(unknownSummary?.skipped, 1);
+    assert.ok(result.warnings.some((w) => w.includes('kas_keluar') && w.includes('kolom_aneh')));
+
+    const inRows = listKas('pemasukan');
+    assert.equal(inRows.length, 2);
+    assert.ok(inRows.some((r) => r.nominal === 195000 && r.id_jenis === 'LL' && r.keterangan === 'Sumbangan Donatur'));
+    assert.ok(inRows.some((r) => r.nominal === 1250000 && r.id_jenis === 'KB' && r.tanggal === '2026-12-15'));
+
+    const outRows = listKas('pengeluaran');
+    assert.equal(outRows.length, 2);
+    assert.ok(outRows.some((r) => r.nominal === 250000 && r.id_jenis === 'PU' && r.keterangan === 'ATK Kantor'));
+    assert.ok(outRows.some((r) => r.nominal === 300000 && r.id_jenis === 'MI' && r.keterangan === 'Listrik MI'));
+  });
+});

@@ -3,6 +3,7 @@ import { Printer, X } from 'lucide-react';
 import {
   formatHariTanggal,
   formatRupiahDesimal,
+  formatTanggalPanjang,
   resolveLogoUrl,
   resolvePrintSettings,
   triggerPrint,
@@ -14,15 +15,126 @@ interface ThermalPaperProps {
   profile: SchoolProfile;
 }
 
+function formatRupiahDesimalCompact(value: number): string {
+  const num = Number.isFinite(value) ? value : 0;
+  return `Rp.${new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num)}`;
+}
+
+function formatSppKelasLabel(jenjang: string, kelas: string, semester?: string): string {
+  const semShort =
+    semester === 'Ganjil' ? 'Sem.1' : semester === 'Genap' ? 'Sem.2' : semester ? semester : '';
+  const cleanKelas = (kelas || '').trim();
+  const cleanJenjang = (jenjang || '').trim();
+
+  // Derive "Kelas 7" from kelas like "7 G" or "7G" unless jenjang already starts with "Kelas".
+  let gradeLabel = cleanJenjang;
+  if (!/^kelas\b/i.test(cleanJenjang)) {
+    const gradeMatch = /^(\d{1,2})\b|^(\d{1,2})[A-Za-z]/.exec(cleanKelas);
+    const gradeNum = gradeMatch?.[1] || gradeMatch?.[2];
+    if (gradeNum) gradeLabel = `Kelas ${gradeNum}`;
+  }
+
+  const head = [gradeLabel, semShort].filter(Boolean).join(' ');
+  if (cleanKelas && cleanKelas !== '-') {
+    return `${head}  ( ${cleanKelas} )`;
+  }
+  return head || '-';
+}
+
+function formatTahunAjaranSpaced(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s*\/\s*/g, ' - ')
+    .replace(/\s*-\s*/g, ' - ');
+}
+
+function ReceiptHeader({
+  profile,
+  logoSrc,
+  showLogo,
+  title,
+}: {
+  profile: SchoolProfile;
+  logoSrc: string;
+  showLogo: boolean;
+  title: string;
+}) {
+  return (
+    <div className="text-center">
+      {showLogo && (
+        <img
+          src={logoSrc}
+          alt={profile.nama_sekolah}
+          referrerPolicy="no-referrer"
+          className="thermal-logo mx-auto mb-1.5 h-10 w-10 object-contain"
+        />
+      )}
+      {profile.header_kop && (
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-900">
+          {profile.header_kop}
+        </div>
+      )}
+      <div className="text-[13px] font-medium uppercase leading-tight text-slate-950">
+        {profile.nama_sekolah}
+      </div>
+      {profile.alamat_singkat && (
+        <div className="mt-0.5 whitespace-pre-line text-[11px] leading-snug text-slate-900">
+          {profile.alamat_singkat}
+        </div>
+      )}
+      {profile.telepon && (
+        <div className="text-[11px] leading-snug text-slate-900">Telp. {profile.telepon}</div>
+      )}
+
+      <div className="mt-2 border-t-[1.5px] border-slate-700" />
+      <div className="py-1.5 text-[12.5px] font-medium text-slate-950">{title}</div>
+      <div className="mb-2 border-t-[1.5px] border-slate-700" />
+    </div>
+  );
+}
+
+function ReceiptDetailFooter({
+  kasir,
+  tanggal,
+  showFooter,
+  footerText,
+}: {
+  kasir: string;
+  tanggal: string;
+  showFooter: boolean;
+  footerText?: string;
+}) {
+  return (
+    <>
+      <div className="mt-2.5 flex items-start justify-between text-[11.5px]">
+        <div className="min-w-[116px] pl-1">
+          <div className="pl-3">Petugas</div>
+          <div className="h-11" />
+          <div>{kasir}</div>
+        </div>
+      </div>
+
+      <div className="mt-1.5 text-right text-[11.5px] text-slate-900">
+        {formatTanggalPanjang(tanggal)}
+      </div>
+
+      {showFooter && footerText && (
+        <div className="mt-2 border-t border-dashed border-slate-400 pt-1.5 text-center text-[9.5px] text-slate-600">
+          {footerText}
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
- * Layout Kwitansi Thermal 80mm disamakan dengan template repository asli
- * (admin/cetak_kwitansi_hari.php + admin/rule_paper.css):
- * - Logo yayasan + Nama satuan pendidikan + Alamat + Telp
- * - Garis tegas ganda + "Bukti Pembayaran"
- * - Tabel identitas (NIS, Nama, Kelas)
- * - Tabel 3 kolom: Jenis | Ket. (SPP dikelompokkan bernomor + T.A.) | Nominal (Rp. x,00)
- * - Baris Total
- * - Tanda tangan Petugas di kiri bawah + Hari, Tanggal di kanan bawah
+ * Layout Kwitansi Thermal 80mm dengan 3 varian:
+ * 1. Detail SPP tunggal (1 item SPP) -> "Bukti Pembayaran SPP" (sesuai bayar_spp)
+ * 2. Detail Non-SPP tunggal (1 item selain SPP) -> "Bukti Pembayaran" (sesuai bayar_lain)
+ * 3. Gabungan / Harian (multi-item) -> Tabel 3 kolom Jenis | Ket. | Nominal + Total
  */
 export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
   const logoSrc = resolveLogoUrl(profile.logo_url);
@@ -34,47 +146,178 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
   const otherItems = receipt.items.filter((i) => !i.label.toUpperCase().startsWith('SPP '));
   const sppTotal = sppItems.reduce((sum, i) => sum + i.nominal, 0);
 
+  const isSingleSpp = receipt.items.length === 1 && sppItems.length === 1;
+  const isSingleOther = receipt.items.length === 1 && otherItems.length === 1;
+
+  const paperStyle = {
+    fontFamily: 'Arial, "Plus Jakarta Sans", sans-serif',
+    fontSize: `${thermal.font_size_px}px`,
+    width: `${contentWidthMm}mm`,
+    maxWidth: `${contentWidthMm}mm`,
+  };
+
+  if (isSingleSpp) {
+    const item = sppItems[0];
+    const bulanLabel = item.label.replace(/^SPP\s+/i, '').trim() || '-';
+    return (
+      <div
+        className="print-thermal-80 mx-auto bg-white px-3.5 py-4 text-slate-950"
+        style={paperStyle}
+      >
+        <ReceiptHeader
+          profile={profile}
+          logoSrc={logoSrc}
+          showLogo={thermal.show_logo}
+          title="Bukti Pembayaran SPP"
+        />
+
+        <table className="w-full text-[11.5px] leading-snug text-slate-950">
+          <tbody>
+            <tr>
+              <td className="w-[62px] py-0.5 align-top">NIS</td>
+              <td className="w-[10px] py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top tabular-nums">{receipt.nis}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 align-top">Nama</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top uppercase">{receipt.nama_siswa}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 align-top">Kelas</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">
+                {formatSppKelasLabel(receipt.jenjang, receipt.kelas, receipt.semester)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div className="my-2 border-t border-dashed border-slate-800" />
+
+        <div className="flex items-start justify-between gap-2 text-[11.5px] leading-snug text-slate-950">
+          <table className="border-collapse">
+            <tbody>
+              <tr>
+                <td className="w-[62px] py-0.5 align-top">Bulan</td>
+                <td className="w-[10px] py-0.5 align-top">:</td>
+                <td className="py-0.5 align-top">{bulanLabel}</td>
+              </tr>
+              <tr>
+                <td className="py-0.5 align-top">TA.</td>
+                <td className="py-0.5 align-top">:</td>
+                <td className="py-0.5 align-top tabular-nums whitespace-nowrap">
+                  {formatTahunAjaranSpaced(receipt.tahun_ajaran)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div className="shrink-0 text-right">
+            <div className="py-0.5 text-center">Nominal</div>
+            <div className="py-0.5 font-bold tabular-nums whitespace-nowrap">
+              {formatRupiahDesimalCompact(item.nominal)}
+            </div>
+          </div>
+        </div>
+
+        <div className="my-2 border-t border-dashed border-slate-800" />
+
+        <ReceiptDetailFooter
+          kasir={receipt.kasir}
+          tanggal={receipt.tanggal}
+          showFooter={thermal.show_footer}
+          footerText={profile.footer_kwitansi}
+        />
+      </div>
+    );
+  }
+
+  if (isSingleOther) {
+    const item = otherItems[0];
+    return (
+      <div
+        className="print-thermal-80 mx-auto bg-white px-3.5 py-4 text-slate-950"
+        style={paperStyle}
+      >
+        <ReceiptHeader
+          profile={profile}
+          logoSrc={logoSrc}
+          showLogo={thermal.show_logo}
+          title="Bukti Pembayaran"
+        />
+
+        <table className="w-full text-[11.5px] leading-snug text-slate-950">
+          <tbody>
+            <tr>
+              <td className="w-[68px] py-0.5 align-top">NIS</td>
+              <td className="w-[10px] py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="tabular-nums">{receipt.nis}</span>
+                  {receipt.kelas && receipt.kelas !== '-' && (
+                    <span className="shrink-0 font-bold whitespace-nowrap">
+                      ( {receipt.kelas} )
+                    </span>
+                  )}
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td className="py-0.5 align-top">Nama</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top uppercase">{receipt.nama_siswa}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div className="my-2 border-t border-dashed border-slate-800" />
+
+        <table className="w-full text-[11.5px] leading-snug text-slate-950">
+          <tbody>
+            <tr>
+              <td className="w-[68px] py-0.5 align-top whitespace-nowrap">Jenis Bayar</td>
+              <td className="w-[10px] py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">{item.label}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 align-top">Ket.</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top">{item.keterangan || '-'}</td>
+            </tr>
+            <tr>
+              <td className="py-0.5 align-top">Nominal</td>
+              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top font-bold tabular-nums whitespace-nowrap">
+                {formatRupiahDesimal(item.nominal)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div className="my-2 border-t border-dashed border-slate-800" />
+
+        <ReceiptDetailFooter
+          kasir={receipt.kasir}
+          tanggal={receipt.tanggal}
+          showFooter={thermal.show_footer}
+          footerText={profile.footer_kwitansi}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       className="print-thermal-80 mx-auto bg-white px-3.5 py-4 text-slate-950"
-      style={{
-        fontFamily: 'Arial, "Plus Jakarta Sans", sans-serif',
-        fontSize: `${thermal.font_size_px}px`,
-        width: `${contentWidthMm}mm`,
-        maxWidth: `${contentWidthMm}mm`,
-      }}
+      style={paperStyle}
     >
-      {/* Header Yayasan + Logo */}
-      <div className="text-center">
-        {thermal.show_logo && (
-          <img
-            src={logoSrc}
-            alt={profile.nama_sekolah}
-            referrerPolicy="no-referrer"
-            className="thermal-logo mx-auto mb-1.5 h-10 w-10 object-contain"
-          />
-        )}
-        {profile.header_kop && (
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-900">
-            {profile.header_kop}
-          </div>
-        )}
-        <div className="text-[12.5px] font-bold uppercase leading-tight text-slate-950">
-          {profile.nama_sekolah}
-        </div>
-        {profile.alamat_singkat && (
-          <div className="mt-0.5 text-[11px] leading-snug text-slate-800">
-            {profile.alamat_singkat}
-          </div>
-        )}
-        {profile.telepon && (
-          <div className="text-[11px] leading-snug text-slate-800">Telp. {profile.telepon}</div>
-        )}
-
-        <div className="mt-2 border-t-2 border-slate-900" />
-        <div className="py-1 text-[12px] font-semibold text-slate-950">Bukti Pembayaran</div>
-        <div className="mb-2 border-t-2 border-slate-900" />
-      </div>
+      <ReceiptHeader
+        profile={profile}
+        logoSrc={logoSrc}
+        showLogo={thermal.show_logo}
+        title="Bukti Pembayaran"
+      />
 
       {/* Identitas Siswa */}
       <table className="w-full text-[11.5px] leading-snug text-slate-900">

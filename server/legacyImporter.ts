@@ -954,19 +954,144 @@ function pickStr(row: Map<string, string | number | null>, keys: string[]): stri
   return '';
 }
 
+function parseLegacyNumber(v: string | number | null | undefined): number | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v) : null;
+  const raw = String(v).trim();
+  if (!raw || raw.toLowerCase() === 'null') return null;
+
+  // Strip currency markers and whitespace, keep digits, sign, dot, comma.
+  let s = raw.replace(/rp\.?|idr|\s+/gi, '').replace(/[^\d.,-]/g, '');
+  if (!s || s === '-') return null;
+
+  const hasDot = s.includes('.');
+  const hasComma = s.includes(',');
+
+  if (hasDot && hasComma) {
+    // Whichever separator appears last is treated as decimal separator.
+    const lastDot = s.lastIndexOf('.');
+    const lastComma = s.lastIndexOf(',');
+    if (lastComma > lastDot) {
+      // Indonesian style: 1.250.000,00
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      // US/SQL style: 1,250,000.00
+      s = s.replace(/,/g, '');
+    }
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.round(n) : null;
+  }
+
+  if (hasDot) {
+    // Single dot with 1-2 trailing digits (e.g. 195000.00 or 500.5) => SQL decimal.
+    if (/^-?\d+\.\d{1,2}$/.test(s)) {
+      const n = Number(s);
+      return Number.isFinite(n) ? Math.round(n) : null;
+    }
+    // Otherwise thousands separator (e.g. 195.000 or 1.250.000).
+    s = s.replace(/\./g, '');
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.round(n) : null;
+  }
+
+  if (hasComma) {
+    // Single comma with 1-2 trailing digits (e.g. 195000,00) => decimal.
+    if (/^-?\d+,\d{1,2}$/.test(s)) {
+      const n = Number(s.replace(',', '.'));
+      return Number.isFinite(n) ? Math.round(n) : null;
+    }
+    // Otherwise thousands separator (e.g. 195,000).
+    s = s.replace(/,/g, '');
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.round(n) : null;
+  }
+
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
 function pickNum(row: Map<string, string | number | null>, keys: string[], fallback = 0): number {
   for (const k of keys) {
-    const v = row.get(k);
-    if (v !== undefined && v !== null) {
-      if (typeof v === 'number' && Number.isFinite(v)) return Math.round(v);
-      const cleaned = String(v).replace(/[^\d-]/g, '');
-      if (cleaned) {
-        const n = Number(cleaned);
-        if (Number.isFinite(n)) return Math.round(n);
-      }
-    }
+    const parsed = parseLegacyNumber(row.get(k));
+    if (parsed !== null) return parsed;
   }
   return fallback;
+}
+
+const KAS_NOMINAL_KEYS = [
+  'nominal',
+  'jumlah',
+  'jml',
+  'jlh',
+  'nilai',
+  'biaya',
+  'nominal_masuk',
+  'nominal_keluar',
+  'jml_masuk',
+  'jml_keluar',
+  'jumlah_masuk',
+  'jumlah_keluar',
+  'jumlah_uang',
+  'jml_uang',
+  'uang',
+  'uang_masuk',
+  'uang_keluar',
+  'besar',
+  'besaran',
+  'harga',
+  'total',
+  'total_bayar',
+  'total_masuk',
+  'total_keluar',
+  'tot',
+  'sub_total',
+  'subtotal',
+  'kredit',
+  'debet',
+  'debit',
+  'masuk',
+  'keluar',
+  'rp',
+  'rupiah',
+  'nom',
+  'nilai_transaksi',
+  'biaya_keluar',
+  'biaya_masuk',
+  'amount',
+  'bayar',
+  'tarif',
+  'dana',
+  'anggaran',
+  'stor',
+  'setor',
+];
+
+const KAS_NON_AMOUNT_KEY_RE =
+  /^(?:id|tgl|tanggal|date|waktu|time|ket|keterangan|uraian|desk|nama|jenis|jns|kd|kode|no|user|petugas|created|updated|status|th|tahun|bulan|bln|kat|kategori|pos|nip|nis|nik|hp|telp|flag|tipe|type)/i;
+const KAS_AMOUNT_HINT_RE =
+  /(?:nom|jml|jlh|juml|uang|biaya|harga|total|tot\b|nilai|kredit|debet|debit|masuk|keluar|bayar|tarif|rupiah|^rp$|besar|subtotal|sub_total|amount|dana|anggaran|stor|setor)/i;
+
+function pickKasNominal(
+  row: Map<string, string | number | null>,
+  preferredKey?: string
+): { value: number; key: string | null } {
+  if (preferredKey) {
+    const parsed = parseLegacyNumber(row.get(preferredKey));
+    if (parsed !== null && parsed > 0) return { value: parsed, key: preferredKey };
+  }
+  for (const k of KAS_NOMINAL_KEYS) {
+    if (!row.has(k)) continue;
+    const parsed = parseLegacyNumber(row.get(k));
+    if (parsed !== null && parsed > 0) return { value: parsed, key: k };
+  }
+  // Smart fallback: inspect unknown column names that look like money/amount fields.
+  for (const [k, v] of row.entries()) {
+    if (KAS_NON_AMOUNT_KEY_RE.test(k)) continue;
+    if (!KAS_AMOUNT_HINT_RE.test(k)) continue;
+    const parsed = parseLegacyNumber(v);
+    if (parsed !== null && parsed > 0) return { value: parsed, key: k };
+  }
+  return { value: 0, key: null };
 }
 
 function tryParseDate(raw: string): string | null {
@@ -1961,18 +2086,103 @@ export async function normalizeAndImportTables(
         pendingKasById.clear();
       };
       const defaultKode = kasTarget === 'pemasukan' ? 'LL' : 'PU';
+      const jenisKeys = [
+        'id_jenis',
+        'jenis',
+        'jenis_masuk',
+        'jenis_keluar',
+        'jns_masuk',
+        'jns_keluar',
+        'jns',
+        'kode_jenis',
+        'kd_jenis',
+        'kd_masuk',
+        'kd_keluar',
+        'kode_masuk',
+        'kode_keluar',
+        'kategori',
+        'id_kategori',
+        'kategori_id',
+        'kd_kat',
+        'kode_kat',
+        'id_pos',
+        'pos',
+        'kode',
+      ];
+      const dateKeys = [
+        'tanggal',
+        'tgl',
+        'tgl_masuk',
+        'tgl_keluar',
+        'tgl_transaksi',
+        'tgl_trx',
+        'tgl_input',
+        'tgl_bayar',
+        'tgl_catatan',
+        'tglupdate',
+        'tgl_update',
+        'date',
+        'waktu',
+        'created_at',
+        'timestamp',
+      ];
+      const ketKeys = [
+        'keterangan',
+        'ket',
+        'ket_masuk',
+        'ket_keluar',
+        'ket_transaksi',
+        'uraian',
+        'deskripsi',
+        'catatan',
+        'rincian',
+        'perihal',
+        'keperluan',
+        'memo',
+        'detail',
+        'nama',
+        'nama_transaksi',
+        'nama_masuk',
+        'nama_keluar',
+        'berita',
+        'note',
+        'judul',
+        'item',
+      ];
+      const rawIdKeys = [
+        'id',
+        'id_pemasukan',
+        'id_pengeluaran',
+        'id_masuk',
+        'id_keluar',
+        'id_kas',
+        'id_trx',
+        'id_transaksi',
+        'no_bukti',
+        'no_kwitansi',
+        'no_trx',
+        'kode_transaksi',
+        'no',
+      ];
+      let preferredNominalKey: string | undefined;
+      const usedNominalCols = new Set<string>();
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
-        const nominal = pickNum(r, ['nominal', 'jumlah', 'nilai', 'biaya'], 0);
+        const pickedNom = pickKasNominal(r, preferredNominalKey);
+        const nominal = pickedNom.value;
+        if (pickedNom.key) {
+          usedNominalCols.add(pickedNom.key);
+          if (!preferredNominalKey) preferredNominalKey = pickedNom.key;
+        }
         if (nominal <= 0) {
           summary.skipped++;
         } else {
-          const idJenis = (pickStr(r, ['id_jenis', 'jenis', 'kode', 'kategori', 'kd_jenis']) || defaultKode)
+          const idJenis = (pickStr(r, jenisKeys) || defaultKode)
             .toUpperCase()
             .slice(0, 10);
-          const tanggal = pickDate(r, ['tanggal', 'tgl', 'tgl_transaksi', 'tglupdate', 'tgl_update', 'created_at']);
-          const keterangan = pickStr(r, ['keterangan', 'ket', 'uraian', 'deskripsi', 'catatan']) || idJenis;
-          const rawId = pickStr(r, ['id', 'id_pemasukan', 'id_pengeluaran', 'id_kas', 'no']);
+          const tanggal = pickDate(r, dateKeys);
+          const keterangan = pickStr(r, ketKeys) || idJenis;
+          const rawId = pickStr(r, rawIdKeys);
           const id = stableId(item.target === 'pemasukan' ? 'in' : 'out', `${item.name}|${rawId || rIdx}|${tanggal}|${nominal}|${keterangan}`);
           const rec: KasEntry = {
             id,
@@ -2030,7 +2240,20 @@ export async function normalizeAndImportTables(
       }
       flushKasBatch();
       doneRows = tableStartDoneRows + rows.length;
+      if (usedNominalCols.size > 0 && !(usedNominalCols.size === 1 && usedNominalCols.has('nominal'))) {
+        addAdj(`Kolom nominal diambil dari "${[...usedNominalCols].join(', ')}"`);
+      }
       addAdj('Menambahkan UUID unik, updated_at, dan penanda soft-delete');
+      if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
+        const sampleCols = [...rows[0].keys()].slice(0, 15).join(', ');
+        const sampleVals = [...rows[0].entries()]
+          .slice(0, 8)
+          .map(([k, v]) => `${k}=${String(v ?? '').slice(0, 24)}`)
+          .join(', ');
+        warnings.push(
+          `Tabel "${item.name}": 0 ${item.target} lolos impor (kolom nominal tidak ditemukan atau <= 0). Kolom sumber: [${sampleCols}]. Contoh baris 1: {${sampleVals}}.`
+        );
+      }
     } else if (item.target === 'school_profile') {
       const first = rows[0];
       if (!first) {

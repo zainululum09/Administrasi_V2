@@ -7035,19 +7035,120 @@ function pickStr(row, keys) {
   }
   return "";
 }
+function parseLegacyNumber(v) {
+  if (v === void 0 || v === null) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? Math.round(v) : null;
+  const raw = String(v).trim();
+  if (!raw || raw.toLowerCase() === "null") return null;
+  let s = raw.replace(/rp\.?|idr|\s+/gi, "").replace(/[^\d.,-]/g, "");
+  if (!s || s === "-") return null;
+  const hasDot = s.includes(".");
+  const hasComma = s.includes(",");
+  if (hasDot && hasComma) {
+    const lastDot = s.lastIndexOf(".");
+    const lastComma = s.lastIndexOf(",");
+    if (lastComma > lastDot) {
+      s = s.replace(/\./g, "").replace(",", ".");
+    } else {
+      s = s.replace(/,/g, "");
+    }
+    const n2 = Number(s);
+    return Number.isFinite(n2) ? Math.round(n2) : null;
+  }
+  if (hasDot) {
+    if (/^-?\d+\.\d{1,2}$/.test(s)) {
+      const n3 = Number(s);
+      return Number.isFinite(n3) ? Math.round(n3) : null;
+    }
+    s = s.replace(/\./g, "");
+    const n2 = Number(s);
+    return Number.isFinite(n2) ? Math.round(n2) : null;
+  }
+  if (hasComma) {
+    if (/^-?\d+,\d{1,2}$/.test(s)) {
+      const n3 = Number(s.replace(",", "."));
+      return Number.isFinite(n3) ? Math.round(n3) : null;
+    }
+    s = s.replace(/,/g, "");
+    const n2 = Number(s);
+    return Number.isFinite(n2) ? Math.round(n2) : null;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
 function pickNum(row, keys, fallback = 0) {
   for (const k of keys) {
-    const v = row.get(k);
-    if (v !== void 0 && v !== null) {
-      if (typeof v === "number" && Number.isFinite(v)) return Math.round(v);
-      const cleaned = String(v).replace(/[^\d-]/g, "");
-      if (cleaned) {
-        const n = Number(cleaned);
-        if (Number.isFinite(n)) return Math.round(n);
-      }
-    }
+    const parsed = parseLegacyNumber(row.get(k));
+    if (parsed !== null) return parsed;
   }
   return fallback;
+}
+var KAS_NOMINAL_KEYS = [
+  "nominal",
+  "jumlah",
+  "jml",
+  "jlh",
+  "nilai",
+  "biaya",
+  "nominal_masuk",
+  "nominal_keluar",
+  "jml_masuk",
+  "jml_keluar",
+  "jumlah_masuk",
+  "jumlah_keluar",
+  "jumlah_uang",
+  "jml_uang",
+  "uang",
+  "uang_masuk",
+  "uang_keluar",
+  "besar",
+  "besaran",
+  "harga",
+  "total",
+  "total_bayar",
+  "total_masuk",
+  "total_keluar",
+  "tot",
+  "sub_total",
+  "subtotal",
+  "kredit",
+  "debet",
+  "debit",
+  "masuk",
+  "keluar",
+  "rp",
+  "rupiah",
+  "nom",
+  "nilai_transaksi",
+  "biaya_keluar",
+  "biaya_masuk",
+  "amount",
+  "bayar",
+  "tarif",
+  "dana",
+  "anggaran",
+  "stor",
+  "setor"
+];
+var KAS_NON_AMOUNT_KEY_RE = /^(?:id|tgl|tanggal|date|waktu|time|ket|keterangan|uraian|desk|nama|jenis|jns|kd|kode|no|user|petugas|created|updated|status|th|tahun|bulan|bln|kat|kategori|pos|nip|nis|nik|hp|telp|flag|tipe|type)/i;
+var KAS_AMOUNT_HINT_RE = /(?:nom|jml|jlh|juml|uang|biaya|harga|total|tot\b|nilai|kredit|debet|debit|masuk|keluar|bayar|tarif|rupiah|^rp$|besar|subtotal|sub_total|amount|dana|anggaran|stor|setor)/i;
+function pickKasNominal(row, preferredKey) {
+  if (preferredKey) {
+    const parsed = parseLegacyNumber(row.get(preferredKey));
+    if (parsed !== null && parsed > 0) return { value: parsed, key: preferredKey };
+  }
+  for (const k of KAS_NOMINAL_KEYS) {
+    if (!row.has(k)) continue;
+    const parsed = parseLegacyNumber(row.get(k));
+    if (parsed !== null && parsed > 0) return { value: parsed, key: k };
+  }
+  for (const [k, v] of row.entries()) {
+    if (KAS_NON_AMOUNT_KEY_RE.test(k)) continue;
+    if (!KAS_AMOUNT_HINT_RE.test(k)) continue;
+    const parsed = parseLegacyNumber(v);
+    if (parsed !== null && parsed > 0) return { value: parsed, key: k };
+  }
+  return { value: 0, key: null };
 }
 function tryParseDate(raw) {
   const s = raw.trim();
@@ -7894,16 +7995,101 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
         pendingKasById.clear();
       };
       const defaultKode = kasTarget === "pemasukan" ? "LL" : "PU";
+      const jenisKeys = [
+        "id_jenis",
+        "jenis",
+        "jenis_masuk",
+        "jenis_keluar",
+        "jns_masuk",
+        "jns_keluar",
+        "jns",
+        "kode_jenis",
+        "kd_jenis",
+        "kd_masuk",
+        "kd_keluar",
+        "kode_masuk",
+        "kode_keluar",
+        "kategori",
+        "id_kategori",
+        "kategori_id",
+        "kd_kat",
+        "kode_kat",
+        "id_pos",
+        "pos",
+        "kode"
+      ];
+      const dateKeys = [
+        "tanggal",
+        "tgl",
+        "tgl_masuk",
+        "tgl_keluar",
+        "tgl_transaksi",
+        "tgl_trx",
+        "tgl_input",
+        "tgl_bayar",
+        "tgl_catatan",
+        "tglupdate",
+        "tgl_update",
+        "date",
+        "waktu",
+        "created_at",
+        "timestamp"
+      ];
+      const ketKeys = [
+        "keterangan",
+        "ket",
+        "ket_masuk",
+        "ket_keluar",
+        "ket_transaksi",
+        "uraian",
+        "deskripsi",
+        "catatan",
+        "rincian",
+        "perihal",
+        "keperluan",
+        "memo",
+        "detail",
+        "nama",
+        "nama_transaksi",
+        "nama_masuk",
+        "nama_keluar",
+        "berita",
+        "note",
+        "judul",
+        "item"
+      ];
+      const rawIdKeys = [
+        "id",
+        "id_pemasukan",
+        "id_pengeluaran",
+        "id_masuk",
+        "id_keluar",
+        "id_kas",
+        "id_trx",
+        "id_transaksi",
+        "no_bukti",
+        "no_kwitansi",
+        "no_trx",
+        "kode_transaksi",
+        "no"
+      ];
+      let preferredNominalKey;
+      const usedNominalCols = /* @__PURE__ */ new Set();
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
-        const nominal = pickNum(r, ["nominal", "jumlah", "nilai", "biaya"], 0);
+        const pickedNom = pickKasNominal(r, preferredNominalKey);
+        const nominal = pickedNom.value;
+        if (pickedNom.key) {
+          usedNominalCols.add(pickedNom.key);
+          if (!preferredNominalKey) preferredNominalKey = pickedNom.key;
+        }
         if (nominal <= 0) {
           summary.skipped++;
         } else {
-          const idJenis = (pickStr(r, ["id_jenis", "jenis", "kode", "kategori", "kd_jenis"]) || defaultKode).toUpperCase().slice(0, 10);
-          const tanggal = pickDate(r, ["tanggal", "tgl", "tgl_transaksi", "tglupdate", "tgl_update", "created_at"]);
-          const keterangan = pickStr(r, ["keterangan", "ket", "uraian", "deskripsi", "catatan"]) || idJenis;
-          const rawId = pickStr(r, ["id", "id_pemasukan", "id_pengeluaran", "id_kas", "no"]);
+          const idJenis = (pickStr(r, jenisKeys) || defaultKode).toUpperCase().slice(0, 10);
+          const tanggal = pickDate(r, dateKeys);
+          const keterangan = pickStr(r, ketKeys) || idJenis;
+          const rawId = pickStr(r, rawIdKeys);
           const id = stableId(item.target === "pemasukan" ? "in" : "out", `${item.name}|${rawId || rIdx}|${tanggal}|${nominal}|${keterangan}`);
           const rec = {
             id,
@@ -7956,7 +8142,17 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
       }
       flushKasBatch();
       doneRows = tableStartDoneRows + rows.length;
+      if (usedNominalCols.size > 0 && !(usedNominalCols.size === 1 && usedNominalCols.has("nominal"))) {
+        addAdj(`Kolom nominal diambil dari "${[...usedNominalCols].join(", ")}"`);
+      }
       addAdj("Menambahkan UUID unik, updated_at, dan penanda soft-delete");
+      if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
+        const sampleCols = [...rows[0].keys()].slice(0, 15).join(", ");
+        const sampleVals = [...rows[0].entries()].slice(0, 8).map(([k, v]) => `${k}=${String(v ?? "").slice(0, 24)}`).join(", ");
+        warnings.push(
+          `Tabel "${item.name}": 0 ${item.target} lolos impor (kolom nominal tidak ditemukan atau <= 0). Kolom sumber: [${sampleCols}]. Contoh baris 1: {${sampleVals}}.`
+        );
+      }
     } else if (item.target === "school_profile") {
       const first = rows[0];
       if (!first) {

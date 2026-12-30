@@ -172,6 +172,18 @@ export function formatHariTanggal(dateStr: string | null | undefined): string {
   });
 }
 
+export function formatTanggalPanjang(dateStr: string | null | undefined): string {
+  if (!dateStr) return '-';
+  const clean = dateStr.slice(0, 10);
+  const d = new Date(`${clean}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
 export function resolvePrintSettings(settings?: PrintSettings | null): PrintSettings {
   return {
     thermal: {
