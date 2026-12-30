@@ -56,11 +56,13 @@ function ReceiptHeader({
   logoSrc,
   showLogo,
   title,
+  kodeTransaksi,
 }: {
   profile: SchoolProfile;
   logoSrc: string;
   showLogo: boolean;
   title: string;
+  kodeTransaksi: string;
 }) {
   return (
     <div className="text-center">
@@ -77,7 +79,7 @@ function ReceiptHeader({
           {profile.header_kop}
         </div>
       )}
-      <div className="text-[13px] font-medium uppercase leading-tight text-slate-950">
+      <div className="text-[13px] font-bold uppercase leading-tight text-slate-950">
         {profile.nama_sekolah}
       </div>
       {profile.alamat_singkat && (
@@ -89,9 +91,16 @@ function ReceiptHeader({
         <div className="text-[11px] leading-snug text-slate-900">Telp. {profile.telepon}</div>
       )}
 
-      <div className="mt-2 border-t-[1.5px] border-slate-700" />
-      <div className="py-1.5 text-[12.5px] font-medium text-slate-950">{title}</div>
-      <div className="mb-2 border-t-[1.5px] border-slate-700" />
+      <div className="mt-2 border-t-2 border-slate-900" />
+      <div className="py-1">
+        <div className="text-[12.5px] font-semibold leading-tight text-slate-950">{title}</div>
+        {kodeTransaksi && (
+          <div className="mt-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-slate-800">
+            {kodeTransaksi}
+          </div>
+        )}
+      </div>
+      <div className="mb-2 border-t-2 border-slate-900" />
     </div>
   );
 }
@@ -113,7 +122,7 @@ function ReceiptDetailFooter({
         <div className="min-w-[116px] pl-1">
           <div className="pl-3">Petugas</div>
           <div className="h-11" />
-          <div>{kasir}</div>
+          <div className="font-semibold">{kasir}</div>
         </div>
       </div>
 
@@ -169,24 +178,25 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
           logoSrc={logoSrc}
           showLogo={thermal.show_logo}
           title="Bukti Pembayaran SPP"
+          kodeTransaksi={receipt.kode_transaksi}
         />
 
         <table className="w-full text-[11.5px] leading-snug text-slate-950">
           <tbody>
             <tr>
-              <td className="w-[62px] py-0.5 align-top">NIS</td>
-              <td className="w-[10px] py-0.5 align-top">:</td>
-              <td className="py-0.5 align-top tabular-nums">{receipt.nis}</td>
+              <td className="w-[62px] py-0.5 align-top font-semibold">NIS</td>
+              <td className="w-[10px] py-0.5 align-top font-bold">:</td>
+              <td className="py-0.5 align-top font-semibold tabular-nums">{receipt.nis}</td>
             </tr>
             <tr>
-              <td className="py-0.5 align-top">Nama</td>
-              <td className="py-0.5 align-top">:</td>
-              <td className="py-0.5 align-top uppercase">{receipt.nama_siswa}</td>
+              <td className="py-0.5 align-top font-semibold">Nama</td>
+              <td className="py-0.5 align-top font-bold">:</td>
+              <td className="py-0.5 align-top font-semibold uppercase">{receipt.nama_siswa}</td>
             </tr>
             <tr>
-              <td className="py-0.5 align-top">Kelas</td>
-              <td className="py-0.5 align-top">:</td>
-              <td className="py-0.5 align-top">
+              <td className="py-0.5 align-top font-semibold">Kelas</td>
+              <td className="py-0.5 align-top font-bold">:</td>
+              <td className="py-0.5 align-top font-semibold">
                 {formatSppKelasLabel(receipt.jenjang, receipt.kelas, receipt.semester)}
               </td>
             </tr>
@@ -200,12 +210,12 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
             <tbody>
               <tr>
                 <td className="w-[62px] py-0.5 align-top">Bulan</td>
-                <td className="w-[10px] py-0.5 align-top">:</td>
+                <td className="w-[10px] py-0.5 align-top font-bold">:</td>
                 <td className="py-0.5 align-top">{bulanLabel}</td>
               </tr>
               <tr>
                 <td className="py-0.5 align-top">TA.</td>
-                <td className="py-0.5 align-top">:</td>
+                <td className="py-0.5 align-top font-bold">:</td>
                 <td className="py-0.5 align-top tabular-nums whitespace-nowrap">
                   {formatTahunAjaranSpaced(receipt.tahun_ajaran)}
                 </td>
@@ -245,16 +255,17 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
           logoSrc={logoSrc}
           showLogo={thermal.show_logo}
           title="Bukti Pembayaran"
+          kodeTransaksi={receipt.kode_transaksi}
         />
 
         <table className="w-full text-[11.5px] leading-snug text-slate-950">
           <tbody>
             <tr>
-              <td className="w-[68px] py-0.5 align-top">NIS</td>
-              <td className="w-[10px] py-0.5 align-top">:</td>
+              <td className="w-[68px] py-0.5 align-top font-semibold">NIS</td>
+              <td className="w-[10px] py-0.5 align-top font-bold">:</td>
               <td className="py-0.5 align-top">
                 <div className="flex items-start justify-between gap-2">
-                  <span className="tabular-nums">{receipt.nis}</span>
+                  <span className="font-semibold tabular-nums">{receipt.nis}</span>
                   {receipt.kelas && receipt.kelas !== '-' && (
                     <span className="shrink-0 font-bold whitespace-nowrap">
                       ( {receipt.kelas} )
@@ -264,9 +275,9 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
               </td>
             </tr>
             <tr>
-              <td className="py-0.5 align-top">Nama</td>
-              <td className="py-0.5 align-top">:</td>
-              <td className="py-0.5 align-top uppercase">{receipt.nama_siswa}</td>
+              <td className="py-0.5 align-top font-semibold">Nama</td>
+              <td className="py-0.5 align-top font-bold">:</td>
+              <td className="py-0.5 align-top font-semibold uppercase">{receipt.nama_siswa}</td>
             </tr>
           </tbody>
         </table>
@@ -277,17 +288,17 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
           <tbody>
             <tr>
               <td className="w-[68px] py-0.5 align-top whitespace-nowrap">Jenis Bayar</td>
-              <td className="w-[10px] py-0.5 align-top">:</td>
+              <td className="w-[10px] py-0.5 align-top font-bold">:</td>
               <td className="py-0.5 align-top">{item.label}</td>
             </tr>
             <tr>
               <td className="py-0.5 align-top">Ket.</td>
-              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top font-bold">:</td>
               <td className="py-0.5 align-top">{item.keterangan || '-'}</td>
             </tr>
             <tr>
               <td className="py-0.5 align-top">Nominal</td>
-              <td className="py-0.5 align-top">:</td>
+              <td className="py-0.5 align-top font-bold">:</td>
               <td className="py-0.5 align-top font-bold tabular-nums whitespace-nowrap">
                 {formatRupiahDesimal(item.nominal)}
               </td>
@@ -317,38 +328,32 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
         logoSrc={logoSrc}
         showLogo={thermal.show_logo}
         title="Bukti Pembayaran"
+        kodeTransaksi={receipt.kode_transaksi}
       />
 
       {/* Identitas Siswa */}
       <table className="w-full text-[11.5px] leading-snug text-slate-900">
         <tbody>
           <tr>
-            <td className="w-[50px] align-top py-0.5">NIS</td>
+            <td className="w-[50px] align-top py-0.5 font-semibold">NIS</td>
             <td className="w-[10px] align-top py-0.5 font-bold">:</td>
-            <td className="align-top py-0.5 font-mono tabular-nums">{receipt.nis}</td>
+            <td className="align-top py-0.5 font-mono font-semibold tabular-nums">{receipt.nis}</td>
           </tr>
           <tr>
-            <td className="align-top py-0.5">Nama</td>
+            <td className="align-top py-0.5 font-semibold">Nama</td>
             <td className="align-top py-0.5 font-bold">:</td>
-            <td className="align-top py-0.5 font-semibold">{receipt.nama_siswa}</td>
+            <td className="align-top py-0.5 font-semibold uppercase">{receipt.nama_siswa}</td>
           </tr>
           <tr>
-            <td className="align-top py-0.5">Kelas</td>
+            <td className="align-top py-0.5 font-semibold">Kelas</td>
             <td className="align-top py-0.5 font-bold">:</td>
             <td className="align-top py-0.5">
               <div className="flex items-start justify-between gap-2">
-                <span>{receipt.jenjang}</span>
-                <span className="shrink-0 text-right font-semibold whitespace-nowrap">
+                <span className="font-semibold">{receipt.jenjang}</span>
+                <span className="shrink-0 text-right font-bold whitespace-nowrap">
                   {receipt.semester ? `${receipt.semester} ` : ''}({receipt.kelas})
                 </span>
               </div>
-            </td>
-          </tr>
-          <tr>
-            <td className="align-top py-0.5">Struk</td>
-            <td className="align-top py-0.5 font-bold">:</td>
-            <td className="align-top py-0.5 font-mono text-[10.5px] tabular-nums">
-              {receipt.kode_transaksi}
             </td>
           </tr>
         </tbody>
