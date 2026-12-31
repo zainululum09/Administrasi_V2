@@ -155,9 +155,123 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
   }
 
   const kelas = String(req.query.kelas || 'ALL');
-  let students = db.siswa.filter((s) => !s.deleted_at);
-  if (kelas !== 'ALL') students = students.filter((s) => s.kelas === kelas);
-  students.sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+  const siswaByNis = new Map<string, (typeof db.siswa)[number]>();
+  for (const s of db.siswa) {
+    const prev = siswaByNis.get(s.nis);
+    if (!prev || (prev.deleted_at && !s.deleted_at)) {
+      siswaByNis.set(s.nis, s);
+    }
+  }
+
+  // Build latest kelas_siswa record per NIS for the requested TA
+  const latestHistoryByNis = new Map<string, (typeof db.kelas_siswa)[number]>();
+  for (const ks of db.kelas_siswa) {
+    if (ks.deleted_at || ks.id_tahun !== tahun) continue;
+    const prev = latestHistoryByNis.get(ks.nis);
+    const curKey = `${ks.tgl_upload || ''}|${ks.updated_at || ''}`;
+    const prevKey = prev ? `${prev.tgl_upload || ''}|${prev.updated_at || ''}` : '';
+    if (!prev || curKey >= prevKey) {
+      latestHistoryByNis.set(ks.nis, ks);
+    }
+  }
+
+  let students: Array<{
+    nis: string;
+    nama: string;
+    id_jenjang: string;
+    kelas: string;
+    spp_nominal: number;
+  }> = [];
+
+  if (kelas !== 'ALL') {
+    const memberMap = new Map<string, string>(); // nis -> id_jenjang fallback
+    for (const [nis, ks] of latestHistoryByNis.entries()) {
+      if (ks.nama_kelas === kelas) {
+        memberMap.set(nis, siswaByNis.get(nis)?.id_jenjang || '');
+      }
+    }
+    // Include students with SPP payments recorded under this TA + class
+    const historicalPays = listPembayaran({ idTahun: tahun, kelas, jenis: 'SPP' });
+    for (const p of historicalPays) {
+      if (!memberMap.has(p.nis)) {
+        memberMap.set(p.nis, p.id_jenjang || siswaByNis.get(p.nis)?.id_jenjang || '');
+      }
+    }
+
+    if (memberMap.size > 0) {
+      students = Array.from(memberMap.entries()).map(([nis, fallbackJenjang]) => {
+        const s = siswaByNis.get(nis);
+        return {
+          nis,
+          nama: s?.nama || nis,
+          id_jenjang: s?.id_jenjang || fallbackJenjang,
+          kelas,
+          spp_nominal: s?.spp_nominal || 0,
+        };
+      });
+    } else if (tahun === activeTa) {
+      // Fallback to current siswa.kelas only for active TA when no history exists yet
+      students = db.siswa
+        .filter((s) => !s.deleted_at && s.kelas === kelas)
+        .map((s) => ({
+          nis: s.nis,
+          nama: s.nama,
+          id_jenjang: s.id_jenjang,
+          kelas: s.kelas,
+          spp_nominal: s.spp_nominal,
+        }));
+    } else {
+      students = [];
+    }
+  } else {
+    const includedNis = new Set<string>();
+    const activeStudents = db.siswa.filter((s) => !s.deleted_at);
+    if (tahun === activeTa || latestHistoryByNis.size === 0) {
+      for (const s of activeStudents) {
+        includedNis.add(s.nis);
+        students.push({
+          nis: s.nis,
+          nama: s.nama,
+          id_jenjang: s.id_jenjang,
+          kelas: latestHistoryByNis.get(s.nis)?.nama_kelas || s.kelas,
+          spp_nominal: s.spp_nominal,
+        });
+      }
+    }
+    for (const [nis, ks] of latestHistoryByNis.entries()) {
+      if (includedNis.has(nis)) continue;
+      includedNis.add(nis);
+      const s = siswaByNis.get(nis);
+      students.push({
+        nis,
+        nama: s?.nama || nis,
+        id_jenjang: s?.id_jenjang || '',
+        kelas: ks.nama_kelas,
+        spp_nominal: s?.spp_nominal || 0,
+      });
+    }
+    if (tahun !== activeTa) {
+      const yearPays = listPembayaran({ idTahun: tahun, jenis: 'SPP' });
+      for (const p of yearPays) {
+        if (includedNis.has(p.nis)) continue;
+        includedNis.add(p.nis);
+        const s = siswaByNis.get(p.nis);
+        students.push({
+          nis: p.nis,
+          nama: s?.nama || p.nis,
+          id_jenjang: s?.id_jenjang || p.id_jenjang || '',
+          kelas: p.ket_kelas || s?.kelas || '',
+          spp_nominal: s?.spp_nominal || 0,
+        });
+      }
+    }
+  }
+
+  students.sort(
+    (a, b) =>
+      a.kelas.localeCompare(b.kelas, 'id', { numeric: true, sensitivity: 'base' }) ||
+      a.nama.localeCompare(b.nama, 'id', { numeric: true, sensitivity: 'base' })
+  );
 
   const payIndex = getSppMatrixByYear(tahun);
 

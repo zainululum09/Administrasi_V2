@@ -467,6 +467,7 @@ export default function App() {
   const isSuperAdmin = user.role === 'superadmin';
   const canPay = ['superadmin', 'admin', 'bendahara'].includes(user.role);
   const canEditSiswa = ['superadmin', 'admin', 'ttusaha'].includes(user.role);
+  const canCreateSiswa = ['superadmin', 'admin', 'ttusaha', 'bendahara'].includes(user.role);
   const canViewKas = ['superadmin', 'admin', 'bendahara', 'kepsek'].includes(user.role);
   const canEditKas = ['superadmin', 'admin', 'bendahara'].includes(user.role);
   const canViewLaporan = ['superadmin', 'admin', 'bendahara', 'kepsek'].includes(user.role);
@@ -735,6 +736,7 @@ export default function App() {
                 <SiswaView
                   master={master}
                   canEdit={canEditSiswa}
+                  canCreate={canCreateSiswa}
                   onSyncPendingChanged={() => void refreshSyncStatus()}
                 />
               )}

@@ -5,7 +5,10 @@ import writeXlsxFile, { type Feature, type FileContent, type Row } from 'write-e
 import { insertElementMarkupAccordingToOrderOfSiblings } from 'write-excel-file/utility';
 import {
   EMPTY_KELAS_FILTER,
+  buildJenjangCode2,
   buildSortedActiveKelasNames,
+  buildTaCode4,
+  extractTingkatKelas,
   isAlumniKelas,
   matchesSiswaQuery,
 } from '../../src/lib/siswaStatus';
@@ -395,6 +398,70 @@ router.get('/api/siswa/template/kelas', requireAuth, requireRoles('superadmin', 
   }
 });
 
+router.get(
+  '/api/siswa/next-nis',
+  requireAuth,
+  requireRoles('superadmin', 'admin', 'ttusaha', 'bendahara'),
+  (req, res) => {
+    const db = getDb();
+    const idJenjang = String(req.query.id_jenjang || '').trim();
+    const kelas = String(req.query.kelas || '').trim();
+    const tingkat = extractTingkatKelas(kelas);
+    if (!idJenjang || !tingkat) {
+      res.json({ nis: '', prefix: '', seq: 0, ta_code: '', jenjang_code: '', tingkat: '' });
+      return;
+    }
+
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active) || db.tahun_ajaran[0] || null;
+    const taCode = buildTaCode4(activeTa);
+    const jenjangCode = buildJenjangCode2(idJenjang);
+    const prefix = `${taCode}${jenjangCode}${tingkat}`;
+
+    const allNisSet = new Set(db.siswa.map((s) => s.nis.trim()));
+    let maxSeq = 0;
+
+    for (const s of db.siswa) {
+      const nisClean = String(s.nis || '').trim();
+      if (!nisClean) continue;
+
+      if (nisClean.startsWith(prefix)) {
+        const tail = nisClean.slice(prefix.length);
+        if (/^\d+$/.test(tail)) {
+          const parsedSeq = Number(tail);
+          if (Number.isFinite(parsedSeq) && parsedSeq > maxSeq) maxSeq = parsedSeq;
+          continue;
+        }
+      }
+
+      if (
+        s.id_jenjang === idJenjang &&
+        extractTingkatKelas(s.kelas) === tingkat &&
+        /^\d+$/.test(nisClean) &&
+        nisClean.length >= 6
+      ) {
+        const tail3 = Number(nisClean.slice(-3));
+        if (Number.isFinite(tail3) && tail3 > maxSeq) maxSeq = tail3;
+      }
+    }
+
+    let nextSeq = maxSeq + 1;
+    let candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
+    while (allNisSet.has(candidate)) {
+      nextSeq += 1;
+      candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
+    }
+
+    res.json({
+      nis: candidate,
+      prefix,
+      seq: nextSeq,
+      ta_code: taCode,
+      jenjang_code: jenjangCode,
+      tingkat,
+    });
+  }
+);
+
 router.get('/api/siswa/:nis', requireAuth, (req, res) => {
   const db = getDb();
   const nis = req.params.nis.trim();
@@ -421,7 +488,7 @@ router.get('/api/siswa/:nis', requireAuth, (req, res) => {
   });
 });
 
-router.post('/api/siswa', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
+router.post('/api/siswa', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha', 'bendahara'), (req, res) => {
   const parsed = siswaSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Data siswa tidak valid.' });

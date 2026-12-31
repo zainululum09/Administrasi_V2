@@ -54,7 +54,10 @@ import {
   parseRouteFromPathname,
 } from '../src/lib/router';
 import {
+  buildJenjangCode2,
   buildSortedActiveKelasNames,
+  buildTaCode4,
+  extractTingkatKelas,
   isAlumniKelas,
   isFinalGradeKelas,
   matchesSiswaQuery,
@@ -694,5 +697,24 @@ describe('siswaStatus helpers', () => {
     ]);
     assert.deepEqual(names, ['1 A', '7 A', '7 B', '8 C', '10 A', '12 A', 'LULUS']);
   });
-});
 
+  it('extracts grade levels and builds TA/jenjang codes for auto-generated NIS', () => {
+    assert.equal(extractTingkatKelas('7 A'), '7');
+    assert.equal(extractTingkatKelas('8C'), '8');
+    assert.equal(extractTingkatKelas('10 IPA 1'), '10');
+    assert.equal(extractTingkatKelas('12 TKJ 2'), '12');
+    assert.equal(extractTingkatKelas('VI A'), '6');
+    assert.equal(extractTingkatKelas('VII B'), '7');
+    assert.equal(extractTingkatKelas('XII A'), '12');
+    assert.equal(extractTingkatKelas('LULUS'), '');
+    assert.equal(extractTingkatKelas(''), '');
+
+    assert.equal(buildTaCode4({ id: 'TH2627', label: '2026/2027' }), '2627');
+    assert.equal(buildTaCode4({ id: 'TH2526', label: '2025 - 2026' }), '2526');
+    assert.equal(buildTaCode4({ id: 'TH2425', label: '' }), '2425');
+
+    assert.equal(buildJenjangCode2('J02'), '02');
+    assert.equal(buildJenjangCode2('J1'), '01');
+    assert.equal(buildJenjangCode2('J06'), '06');
+  });
+});

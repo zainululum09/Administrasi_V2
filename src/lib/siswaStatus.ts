@@ -101,3 +101,52 @@ export function buildSortedActiveKelasNames(
   ).map((x) => x.nama);
 }
 
+const ROMAN_GRADE_MAP: Array<[RegExp, string]> = [
+  [/^(?:kelas\s+)?xii(?=$|[^a-z])/i, '12'],
+  [/^(?:kelas\s+)?xi(?=$|[^a-z])/i, '11'],
+  [/^(?:kelas\s+)?x(?=$|[^a-z])/i, '10'],
+  [/^(?:kelas\s+)?ix(?=$|[^a-z])/i, '9'],
+  [/^(?:kelas\s+)?viii(?=$|[^a-z])/i, '8'],
+  [/^(?:kelas\s+)?vii(?=$|[^a-z])/i, '7'],
+  [/^(?:kelas\s+)?vi(?=$|[^a-z])/i, '6'],
+  [/^(?:kelas\s+)?iv(?=$|[^a-z])/i, '4'],
+  [/^(?:kelas\s+)?v(?=$|[^a-z])/i, '5'],
+  [/^(?:kelas\s+)?iii(?=$|[^a-z])/i, '3'],
+  [/^(?:kelas\s+)?ii(?=$|[^a-z])/i, '2'],
+  [/^(?:kelas\s+)?i(?=$|[^a-z])/i, '1'],
+];
+
+export function extractTingkatKelas(kelas: string | null | undefined): string {
+  const clean = String(kelas || '').trim();
+  if (!clean || isAlumniKelas(clean)) return '';
+  const numMatch = clean.match(/^(?:kelas\s+)?(\d{1,2})(?=$|[^0-9])/i);
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+    if (n >= 1 && n <= 12) return String(n);
+  }
+  for (const [re, val] of ROMAN_GRADE_MAP) {
+    if (re.test(clean)) return val;
+  }
+  return '';
+}
+
+export function buildTaCode4(ta?: { id?: string; label?: string } | null): string {
+  const label = String(ta?.label || '').trim();
+  const labelMatch = label.match(/(\d{4})\D+(\d{4})/);
+  if (labelMatch) {
+    return `${labelMatch[1].slice(-2)}${labelMatch[2].slice(-2)}`;
+  }
+  const id = String(ta?.id || '').trim();
+  const idDigits = id.replace(/\D/g, '');
+  if (idDigits.length === 4) return idDigits;
+  if (idDigits.length === 8) return `${idDigits.slice(2, 4)}${idDigits.slice(6, 8)}`;
+  const nowYear = new Date().getFullYear();
+  return `${String(nowYear).slice(-2)}${String(nowYear + 1).slice(-2)}`;
+}
+
+export function buildJenjangCode2(idJenjang: string | null | undefined): string {
+  const digits = String(idJenjang || '').replace(/\D/g, '');
+  if (digits.length >= 2) return digits.slice(-2);
+  if (digits.length === 1) return `0${digits}`;
+  return '00';
+}

@@ -1,6 +1,7 @@
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
+import { isAlumniKelas, sortKelasItems } from '../../lib/siswaStatus';
 import type { MasterData } from '../../types';
 
 export interface SiswaFormState {
@@ -19,7 +20,10 @@ interface SiswaFormModalProps {
   editingNis: string | null;
   form: SiswaFormState;
   master: MasterData;
+  autoNisLoading?: boolean;
   onChange: (next: SiswaFormState) => void;
+  onNisManualEdit?: (nis: string) => void;
+  onRegenerateNis?: () => void;
   onClose: () => void;
   onSubmit: (e: FormEvent) => void;
 }
@@ -29,11 +33,35 @@ export function SiswaFormModal({
   editingNis,
   form,
   master,
+  autoNisLoading = false,
   onChange,
+  onNisManualEdit,
+  onRegenerateNis,
   onClose,
   onSubmit,
 }: SiswaFormModalProps) {
   if (!open) return null;
+
+  const filteredKelas = sortKelasItems(
+    (master.kelas || []).filter((k) => {
+      if (k.is_active === false) return false;
+      if (!editingNis && isAlumniKelas(k.nama)) return false;
+      const kj = String(k.id_jenjang || '').trim();
+      if (!form.id_jenjang) return true;
+      return !kj || kj === form.id_jenjang;
+    })
+  );
+
+  const uniqueKelasNames: string[] = [];
+  const seen = new Set<string>();
+  for (const k of filteredKelas) {
+    const nama = k.nama.trim();
+    if (!nama || seen.has(nama)) continue;
+    seen.add(nama);
+    uniqueKelasNames.push(nama);
+  }
+  const currentKelas = form.kelas.trim();
+  const hasCurrentOutOfList = Boolean(currentKelas && !seen.has(currentKelas));
 
   return createPortal(
     <div
@@ -58,30 +86,79 @@ export function SiswaFormModal({
         <form onSubmit={onSubmit} className="space-y-4 p-5">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">NIS</label>
-              <input
-                required
-                disabled={Boolean(editingNis)}
-                value={form.nis}
-                onChange={(e) => onChange({ ...form, nis: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm disabled:bg-slate-100"
-              />
-            </div>
-            <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Jenjang</label>
               <select
                 value={form.id_jenjang}
                 onChange={(e) => onChange({ ...form, id_jenjang: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 {master.jenjang
                   .filter((j) => j.is_active !== false || j.id === form.id_jenjang)
                   .map((j) => (
                     <option key={j.id} value={j.id}>
-                      {j.id} — {j.nama}{j.is_active === false ? ' (Nonaktif)' : ''}
+                      {j.id} — {j.nama}
+                      {j.is_active === false ? ' (Nonaktif)' : ''}
                     </option>
                   ))}
               </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Kelas (Opsional)</label>
+              <select
+                value={form.kelas}
+                onChange={(e) => onChange({ ...form, kelas: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">-- Belum ada kelas --</option>
+                {hasCurrentOutOfList && (
+                  <option value={currentKelas}>{currentKelas} (Kelas saat ini)</option>
+                )}
+                {uniqueKelasNames.map((nama) => (
+                  <option key={nama} value={nama}>
+                    {nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  NIS
+                  {!editingNis && (
+                    <span className="ml-1.5 font-normal text-slate-500">
+                      ({autoNisLoading ? 'Menyusun otomatis...' : 'Otomatis, bisa diubah'})
+                    </span>
+                  )}
+                </label>
+                {!editingNis && onRegenerateNis && (
+                  <button
+                    type="button"
+                    disabled={autoNisLoading || !form.kelas.trim()}
+                    onClick={onRegenerateNis}
+                    title="Buat ulang NIS otomatis sesuai TA, jenjang, dan tingkat kelas"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-indigo-700 transition-colors hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${autoNisLoading ? 'animate-spin' : ''}`} />
+                    Generate Ulang
+                  </button>
+                )}
+              </div>
+              <input
+                required
+                disabled={Boolean(editingNis)}
+                value={form.nis}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (onNisManualEdit) onNisManualEdit(val);
+                  else onChange({ ...form, nis: val });
+                }}
+                placeholder={
+                  editingNis
+                    ? undefined
+                    : 'Pilih kelas untuk NIS otomatis (contoh: 2627027001)'
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm disabled:bg-slate-100"
+              />
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">Nama Lengkap</label>
@@ -89,16 +166,6 @@ export function SiswaFormModal({
                 required
                 value={form.nama}
                 onChange={(e) => onChange({ ...form, nama: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Kelas (Opsional)</label>
-              <input
-                list="master-kelas-options"
-                value={form.kelas}
-                onChange={(e) => onChange({ ...form, kelas: e.target.value })}
-                placeholder="Contoh: 7 A (kosongkan jika belum ada)"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -128,14 +195,14 @@ export function SiswaFormModal({
               <select
                 value={form.kelamin}
                 onChange={(e) => onChange({ ...form, kelamin: e.target.value as '' | 'L' | 'P' })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 <option value="">-</option>
                 <option value="L">Laki-laki (L)</option>
                 <option value="P">Perempuan (P)</option>
               </select>
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 Tempat, Tanggal Lahir (Opsional)
               </label>
@@ -168,3 +235,4 @@ export function SiswaFormModal({
     document.body
   );
 }
+

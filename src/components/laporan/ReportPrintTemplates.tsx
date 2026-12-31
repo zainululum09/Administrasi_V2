@@ -401,9 +401,16 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
               <div className="text-slate-500">-</div>
             ) : (
               payload.totalHarian.pengeluaran.map((k, idx) => (
-                <div key={idx} className="flex justify-between gap-2">
-                  <span className="truncate">{k.jenis_nama}</span>
-                  <span className="shrink-0 font-mono tabular-nums">{formatAngkaDesimal(k.nominal)}</span>
+                <div key={idx} className="py-0.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="truncate font-medium">{k.jenis_nama}</span>
+                    <span className="shrink-0 font-mono tabular-nums">{formatAngkaDesimal(k.nominal)}</span>
+                  </div>
+                  {k.keterangan && (
+                    <div className="whitespace-pre-line pl-1 text-[9.5px] leading-snug text-slate-700">
+                      {k.keterangan}
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -482,12 +489,29 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
                 {sec.rows.length === 0 ? (
                   <div className="text-slate-500">-</div>
                 ) : (
-                  sec.rows.map((r, rIdx) => (
-                    <div key={rIdx} className="flex justify-between gap-2">
-                      <span className="truncate">{String(r[0])}</span>
-                      <span className="shrink-0 font-mono tabular-nums">{String(r[r.length - 1])}</span>
-                    </div>
-                  ))
+                  sec.rows.map((r, rIdx) => {
+                    const detail =
+                      r.length > 2
+                        ? r
+                            .slice(1, -1)
+                            .map((c) => String(c ?? '').trim())
+                            .filter(Boolean)
+                            .join(' · ')
+                        : '';
+                    return (
+                      <div key={rIdx} className="py-0.5">
+                        <div className="flex justify-between gap-2">
+                          <span className="truncate font-medium">{String(r[0])}</span>
+                          <span className="shrink-0 font-mono tabular-nums">{String(r[r.length - 1])}</span>
+                        </div>
+                        {detail && (
+                          <div className="whitespace-pre-line pl-1 text-[9.5px] leading-snug text-slate-700">
+                            {detail}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
                 {sec.subtotalLabel && sec.subtotalValue && (
                   <div className="mt-1 flex justify-between border-t border-slate-400 pt-1 font-bold">

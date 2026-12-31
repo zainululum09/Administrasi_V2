@@ -71,11 +71,20 @@ function parseCsvLine(line: string, sep: string): string[] {
 interface SiswaViewProps {
   master: MasterData;
   canEdit: boolean;
+  canCreate?: boolean;
   onSyncPendingChanged: () => void;
 }
 
-export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewProps) {
+export function SiswaView({
+  master,
+  canEdit,
+  canCreate = canEdit,
+  onSyncPendingChanged,
+}: SiswaViewProps) {
   const [subTab, setSubTab] = useState<'data' | 'mapping'>('data');
+  const [autoNisLoading, setAutoNisLoading] = useState(false);
+  const nisManuallyEditedRef = useRef(false);
+  const nextNisSeqRef = useRef(0);
   const [list, setList] = useState<Siswa[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -369,12 +378,76 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
     };
   }, [search, statusFilter, jenjangFilter, kelasFilter]);
 
+  const fetchAutoNis = async (idJenjang: string, kelas: string) => {
+    const cleanKelas = kelas.trim();
+    if (!idJenjang || !cleanKelas) {
+      if (!nisManuallyEditedRef.current) {
+        setForm((prev) => ({ ...prev, nis: '' }));
+      }
+      setAutoNisLoading(false);
+      return;
+    }
+    const seq = ++nextNisSeqRef.current;
+    setAutoNisLoading(true);
+    try {
+      const qs = new URLSearchParams({ id_jenjang: idJenjang, kelas: cleanKelas });
+      const data = await apiFetch<{ nis: string }>(`/api/siswa/next-nis?${qs.toString()}`);
+      if (seq !== nextNisSeqRef.current) return;
+      if (!nisManuallyEditedRef.current) {
+        setForm((prev) => ({ ...prev, nis: data.nis || '' }));
+      }
+    } catch {
+      // Ignore silent auto-NIS fetch errors so user can still enter NIS manually
+    } finally {
+      if (seq === nextNisSeqRef.current) setAutoNisLoading(false);
+    }
+  };
+
+  const handleFormChange = (next: SiswaFormState) => {
+    if (editingNis) {
+      setForm(next);
+      return;
+    }
+    const jenjangChanged = next.id_jenjang !== form.id_jenjang;
+    let resolvedKelas = next.kelas;
+    if (jenjangChanged && resolvedKelas.trim()) {
+      const validForJenjang = (master.kelas || []).some(
+        (k) =>
+          k.is_active !== false &&
+          !isAlumniKelas(k.nama) &&
+          k.nama.trim() === resolvedKelas.trim() &&
+          (!String(k.id_jenjang || '').trim() || k.id_jenjang === next.id_jenjang)
+      );
+      if (!validForJenjang) resolvedKelas = '';
+    }
+    const updated = { ...next, kelas: resolvedKelas };
+    const kelasChanged = updated.kelas !== form.kelas;
+    setForm(updated);
+    if ((jenjangChanged || kelasChanged) && !nisManuallyEditedRef.current) {
+      void fetchAutoNis(updated.id_jenjang, updated.kelas);
+    }
+  };
+
+  const handleNisManualEdit = (val: string) => {
+    nisManuallyEditedRef.current = true;
+    setForm((prev) => ({ ...prev, nis: val }));
+  };
+
+  const handleRegenerateNis = () => {
+    nisManuallyEditedRef.current = false;
+    void fetchAutoNis(form.id_jenjang, form.kelas);
+  };
+
   const openAdd = () => {
     setEditingNis(null);
+    nisManuallyEditedRef.current = false;
+    nextNisSeqRef.current += 1;
+    setAutoNisLoading(false);
+    const defaultJenjang = activeJenjang[0]?.id || master.jenjang[0]?.id || 'J02';
     setForm({
       nis: '',
       nama: '',
-      id_jenjang: activeJenjang[0]?.id || master.jenjang[0]?.id || 'J02',
+      id_jenjang: defaultJenjang,
       kelas: '',
       spp_nominal: '185000',
       angkatan: String(new Date().getFullYear()),
@@ -386,6 +459,9 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
 
   const openEdit = (s: Siswa) => {
     setEditingNis(s.nis);
+    nisManuallyEditedRef.current = true;
+    nextNisSeqRef.current += 1;
+    setAutoNisLoading(false);
     setForm({
       nis: s.nis,
       nama: s.nama,
@@ -662,15 +738,17 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
                   className="hidden"
                 />
               </label>
-              <button
-                type="button"
-                onClick={openAdd}
-                className="ks-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Tambah Siswa
-              </button>
             </>
+          )}
+          {canCreate && (
+            <button
+              type="button"
+              onClick={openAdd}
+              className="ks-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah Siswa
+            </button>
           )}
         </div>
       </div>
@@ -1133,7 +1211,10 @@ export function SiswaView({ master, canEdit, onSyncPendingChanged }: SiswaViewPr
         editingNis={editingNis}
         form={form}
         master={master}
-        onChange={setForm}
+        autoNisLoading={autoNisLoading}
+        onChange={handleFormChange}
+        onNisManualEdit={handleNisManualEdit}
+        onRegenerateNis={handleRegenerateNis}
         onClose={() => setModalOpen(false)}
         onSubmit={handleSave}
       />
