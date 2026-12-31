@@ -59,19 +59,125 @@ const importMappingSchema = z.object({
     .max(5000),
 });
 
-const importSiswaSchema = z.object({
-  rows: z.array(siswaSchema).min(1).max(500),
+const importSiswaRowSchema = siswaSchema.extend({
+  nis: z.string().max(30).optional().default(''),
 });
+
+const importSiswaSchema = z.object({
+  rows: z.array(importSiswaRowSchema).min(1).max(500),
+});
+
+function createNisSequenceTracker(db: ReturnType<typeof getDb>) {
+  const activeTa = db.tahun_ajaran.find((t) => t.is_active) || db.tahun_ajaran[0] || null;
+  const taCode = buildTaCode4(activeTa);
+  const allNisSet = new Set<string>();
+  const maxByPrefix = new Map<string, number>();
+  const maxByCodeTingkat = new Map<string, number>();
+
+  const jenjangCodeById = new Map<string, string>();
+  for (const j of db.jenjang) {
+    jenjangCodeById.set(j.id.trim().toUpperCase(), normalizeKodeSekolah(j.kode_sekolah));
+  }
+
+  const recordExisting = (nisRaw: string, idJenjangRaw: string, kelasRaw: string) => {
+    const nisClean = String(nisRaw || '').trim();
+    if (!nisClean) return;
+    allNisSet.add(nisClean);
+
+    const kodeSekolah = jenjangCodeById.get(String(idJenjangRaw || '').trim().toUpperCase()) || '0000';
+    const tingkat = extractTingkatKelas(kelasRaw);
+
+    if (tingkat) {
+      const prefix = `${taCode}${kodeSekolah}${tingkat}`;
+      if (nisClean.startsWith(prefix)) {
+        const tail = nisClean.slice(prefix.length);
+        if (/^\d+$/.test(tail)) {
+          const seq = Number(tail);
+          if (Number.isFinite(seq) && seq > (maxByPrefix.get(prefix) || 0)) {
+            maxByPrefix.set(prefix, seq);
+          }
+        }
+      }
+      if (/^\d+$/.test(nisClean) && nisClean.length >= 6) {
+        const tail3 = Number(nisClean.slice(-3));
+        const key = `${kodeSekolah}\0${tingkat}`;
+        if (Number.isFinite(tail3) && tail3 > (maxByCodeTingkat.get(key) || 0)) {
+          maxByCodeTingkat.set(key, tail3);
+        }
+      }
+    }
+
+    // Also inspect any exact prefix pattern regardless of student's current class (e.g. already promoted/graduated)
+    for (const code of new Set(jenjangCodeById.values())) {
+      const basePrefix = `${taCode}${code}`;
+      if (!nisClean.startsWith(basePrefix)) continue;
+      const rest = nisClean.slice(basePrefix.length);
+      // Match 1- or 2-digit grade followed by sequence digits (prefer 2-digit for 10/11/12 when length >= 5)
+      if (/^(1[0-2])(\d{3,})$/.test(rest)) {
+        const g = rest.slice(0, 2);
+        const seq = Number(rest.slice(2));
+        const pfx = `${basePrefix}${g}`;
+        if (Number.isFinite(seq) && seq > (maxByPrefix.get(pfx) || 0)) maxByPrefix.set(pfx, seq);
+      } else if (/^([1-9])(\d{3,})$/.test(rest)) {
+        const g = rest.slice(0, 1);
+        const seq = Number(rest.slice(1));
+        const pfx = `${basePrefix}${g}`;
+        if (Number.isFinite(seq) && seq > (maxByPrefix.get(pfx) || 0)) maxByPrefix.set(pfx, seq);
+      }
+    }
+  };
+
+  for (const s of db.siswa) {
+    recordExisting(s.nis, s.id_jenjang, s.kelas);
+  }
+
+  const nextFor = (idJenjangRaw: string, kelasRaw: string) => {
+    const idJenjang = String(idJenjangRaw || '').trim().toUpperCase();
+    const tingkat = extractTingkatKelas(kelasRaw);
+    if (!tingkat) {
+      return { nis: '', prefix: '', seq: 0, ta_code: taCode, kode_sekolah: '', tingkat: '' };
+    }
+    const kodeSekolah = jenjangCodeById.get(idJenjang) || '0000';
+    const prefix = `${taCode}${kodeSekolah}${tingkat}`;
+    const key = `${kodeSekolah}\0${tingkat}`;
+    let nextSeq = Math.max(maxByPrefix.get(prefix) || 0, maxByCodeTingkat.get(key) || 0) + 1;
+    let candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
+    while (allNisSet.has(candidate)) {
+      nextSeq += 1;
+      candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
+    }
+    return { nis: candidate, prefix, seq: nextSeq, ta_code: taCode, kode_sekolah: kodeSekolah, tingkat };
+  };
+
+  const reserve = (nis: string, idJenjangRaw: string, kelasRaw: string) => {
+    recordExisting(nis, idJenjangRaw, kelasRaw);
+  };
+
+  return { taCode, jenjangCodeById, nextFor, reserve };
+}
 
 function buildReferenceSheet(): Row[] {
   const db = getDb();
-  const rows: Row[] = [xlsHeader(['Jenis Referensi', 'Kode', 'Nama / Label', 'Status'])];
+  const rows: Row[] = [xlsHeader(['Jenis Referensi', 'Kode', 'Nama / Label', 'Kode Sekolah (NIS)', 'Status'])];
   for (const j of db.jenjang) {
-    rows.push(['Jenjang', j.id, j.nama, j.is_active !== false ? 'Aktif' : 'Nonaktif']);
+    rows.push([
+      'Jenjang',
+      j.id,
+      j.nama,
+      normalizeKodeSekolah(j.kode_sekolah),
+      j.is_active !== false ? 'Aktif' : 'Nonaktif',
+    ]);
   }
   for (const t of db.tahun_ajaran) {
-    rows.push(['Tahun Ajaran', t.id, t.label, t.is_active ? 'Aktif' : 'Arsip']);
+    rows.push(['Tahun Ajaran', t.id, t.label, '-', t.is_active ? 'Aktif' : 'Arsip']);
   }
+  rows.push([
+    'Catatan NIS',
+    '-',
+    'Kosongkan kolom nis saat impor agar dibuat otomatis: [4 digit TA][Kode Sekolah][Tingkat Kelas][3 digit urut].',
+    '-',
+    'Info',
+  ]);
   return rows;
 }
 
@@ -325,13 +431,21 @@ router.get('/api/siswa/export/xlsx', requireAuth, requireRoles('superadmin', 'ad
           { value: s.ttl, type: String },
         ]),
     ];
-    const buffer = await writeXlsxFile(data, {
-      sheet: 'Data Siswa',
-      columns: [
-        { width: 15 }, { width: 28 }, { width: 14 }, { width: 24 },
-        { width: 14 }, { width: 15 }, { width: 11 }, { width: 6 }, { width: 24 },
-      ],
-    }).toBuffer();
+    const buffer = await writeXlsxFile([
+      {
+        sheet: 'Data Siswa',
+        data,
+        columns: [
+          { width: 16 }, { width: 28 }, { width: 14 }, { width: 24 },
+          { width: 14 }, { width: 15 }, { width: 11 }, { width: 6 }, { width: 24 },
+        ],
+      },
+      {
+        sheet: 'Referensi Kode',
+        data: buildReferenceSheet(),
+        columns: [{ width: 16 }, { width: 12 }, { width: 42 }, { width: 20 }, { width: 12 }],
+      },
+    ]).toBuffer();
     res.setHeader('Content-Type', XLSX_MIME);
     res.setHeader('Content-Disposition', 'attachment; filename="data-siswa-kassekolah.xlsx"');
     res.send(buffer);
@@ -344,27 +458,32 @@ router.get('/api/siswa/template/siswa', requireAuth, requireRoles('superadmin', 
   try {
     const db = getDb();
     const activeJenjang = db.jenjang.filter((j) => j.is_active !== false);
-    const j1 = activeJenjang[0]?.id || db.jenjang[0]?.id || 'J02';
-    const j2 = activeJenjang[1]?.id || j1;
+    const j1Obj = activeJenjang[0] || db.jenjang[0];
+    const j2Obj = activeJenjang[1] || j1Obj;
+    const j1 = j1Obj?.id || 'J02';
+    const j2 = j2Obj?.id || j1;
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active) || db.tahun_ajaran[0] || null;
+    const taCode = buildTaCode4(activeTa);
+    const exampleNis2 = `${taCode}${normalizeKodeSekolah(j2Obj?.kode_sekolah)}10001`;
     const year = new Date().getFullYear();
     const sheet1: Row[] = [
       xlsHeader(['nis', 'nama', 'id_jenjang', 'kelas', 'spp_nominal', 'angkatan', 'kelamin', 'ttl']),
-      [{ value: `${String(year).slice(-2)}001`, type: String }, { value: 'Contoh Siswa Satu', type: String }, { value: j1, type: String }, { value: '7 A', type: String }, { value: 185000, type: Number }, { value: year, type: Number }, { value: 'L', type: String }, { value: 'Bogor, 12 Mei 2013', type: String }],
-      [{ value: `${String(year).slice(-2)}002`, type: String }, { value: 'Contoh Siswa Dua', type: String }, { value: j2, type: String }, { value: '10 IPA 1', type: String }, { value: 250000, type: Number }, { value: year, type: Number }, { value: 'P', type: String }, { value: 'Jakarta, 04 Agustus 2010', type: String }],
+      [{ value: '', type: String }, { value: 'Contoh Siswa Baru (NIS Otomatis)', type: String }, { value: j1, type: String }, { value: '7 A', type: String }, { value: 185000, type: Number }, { value: year, type: Number }, { value: 'L', type: String }, { value: 'Bogor, 12 Mei 2013', type: String }],
+      [{ value: exampleNis2, type: String }, { value: 'Contoh Siswa Dua (NIS Manual)', type: String }, { value: j2, type: String }, { value: '10 IPA 1', type: String }, { value: 250000, type: Number }, { value: year, type: Number }, { value: 'P', type: String }, { value: 'Jakarta, 04 Agustus 2010', type: String }],
     ];
     const buffer = await writeXlsxFile([
       {
         sheet: 'Data Siswa',
         data: sheet1,
         columns: [
-          { width: 15 }, { width: 26 }, { width: 13 }, { width: 14 },
+          { width: 18 }, { width: 32 }, { width: 13 }, { width: 14 },
           { width: 14 }, { width: 11 }, { width: 10 }, { width: 26 },
         ],
       },
       {
         sheet: 'Referensi Kode',
         data: buildReferenceSheet(),
-        columns: [{ width: 16 }, { width: 12 }, { width: 32 }, { width: 12 }],
+        columns: [{ width: 16 }, { width: 12 }, { width: 42 }, { width: 20 }, { width: 12 }],
       },
     ]).toBuffer();
     res.setHeader('Content-Type', XLSX_MIME);
@@ -404,70 +523,10 @@ router.get(
   requireRoles('superadmin', 'admin', 'ttusaha', 'bendahara'),
   (req, res) => {
     const db = getDb();
-    const idJenjang = String(req.query.id_jenjang || '').trim().toUpperCase();
+    const idJenjang = String(req.query.id_jenjang || '').trim();
     const kelas = String(req.query.kelas || '').trim();
-    const tingkat = extractTingkatKelas(kelas);
-    if (!tingkat) {
-      res.json({ nis: '', prefix: '', seq: 0, ta_code: '', kode_sekolah: '', tingkat: '' });
-      return;
-    }
-
-    const activeTa = db.tahun_ajaran.find((t) => t.is_active) || db.tahun_ajaran[0] || null;
-    const taCode = buildTaCode4(activeTa);
-    const selectedJenjang = db.jenjang.find((j) => j.id.toUpperCase() === idJenjang);
-    const kodeSekolah = normalizeKodeSekolah(selectedJenjang?.kode_sekolah);
-    const prefix = `${taCode}${kodeSekolah}${tingkat}`;
-
-    // All jenjang sharing the exact same kode_sekolah share one continuous NIS sequence
-    const sameCodeJenjangIds = new Set(
-      db.jenjang
-        .filter((j) => normalizeKodeSekolah(j.kode_sekolah) === kodeSekolah)
-        .map((j) => j.id.toUpperCase())
-    );
-    if (idJenjang) sameCodeJenjangIds.add(idJenjang);
-
-    const allNisSet = new Set(db.siswa.map((s) => s.nis.trim()));
-    let maxSeq = 0;
-
-    for (const s of db.siswa) {
-      const nisClean = String(s.nis || '').trim();
-      if (!nisClean) continue;
-
-      if (nisClean.startsWith(prefix)) {
-        const tail = nisClean.slice(prefix.length);
-        if (/^\d+$/.test(tail)) {
-          const parsedSeq = Number(tail);
-          if (Number.isFinite(parsedSeq) && parsedSeq > maxSeq) maxSeq = parsedSeq;
-          continue;
-        }
-      }
-
-      if (
-        sameCodeJenjangIds.has(String(s.id_jenjang || '').trim().toUpperCase()) &&
-        extractTingkatKelas(s.kelas) === tingkat &&
-        /^\d+$/.test(nisClean) &&
-        nisClean.length >= 6
-      ) {
-        const tail3 = Number(nisClean.slice(-3));
-        if (Number.isFinite(tail3) && tail3 > maxSeq) maxSeq = tail3;
-      }
-    }
-
-    let nextSeq = maxSeq + 1;
-    let candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
-    while (allNisSet.has(candidate)) {
-      nextSeq += 1;
-      candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
-    }
-
-    res.json({
-      nis: candidate,
-      prefix,
-      seq: nextSeq,
-      ta_code: taCode,
-      kode_sekolah: kodeSekolah,
-      tingkat,
-    });
+    const tracker = createNisSequenceTracker(db);
+    res.json(tracker.nextFor(idJenjang, kelas));
   }
 );
 
@@ -787,19 +846,39 @@ router.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin'
   const db = getDb();
   const ts = new Date().toISOString();
   const today = ts.slice(0, 10);
+  const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
   const siswaMap = new Map(db.siswa.filter((s) => !s.deleted_at).map((s) => [s.nis, s]));
+  const nisTracker = createNisSequenceTracker(db);
   let inserted = 0;
   let updated = 0;
+  let generatedNisCount = 0;
+  let skipped = 0;
 
   const pendingSyncEntries: SyncBatchEntry[] = [];
   for (const row of parsed.data.rows) {
-    const nis = row.nis.trim();
+    let nis = row.nis.trim();
+    const idJenjang = row.id_jenjang.trim();
+    const kelas = row.kelas.trim();
+
+    if (!nis) {
+      const gen = nisTracker.nextFor(idJenjang, kelas);
+      if (!gen.nis) {
+        skipped++;
+        continue;
+      }
+      nis = gen.nis;
+      generatedNisCount++;
+    } else if (nis.length < 2) {
+      skipped++;
+      continue;
+    }
+
     const existing = siswaMap.get(nis);
     if (existing) {
       Object.assign(existing, {
         nama: row.nama.trim(),
-        id_jenjang: row.id_jenjang.trim(),
-        kelas: row.kelas.trim(),
+        id_jenjang: idJenjang,
+        kelas,
         spp_nominal: row.spp_nominal,
         angkatan: row.angkatan,
         ttl: row.ttl?.trim() || existing.ttl,
@@ -812,13 +891,14 @@ router.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin'
         operation: 'upsert',
         payload: existing as unknown as Record<string, unknown>,
       });
+      nisTracker.reserve(nis, idJenjang, kelas);
       updated++;
     } else {
       const rec = {
         nis,
         nama: row.nama.trim(),
-        id_jenjang: row.id_jenjang.trim(),
-        kelas: row.kelas.trim(),
+        id_jenjang: idJenjang,
+        kelas,
         spp_nominal: row.spp_nominal,
         angkatan: row.angkatan,
         ttl: row.ttl?.trim() || '',
@@ -829,19 +909,43 @@ router.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin'
       };
       db.siswa.push(rec);
       siswaMap.set(nis, rec);
+      nisTracker.reserve(nis, idJenjang, kelas);
       pendingSyncEntries.push({
         entityType: 'siswa',
         entityId: nis,
         operation: 'upsert',
         payload: rec,
       });
+      if (rec.kelas) {
+        const ks = {
+          id: crypto.randomUUID(),
+          nis: rec.nis,
+          id_tahun: activeTa,
+          nama_kelas: rec.kelas,
+          tgl_upload: today,
+          updated_at: ts,
+          deleted_at: null,
+        };
+        db.kelas_siswa.push(ks);
+        pendingSyncEntries.push({
+          entityType: 'kelas_siswa',
+          entityId: ks.id,
+          operation: 'upsert',
+          payload: ks,
+        });
+      }
       inserted++;
     }
   }
   enqueueSyncBatch(pendingSyncEntries, 2000);
-  writeAudit(req.auth!, 'IMPORT_SISWA', 'siswa', `Impor massal: ${inserted} baru, ${updated} diperbarui.`);
+  writeAudit(
+    req.auth!,
+    'IMPORT_SISWA',
+    'siswa',
+    `Impor massal: ${inserted} baru${generatedNisCount > 0 ? ` (${generatedNisCount} NIS otomatis)` : ''}, ${updated} diperbarui${skipped > 0 ? `, ${skipped} dilewati` : ''}.`
+  );
   saveDb();
-  res.json({ ok: true, inserted, updated });
+  res.json({ ok: true, inserted, updated, generated_nis: generatedNisCount, skipped });
 });
 
 export default router;

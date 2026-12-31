@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { Download, X } from 'lucide-react';
 import { IS_PROD, apiDownload } from '../../lib/api';
+import { normalizeKodeSekolah } from '../../lib/siswaStatus';
 import type { Jenjang, TahunAjaran } from '../../types';
 
 interface SiswaTemplateModalProps {
@@ -48,8 +49,12 @@ export function SiswaTemplateModal({
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
               <div className="text-xs font-bold text-slate-900">1. Template Data Siswa (.xlsx)</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                Kolom <strong>nis</strong> boleh dikosongkan untuk dibuat otomatis saat impor (wajib isi{' '}
+                <strong>id_jenjang</strong> &amp; <strong>kelas</strong>). Format file ekspor juga bisa langsung diimpor kembali.
+              </p>
               {!IS_PROD && (
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
                   Kolom: <span className="font-mono">nis, nama, id_jenjang, kelas, spp_nominal, angkatan, kelamin, ttl</span>
                 </p>
               )}
@@ -91,9 +96,14 @@ export function SiswaTemplateModal({
               </div>
               <div className="space-y-1 text-xs">
                 {activeJenjang.map((j) => (
-                  <div key={j.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1">
-                    <span className="font-mono font-semibold text-indigo-700">{j.id}</span>
-                    <span className="text-slate-700">{j.nama}</span>
+                  <div key={j.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-semibold text-indigo-700">{j.id}</span>
+                      <span className="rounded bg-indigo-100/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-800">
+                        {normalizeKodeSekolah(j.kode_sekolah)}
+                      </span>
+                    </div>
+                    <span className="truncate text-slate-700">{j.nama}</span>
                   </div>
                 ))}
               </div>

@@ -571,24 +571,54 @@ export function SiswaView({
     try {
       const sheetRows = await readSpreadsheetRows(file);
       if (sheetRows.length < 2) throw new Error('File Excel kosong atau hanya berisi header.');
-      const rows = sheetRows.slice(1).map((cols) => ({
-        nis: cols[0] || '',
-        nama: cols[1] || '',
-        id_jenjang: cols[2] || activeJenjang[0]?.id || 'J02',
-        kelas: cols[3] || '',
-        spp_nominal: Number(String(cols[4] || '0').replace(/[^\d]/g, '')) || 0,
-        angkatan: Number(cols[5]) || new Date().getFullYear(),
-        kelamin: (cols[6]?.toUpperCase() === 'L' || cols[6]?.toUpperCase() === 'P' ? cols[6].toUpperCase() : '') as '' | 'L' | 'P',
-        ttl: cols[7] || '',
-      })).filter((r) => r.nis && r.nama);
 
-      if (rows.length === 0) throw new Error('Tidak ada baris valid. Unduh Template Excel Siswa untuk melihat format kolom.');
-      const res = await apiFetch<{ inserted: number; updated: number }>('/api/siswa/import', {
+      const header = sheetRows[0].map((h) => h.trim().toLowerCase());
+      const isExportFormat =
+        header.length >= 9 &&
+        (header[2]?.includes('kode jenjang') || header[3] === 'jenjang');
+
+      const rows = sheetRows
+        .slice(1)
+        .map((cols) => {
+          const nis = (cols[0] || '').trim();
+          const nama = (cols[1] || '').trim();
+          const id_jenjang = (cols[2] || '').trim() || activeJenjang[0]?.id || 'J02';
+          const offset = isExportFormat ? 1 : 0;
+          const kelas = (cols[3 + offset] || '').trim();
+          const spp_nominal =
+            Number(String(cols[4 + offset] || '0').replace(/[^\d]/g, '')) || 0;
+          const angkatan =
+            Number(cols[5 + offset]) || new Date().getFullYear();
+          const jkRaw = (cols[6 + offset] || '').trim().toUpperCase();
+          const kelamin = (jkRaw === 'L' || jkRaw === 'P' ? jkRaw : '') as '' | 'L' | 'P';
+          const ttl = (cols[7 + offset] || '').trim();
+          return { nis, nama, id_jenjang, kelas, spp_nominal, angkatan, kelamin, ttl };
+        })
+        .filter((r) => r.nama.length >= 2);
+
+      if (rows.length === 0) {
+        throw new Error('Tidak ada baris valid. Unduh Template Excel Siswa untuk melihat format kolom.');
+      }
+      const res = await apiFetch<{
+        inserted: number;
+        updated: number;
+        generated_nis?: number;
+        skipped?: number;
+      }>('/api/siswa/import', {
         method: 'POST',
         body: JSON.stringify({ rows }),
       });
-      setMsg({ type: 'ok', text: `Impor Excel siswa selesai: ${res.inserted} baru, ${res.updated} diperbarui.` });
-      notifySuccess('Impor Excel siswa selesai', `${res.inserted} baru, ${res.updated} diperbarui.`);
+      const autoNote =
+        res.generated_nis && res.generated_nis > 0
+          ? ` (${res.generated_nis} NIS otomatis)`
+          : '';
+      const skipNote =
+        res.skipped && res.skipped > 0
+          ? `, ${res.skipped} dilewati (NIS kosong tanpa tingkat kelas valid)`
+          : '';
+      const summary = `${res.inserted} baru${autoNote}, ${res.updated} diperbarui${skipNote}.`;
+      setMsg({ type: 'ok', text: `Impor Excel siswa selesai: ${summary}` });
+      notifySuccess('Impor Excel siswa selesai', summary);
       onSyncPendingChanged();
       await load();
     } catch (err) {
