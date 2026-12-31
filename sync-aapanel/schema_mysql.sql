@@ -4,18 +4,21 @@
 
 CREATE TABLE IF NOT EXISTS `school_profile` (
   `id` TINYINT PRIMARY KEY,
+  `app_name` VARCHAR(80) NOT NULL DEFAULT 'KasSekolah',
   `nama_sekolah` VARCHAR(120) NOT NULL,
   `alamat_singkat` VARCHAR(180) DEFAULT '',
   `telepon` VARCHAR(40) DEFAULT '',
   `header_kop` VARCHAR(120) DEFAULT '',
   `footer_kwitansi` VARCHAR(180) DEFAULT '',
   `logo_url` MEDIUMTEXT NULL,
+  `print_settings_json` MEDIUMTEXT NULL,
   `updated_at` DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `jenjang` (
   `id` VARCHAR(10) PRIMARY KEY,
   `nama` VARCHAR(80) NOT NULL,
+  `kode_sekolah` VARCHAR(12) NOT NULL DEFAULT '0000',
   `is_active` TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

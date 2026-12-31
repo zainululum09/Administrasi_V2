@@ -11,6 +11,7 @@ import type {
   TahunAjaran,
   UserRole,
 } from '../src/types';
+import { normalizeKodeSekolah } from '../src/lib/siswaStatus';
 import { buildKelasId, enqueueSyncBatch, getDb, saveDb, writeAudit, type SyncBatchEntry } from './db';
 import { validateSyncEndpointUrl } from './security';
 import {
@@ -1546,11 +1547,18 @@ export async function normalizeAndImportTables(
         const isActive = activeRaw ? !['0', 'false', 'nonaktif', 'tidak'].includes(activeRaw.toLowerCase()) : true;
         if (!activeRaw) addAdj('Menambahkan status is_active = aktif otomatis');
         const idx = jenjangIdxMap.get(id) ?? -1;
-        const rec: Jenjang = { id, nama, is_active: isActive };
+        const prev = idx >= 0 ? db.jenjang[idx] : undefined;
+        const rawKodeSekolah = pickStr(r, ['kode_sekolah', 'kd_sekolah']);
+        const kodeSekolah = rawKodeSekolah
+          ? normalizeKodeSekolah(rawKodeSekolah)
+          : normalizeKodeSekolah(prev?.kode_sekolah);
+        const rec: Jenjang = { id, nama, kode_sekolah: kodeSekolah, is_active: isActive };
         let changed = true;
-        if (idx >= 0) {
-          const prev = db.jenjang[idx];
-          changed = prev.nama !== rec.nama || prev.is_active !== rec.is_active;
+        if (idx >= 0 && prev) {
+          changed =
+            prev.nama !== rec.nama ||
+            prev.is_active !== rec.is_active ||
+            normalizeKodeSekolah(prev.kode_sekolah) !== rec.kode_sekolah;
           db.jenjang[idx] = rec;
           summary.updated++;
         } else {

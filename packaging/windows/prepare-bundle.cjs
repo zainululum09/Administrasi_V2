@@ -46,6 +46,19 @@ for (const docFile of ['.env.example', 'DOKUMENTASI_MIGRASI.md']) {
   }
 }
 
+// Bundle .env if provided before running build-windows.bat (prefer packaging/windows/.env over root .env)
+const envCandidates = [
+  { label: 'packaging/windows/.env', filePath: path.resolve(__dirname, '.env') },
+  { label: '.env (root)', filePath: path.join(rootDir, '.env') },
+];
+const matchedEnv = envCandidates.find((c) => fs.existsSync(c.filePath));
+if (matchedEnv) {
+  fs.copyFileSync(matchedEnv.filePath, path.join(bundleDir, '.env'));
+  console.log(`Menyertakan konfigurasi dari ${matchedEnv.label} ke app-bundle/.env`);
+} else {
+  console.log('Info: file .env tidak ditemukan; default bawaan akan dipakai (bisa ditambahkan setelah instalasi di app-bundle\\.env).');
+}
+
 // Verify icon exists for Inno Setup
 const iconPath = path.resolve(__dirname, 'kassekolah.ico');
 if (!fs.existsSync(iconPath)) {

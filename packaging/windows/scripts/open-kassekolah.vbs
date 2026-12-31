@@ -6,10 +6,97 @@ Dim fso, shell, scriptDir, dataRoot, logFile, url, tries, maxTries
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 
+Dim appRoot, envFile, serverPort
+
 scriptDir = fso.GetParentFolderName(WScript.ScriptFullName)
+appRoot = fso.GetParentFolderName(scriptDir)
+envFile = appRoot & "\app-bundle\.env"
 dataRoot = shell.ExpandEnvironmentStrings("%APPDATA%") & "\KasSekolah"
 logFile = dataRoot & "\server.log"
-url = "http://127.0.0.1:3847"
+
+Function StripEnvValue(raw)
+  Dim s, q, endPos, hashPos
+  s = Trim(raw)
+  If Len(s) = 0 Then
+    StripEnvValue = ""
+    Exit Function
+  End If
+
+  q = Left(s, 1)
+  If (q = """" Or q = "'") And Len(s) >= 2 Then
+    endPos = InStr(2, s, q)
+    If endPos > 1 Then
+      StripEnvValue = Mid(s, 2, endPos - 2)
+      Exit Function
+    End If
+  End If
+
+  hashPos = InStr(s, " #")
+  If hashPos > 0 Then s = Left(s, hashPos - 1)
+  hashPos = InStr(s, vbTab & "#")
+  If hashPos > 0 Then s = Left(s, hashPos - 1)
+  If Left(Trim(s), 1) = "#" Then
+    StripEnvValue = ""
+    Exit Function
+  End If
+
+  StripEnvValue = Trim(s)
+End Function
+
+Function ReadEnvKey(filePath, keyName)
+  Dim ts, line, eq, k, targetKey, bomUtf8
+  ReadEnvKey = ""
+  If Not fso.FileExists(filePath) Then Exit Function
+  targetKey = UCase(Trim(keyName))
+  bomUtf8 = Chr(239) & Chr(187) & Chr(191)
+
+  On Error Resume Next
+  Set ts = fso.OpenTextFile(filePath, 1, False)
+  If Err.Number <> 0 Then
+    Err.Clear
+    On Error GoTo 0
+    Exit Function
+  End If
+  On Error GoTo 0
+
+  Do While Not ts.AtEndOfStream
+    line = Replace(ts.ReadLine(), vbCr, "")
+    If Left(line, 3) = bomUtf8 Then line = Mid(line, 4)
+    If Left(line, 1) = ChrW(&HFEFF) Then line = Mid(line, 2)
+    line = Trim(line)
+    If Len(line) > 0 And Left(line, 1) <> "#" And Left(line, 1) <> ";" Then
+      If LCase(Left(line, 7)) = "export " Then line = Trim(Mid(line, 8))
+      eq = InStr(line, "=")
+      If eq > 1 Then
+        k = UCase(Trim(Left(line, eq - 1)))
+        If k = targetKey Then
+          ReadEnvKey = StripEnvValue(Mid(line, eq + 1))
+        End If
+      End If
+    End If
+  Loop
+  ts.Close
+End Function
+
+Function IsValidPort(rawVal)
+  Dim i, ch, n
+  IsValidPort = False
+  If Len(rawVal) = 0 Or Len(rawVal) > 5 Then Exit Function
+  For i = 1 To Len(rawVal)
+    ch = Mid(rawVal, i, 1)
+    If ch < "0" Or ch > "9" Then Exit Function
+  Next
+  n = CLng(rawVal)
+  If n >= 1 And n <= 65535 Then IsValidPort = True
+End Function
+
+serverPort = ReadEnvKey(envFile, "PORT")
+If Not IsValidPort(serverPort) Then serverPort = ReadEnvKey(envFile, "KS_PORT")
+If Not IsValidPort(serverPort) Then serverPort = Trim(shell.ExpandEnvironmentStrings("%PORT%"))
+If Not IsValidPort(serverPort) Then serverPort = Trim(shell.ExpandEnvironmentStrings("%KS_PORT%"))
+If Not IsValidPort(serverPort) Then serverPort = "3847"
+
+url = "http://127.0.0.1:" & serverPort
 
 Function IsServerReady()
   Dim rc, http

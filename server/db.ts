@@ -848,7 +848,14 @@ export function applyRemoteRecords(bundle: {
     const localTime = Date.parse(db.school_profile.updated_at || '1970-01-01');
     const remoteTime = Date.parse(bundle.school_profile.updated_at || '1970-01-01');
     if (remoteTime >= localTime) {
-      db.school_profile = bundle.school_profile;
+      const incoming = bundle.school_profile;
+      db.school_profile = {
+        ...db.school_profile,
+        ...incoming,
+        app_name: incoming.app_name?.trim() || db.school_profile.app_name || 'KasSekolah',
+        kode_sekolah: incoming.kode_sekolah?.trim() || db.school_profile.kode_sekolah || '0000',
+        print_settings: incoming.print_settings || db.school_profile.print_settings,
+      };
       merged++;
     }
   }
@@ -879,7 +886,34 @@ export function applyRemoteRecords(bundle: {
     }
   };
 
-  mergeSimple(db.jenjang, bundle.jenjang);
+  if (Array.isArray(bundle.jenjang)) {
+    const jenjangMap = new Map<string, number>();
+    db.jenjang.forEach((r, i) => jenjangMap.set(r.id, i));
+    for (const row of bundle.jenjang) {
+      const idx = jenjangMap.get(row.id);
+      if (idx === undefined) {
+        db.jenjang.push({
+          ...row,
+          kode_sekolah:
+            typeof row.kode_sekolah === 'string' && row.kode_sekolah.trim()
+              ? row.kode_sekolah.trim()
+              : '0000',
+        });
+        jenjangMap.set(row.id, db.jenjang.length - 1);
+        merged++;
+      } else {
+        const prev = db.jenjang[idx];
+        db.jenjang[idx] = {
+          ...prev,
+          ...row,
+          kode_sekolah:
+            typeof row.kode_sekolah === 'string' && row.kode_sekolah.trim()
+              ? row.kode_sekolah.trim()
+              : prev.kode_sekolah || '0000',
+        };
+      }
+    }
+  }
   if (!Array.isArray(db.kelas)) db.kelas = [];
   mergeSimple(db.kelas, bundle.kelas);
   mergeSimple(db.tahun_ajaran, bundle.tahun_ajaran);

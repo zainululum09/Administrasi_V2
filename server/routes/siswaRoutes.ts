@@ -548,10 +548,30 @@ router.get('/api/siswa/:nis', requireAuth, (req, res) => {
     .filter((p) => p.jenis === 'SPP' && p.id_tahun === tahun && p.id_bulan)
     .map((p) => p.id_bulan as string);
 
+  const tahunMap = new Map(db.tahun_ajaran.map((t) => [t.id, t.label]));
+  const kelasHistory = db.kelas_siswa
+    .filter((k) => !k.deleted_at && k.nis === nis)
+    .sort((a, b) => {
+      const taCmp = b.id_tahun.localeCompare(a.id_tahun, 'id', { numeric: true });
+      if (taCmp !== 0) return taCmp;
+      return `${b.tgl_upload || ''}|${b.updated_at || ''}`.localeCompare(
+        `${a.tgl_upload || ''}|${a.updated_at || ''}`
+      );
+    })
+    .map((k) => ({
+      id: k.id,
+      id_tahun: k.id_tahun,
+      tahun_label: tahunMap.get(k.id_tahun) || k.id_tahun,
+      nama_kelas: k.nama_kelas,
+      tgl_upload: k.tgl_upload,
+      updated_at: k.updated_at,
+    }));
+
   res.json({
     siswa,
     tahun_ajaran: tahun,
     spp_paid_months: [...new Set(sppPaidMonths)],
+    kelas_history: kelasHistory,
     payments,
   });
 });
@@ -625,17 +645,50 @@ router.put('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', '
     res.status(404).json({ error: 'Siswa tidak ditemukan.' });
     return;
   }
+  const prevKelas = rec.kelas;
+  const nextKelas = parsed.data.kelas.trim();
+  const ts = new Date().toISOString();
+  const today = ts.slice(0, 10);
   Object.assign(rec, {
     nama: parsed.data.nama.trim(),
     id_jenjang: parsed.data.id_jenjang.trim(),
-    kelas: parsed.data.kelas.trim(),
+    kelas: nextKelas,
     spp_nominal: parsed.data.spp_nominal,
     angkatan: parsed.data.angkatan,
     ttl: parsed.data.ttl?.trim() || '',
     kelamin: parsed.data.kelamin || '',
-    updated_at: new Date().toISOString(),
+    updated_at: ts,
   });
   enqueueSync('siswa', rec.nis, 'upsert', rec as unknown as Record<string, unknown>);
+
+  // Keep active academic year kelas_siswa in sync when student class is edited directly
+  if (nextKelas) {
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
+    const existingKs = db.kelas_siswa.find(
+      (k) => !k.deleted_at && k.nis === rec.nis && k.id_tahun === activeTa
+    );
+    if (existingKs) {
+      if (existingKs.nama_kelas !== nextKelas) {
+        existingKs.nama_kelas = nextKelas;
+        existingKs.tgl_upload = today;
+        existingKs.updated_at = ts;
+        enqueueSync('kelas_siswa', existingKs.id, 'upsert', existingKs as unknown as Record<string, unknown>);
+      }
+    } else if (prevKelas !== nextKelas || nextKelas) {
+      const ks = {
+        id: crypto.randomUUID(),
+        nis: rec.nis,
+        id_tahun: activeTa,
+        nama_kelas: nextKelas,
+        tgl_upload: today,
+        updated_at: ts,
+        deleted_at: null,
+      };
+      db.kelas_siswa.push(ks);
+      enqueueSync('kelas_siswa', ks.id, 'upsert', ks as unknown as Record<string, unknown>);
+    }
+  }
+
   writeAudit(req.auth!, 'UPDATE', 'siswa', `Memperbarui siswa ${rec.nis} - ${rec.nama}.`);
   saveDb();
   res.json(rec);
@@ -698,13 +751,17 @@ router.post('/api/siswa/mapping', requireAuth, requireRoles('superadmin', 'admin
   const ts = new Date().toISOString();
   const today = ts.slice(0, 10);
   const siswaMap = new Map(db.siswa.filter((s) => !s.deleted_at).map((s) => [s.nis, s]));
+  const ksByKey = new Map(
+    db.kelas_siswa.filter((k) => !k.deleted_at).map((k) => [`${k.nis}:${k.id_tahun}`, k])
+  );
   const entries: SyncBatchEntry[] = [];
+  const namaKelasBaru = parsed.data.nama_kelas_baru.trim();
   let updated = 0;
 
   for (const nis of parsed.data.nis_list) {
     const siswa = siswaMap.get(nis);
     if (!siswa) continue;
-    siswa.kelas = parsed.data.nama_kelas_baru.trim();
+    siswa.kelas = namaKelasBaru;
     if (parsed.data.id_jenjang_baru) siswa.id_jenjang = parsed.data.id_jenjang_baru;
     siswa.updated_at = ts;
     entries.push({
@@ -714,22 +771,37 @@ router.post('/api/siswa/mapping', requireAuth, requireRoles('superadmin', 'admin
       payload: siswa as unknown as Record<string, unknown>,
     });
 
-    const ks = {
-      id: crypto.randomUUID(),
-      nis,
-      id_tahun: parsed.data.id_tahun,
-      nama_kelas: parsed.data.nama_kelas_baru.trim(),
-      tgl_upload: today,
-      updated_at: ts,
-      deleted_at: null,
-    };
-    db.kelas_siswa.push(ks);
-    entries.push({
-      entityType: 'kelas_siswa',
-      entityId: ks.id,
-      operation: 'upsert',
-      payload: ks,
-    });
+    const ksKey = `${nis}:${parsed.data.id_tahun}`;
+    const existingKs = ksByKey.get(ksKey);
+    if (existingKs) {
+      existingKs.nama_kelas = namaKelasBaru;
+      existingKs.tgl_upload = today;
+      existingKs.updated_at = ts;
+      entries.push({
+        entityType: 'kelas_siswa',
+        entityId: existingKs.id,
+        operation: 'upsert',
+        payload: existingKs as unknown as Record<string, unknown>,
+      });
+    } else {
+      const ks = {
+        id: crypto.randomUUID(),
+        nis,
+        id_tahun: parsed.data.id_tahun,
+        nama_kelas: namaKelasBaru,
+        tgl_upload: today,
+        updated_at: ts,
+        deleted_at: null,
+      };
+      db.kelas_siswa.push(ks);
+      ksByKey.set(ksKey, ks);
+      entries.push({
+        entityType: 'kelas_siswa',
+        entityId: ks.id,
+        operation: 'upsert',
+        payload: ks,
+      });
+    }
     updated++;
   }
 

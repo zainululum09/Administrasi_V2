@@ -1,10 +1,57 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 
-const SERVER_PORT = process.env.KS_PORT || '3847';
-const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
+function readEnvFile(filePath) {
+  const vars = {};
+  if (!fs.existsSync(filePath)) return vars;
+  try {
+    const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+      const cleaned = line.startsWith('export ') ? line.slice(7).trim() : line;
+      const eq = cleaned.indexOf('=');
+      if (eq <= 0) continue;
+      const key = cleaned.slice(0, eq).trim();
+      let val = cleaned.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      } else {
+        const hashIdx = val.search(/\s+#/);
+        if (hashIdx >= 0) val = val.slice(0, hashIdx).trim();
+      }
+      if (key && val !== '') {
+        vars[key] = val;
+      }
+    }
+  } catch {
+    // ignore unreadable .env
+  }
+  return vars;
+}
+
+function getAppRoot() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'app-bundle')
+    : path.resolve(__dirname, '../../..');
+}
+
+function resolvePort(fileEnv) {
+  const candidates = [process.env.PORT, process.env.KS_PORT, fileEnv.PORT, fileEnv.KS_PORT];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const n = Number(String(raw).trim());
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) return String(n);
+  }
+  return '3847';
+}
+
+const initialFileEnv = readEnvFile(path.join(getAppRoot(), '.env'));
+let SERVER_PORT = resolvePort(initialFileEnv);
+let SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
 
 let mainWindow = null;
 let serverProc = null;
@@ -33,18 +80,20 @@ async function waitForServer(timeoutMs = 20000) {
 }
 
 function startLocalBackend() {
-  const appRoot = app.isPackaged
-    ? path.join(process.resourcesPath, 'app-bundle')
-    : path.resolve(__dirname, '../../..');
+  const appRoot = getAppRoot();
+  const fileEnv = readEnvFile(path.join(appRoot, '.env'));
+  SERVER_PORT = resolvePort(fileEnv);
+  SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
 
   const serverEntry = path.join(appRoot, 'server.mjs');
-  const dataDir = path.join(app.getPath('userData'), 'data');
+  const defaultDataDir = path.join(app.getPath('userData'), 'data');
 
   const env = {
+    ...fileEnv,
     ...process.env,
-    NODE_ENV: 'production',
+    NODE_ENV: process.env.NODE_ENV || fileEnv.NODE_ENV || 'production',
     PORT: SERVER_PORT,
-    DATA_DIR: dataDir,
+    DATA_DIR: process.env.DATA_DIR || fileEnv.DATA_DIR || defaultDataDir,
     // Electron runs Node runtime directly via ELECTRON_RUN_AS_NODE
     ELECTRON_RUN_AS_NODE: '1',
   };

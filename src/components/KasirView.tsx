@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, CalendarDays, Check, Clock, Plus, Printer, ReceiptText, Search, Trash2 } from 'lucide-react';
+import { Calendar, CalendarDays, Check, Clock, History, Plus, Printer, ReceiptText, Search, Trash2 } from 'lucide-react';
 import { notifyError, notifySuccess, promptVoidReasonDialog } from '../lib/alerts';
 import { IS_PROD, apiFetch, formatAngka, formatRupiah, formatTanggal, todayIsoDate } from '../lib/api';
 import { isAlumniKelas } from '../lib/siswaStatus';
 import { TablePagination, usePagination } from './TablePagination';
-import type { LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa, UserRole } from '../types';
+import type { KelasHistoryItem, LastTransactionSummary, MasterData, Pembayaran, ReceiptData, Siswa, UserRole } from '../types';
 
 interface CartItem {
   key: string;
@@ -34,6 +34,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
   }, [defaultTa]);
   const [tanggal, setTanggal] = useState(todayIsoDate());
   const [paidMonths, setPaidMonths] = useState<string[]>([]);
+  const [kelasHistory, setKelasHistory] = useState<KelasHistoryItem[]>([]);
   const [history, setHistory] = useState<Pembayaran[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [lastTx, setLastTx] = useState<LastTransactionSummary[]>([]);
@@ -86,10 +87,12 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
         siswa: Siswa;
         tahun_ajaran: string;
         spp_paid_months: string[];
+        kelas_history?: KelasHistoryItem[];
         payments: Pembayaran[];
       }>(`/api/siswa/${encodeURIComponent(nis)}?tahun=${encodeURIComponent(ta)}`);
       setSelectedSiswa(res.siswa);
       setPaidMonths(res.spp_paid_months);
+      setKelasHistory(Array.isArray(res.kelas_history) ? res.kelas_history : []);
       setHistory(res.payments);
       setSearchQuery(`${res.siswa.nis} - ${res.siswa.nama}`);
       setSuggestions([]);
@@ -585,6 +588,31 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
 
             {tab === 'riwayat' && (
               <div className="ks-card ks-page-enter overflow-hidden">
+                {kelasHistory.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                      <History className="h-3.5 w-3.5 text-indigo-700" />
+                      Riwayat Kelas:
+                    </span>
+                    {kelasHistory.map((kh) => {
+                      const isTaActive = master.tahun_ajaran.find((t) => t.id === kh.id_tahun)?.is_active;
+                      return (
+                        <span
+                          key={kh.id}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] ${
+                            isTaActive
+                              ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
+                              : 'border-slate-200 bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <span className="font-mono tabular-nums">{kh.tahun_label}</span>
+                          <span className="text-slate-400">·</span>
+                          <span className="font-semibold">{kh.nama_kelas}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 bg-slate-50/60 px-4 py-2 text-[11px] text-slate-600">
                   <span className="inline-flex items-center gap-1">
                     <CalendarDays className="h-3.5 w-3.5 text-indigo-700" />

@@ -174,6 +174,15 @@ export interface KelasSiswa {
   deleted_at: string | null;
 }
 
+export interface KelasHistoryItem {
+  id: string;
+  id_tahun: string;
+  tahun_label: string;
+  nama_kelas: string;
+  tgl_upload: string;
+  updated_at: string;
+}
+
 export interface Pembayaran {
   id: string;
   kode_transaksi: string;

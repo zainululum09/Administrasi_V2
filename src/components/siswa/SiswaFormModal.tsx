@@ -1,8 +1,8 @@
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCw, X } from 'lucide-react';
+import { History, RefreshCw, X } from 'lucide-react';
 import { isAlumniKelas, normalizeKodeSekolah, sortKelasItems } from '../../lib/siswaStatus';
-import type { MasterData } from '../../types';
+import type { KelasHistoryItem, MasterData } from '../../types';
 
 export interface SiswaFormState {
   nis: string;
@@ -21,6 +21,8 @@ interface SiswaFormModalProps {
   form: SiswaFormState;
   master: MasterData;
   autoNisLoading?: boolean;
+  kelasHistory?: KelasHistoryItem[];
+  kelasHistoryLoading?: boolean;
   onChange: (next: SiswaFormState) => void;
   onNisManualEdit?: (nis: string) => void;
   onRegenerateNis?: () => void;
@@ -34,6 +36,8 @@ export function SiswaFormModal({
   form,
   master,
   autoNisLoading = false,
+  kelasHistory = [],
+  kelasHistoryLoading = false,
   onChange,
   onNisManualEdit,
   onRegenerateNis,
@@ -216,6 +220,44 @@ export function SiswaFormModal({
               />
             </div>
           </div>
+          {editingNis && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <History className="h-3.5 w-3.5 text-indigo-700" />
+                <span>Riwayat Kelas (per Tahun Ajaran)</span>
+              </div>
+              {kelasHistoryLoading ? (
+                <p className="text-[11px] text-slate-500">Memuat riwayat kelas...</p>
+              ) : kelasHistory.length === 0 ? (
+                <p className="text-[11px] text-slate-500">
+                  Belum ada catatan riwayat kelas untuk siswa ini.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {kelasHistory.map((h) => {
+                    const isTaActive = master.tahun_ajaran.find((t) => t.id === h.id_tahun)?.is_active;
+                    return (
+                      <div
+                        key={h.id}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] ${
+                          isTaActive
+                            ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
+                            : 'border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        <span className="font-mono font-medium tabular-nums">{h.tahun_label}</span>
+                        <span className="text-slate-400">·</span>
+                        <span className="font-semibold">{h.nama_kelas}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="mt-2 text-[11px] text-slate-500">
+                Perubahan kelas di form ini hanya menyinkronkan Tahun Ajaran aktif. Gunakan Mapping Kelas untuk kenaikan tahun ajaran.
+              </p>
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"

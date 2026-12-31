@@ -24,7 +24,7 @@ import {
 import { SiswaFormModal, type SiswaFormState } from './siswa/SiswaFormModal';
 import { SiswaTemplateModal } from './siswa/SiswaTemplateModal';
 import { TablePagination, usePagination } from './TablePagination';
-import type { MasterData, Siswa } from '../types';
+import type { KelasHistoryItem, MasterData, Siswa } from '../types';
 
 async function readSpreadsheetRows(file: File): Promise<string[][]> {
   if (file.name.toLowerCase().endsWith('.xlsx')) {
@@ -110,6 +110,8 @@ export function SiswaView({
   // Add/Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNis, setEditingNis] = useState<string | null>(null);
+  const [kelasHistory, setKelasHistory] = useState<KelasHistoryItem[]>([]);
+  const [kelasHistoryLoading, setKelasHistoryLoading] = useState(false);
   const [form, setForm] = useState<SiswaFormState>({
     nis: '',
     nama: '',
@@ -440,6 +442,8 @@ export function SiswaView({
 
   const openAdd = () => {
     setEditingNis(null);
+    setKelasHistory([]);
+    setKelasHistoryLoading(false);
     nisManuallyEditedRef.current = false;
     nextNisSeqRef.current += 1;
     setAutoNisLoading(false);
@@ -459,6 +463,8 @@ export function SiswaView({
 
   const openEdit = (s: Siswa) => {
     setEditingNis(s.nis);
+    setKelasHistory([]);
+    setKelasHistoryLoading(true);
     nisManuallyEditedRef.current = true;
     nextNisSeqRef.current += 1;
     setAutoNisLoading(false);
@@ -473,6 +479,16 @@ export function SiswaView({
       ttl: s.ttl,
     });
     setModalOpen(true);
+    void apiFetch<{ kelas_history?: KelasHistoryItem[] }>(`/api/siswa/${encodeURIComponent(s.nis)}`)
+      .then((res) => {
+        setKelasHistory(Array.isArray(res.kelas_history) ? res.kelas_history : []);
+      })
+      .catch(() => {
+        setKelasHistory([]);
+      })
+      .finally(() => {
+        setKelasHistoryLoading(false);
+      });
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -1242,6 +1258,8 @@ export function SiswaView({
         form={form}
         master={master}
         autoNisLoading={autoNisLoading}
+        kelasHistory={kelasHistory}
+        kelasHistoryLoading={kelasHistoryLoading}
         onChange={handleFormChange}
         onNisManualEdit={handleNisManualEdit}
         onRegenerateNis={handleRegenerateNis}

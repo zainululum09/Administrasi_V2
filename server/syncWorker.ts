@@ -671,6 +671,7 @@ export const REMOTE_TRUNCATABLE_TABLES = new Set<string>([
   'jenis_masuk',
   'jenis_keluar',
   'jenjang',
+  'kelas',
   'tahun_ajaran',
 ]);
 

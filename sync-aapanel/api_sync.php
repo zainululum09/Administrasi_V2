@@ -270,15 +270,20 @@ if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$isSafeLogo) {
                     $logoUrl = '';
                 }
-                $stmt = $pdo->prepare(
-                    'INSERT INTO school_profile (id, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, updated_at)
-                     VALUES (1, :nama, :alamat, :telp, :kop, :footer, :logo, :updated)
-                     ON DUPLICATE KEY UPDATE
-                       nama_sekolah=VALUES(nama_sekolah), alamat_singkat=VALUES(alamat_singkat),
-                       telepon=VALUES(telepon), header_kop=VALUES(header_kop),
-                       footer_kwitansi=VALUES(footer_kwitansi), logo_url=VALUES(logo_url), updated_at=VALUES(updated_at)'
-                );
-                $stmt->execute([
+                $hasAppName = tableHasColumn($pdo, 'school_profile', 'app_name');
+                $hasPrintSettings = tableHasColumn($pdo, 'school_profile', 'print_settings_json');
+                $cols = ['id', 'nama_sekolah', 'alamat_singkat', 'telepon', 'header_kop', 'footer_kwitansi', 'logo_url', 'updated_at'];
+                $vals = ['1', ':nama', ':alamat', ':telp', ':kop', ':footer', ':logo', ':updated'];
+                $updates = [
+                    'nama_sekolah=VALUES(nama_sekolah)',
+                    'alamat_singkat=VALUES(alamat_singkat)',
+                    'telepon=VALUES(telepon)',
+                    'header_kop=VALUES(header_kop)',
+                    'footer_kwitansi=VALUES(footer_kwitansi)',
+                    'logo_url=VALUES(logo_url)',
+                    'updated_at=VALUES(updated_at)',
+                ];
+                $params = [
                     ':nama' => (string)($p['nama_sekolah'] ?? ''),
                     ':alamat' => (string)($p['alamat_singkat'] ?? ''),
                     ':telp' => (string)($p['telepon'] ?? ''),
@@ -286,18 +291,59 @@ if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':footer' => (string)($p['footer_kwitansi'] ?? ''),
                     ':logo' => $logoUrl,
                     ':updated' => isoToMysql($p['updated_at'] ?? null) ?? gmdate('Y-m-d H:i:s'),
-                ]);
+                ];
+                if ($hasAppName) {
+                    $cols[] = 'app_name';
+                    $vals[] = ':app_name';
+                    $updates[] = 'app_name=VALUES(app_name)';
+                    $params[':app_name'] = substr(trim((string)($p['app_name'] ?? 'KasSekolah')) ?: 'KasSekolah', 0, 80);
+                }
+                if ($hasPrintSettings) {
+                    $printJson = null;
+                    if (array_key_exists('print_settings', $p) && is_array($p['print_settings'])) {
+                        $encoded = json_encode($p['print_settings'], $__jsonFlags);
+                        if ($encoded !== false) $printJson = $encoded;
+                    } elseif (isset($p['print_settings_json']) && is_string($p['print_settings_json']) && trim($p['print_settings_json']) !== '') {
+                        $decoded = json_decode($p['print_settings_json'], true);
+                        if (is_array($decoded)) $printJson = json_encode($decoded, $__jsonFlags);
+                    }
+                    $cols[] = 'print_settings_json';
+                    $vals[] = ':print_settings_json';
+                    $updates[] = 'print_settings_json=VALUES(print_settings_json)';
+                    $params[':print_settings_json'] = $printJson;
+                }
+                $stmt = $pdo->prepare(
+                    'INSERT INTO school_profile (' . implode(', ', $cols) . ') VALUES (' . implode(', ', $vals) . ') ' .
+                    'ON DUPLICATE KEY UPDATE ' . implode(', ', $updates)
+                );
+                $stmt->execute($params);
                 $processed++;
             } elseif ($type === 'jenjang') {
-                $stmt = $pdo->prepare(
-                    'INSERT INTO jenjang (id, nama, is_active) VALUES (:id, :nama, :active)
-                     ON DUPLICATE KEY UPDATE nama=VALUES(nama), is_active=VALUES(is_active)'
-                );
-                $stmt->execute([
-                    ':id' => (string)($p['id'] ?? ''),
-                    ':nama' => (string)($p['nama'] ?? ''),
-                    ':active' => array_key_exists('is_active', $p) ? (!empty($p['is_active']) ? 1 : 0) : 1,
-                ]);
+                $hasKodeSekolah = tableHasColumn($pdo, 'jenjang', 'kode_sekolah');
+                $rawKode = preg_replace('/[^A-Za-z0-9]/', '', (string)($p['kode_sekolah'] ?? ''));
+                $kodeSekolah = $rawKode !== '' ? substr($rawKode, 0, 12) : '0000';
+                if ($hasKodeSekolah) {
+                    $stmt = $pdo->prepare(
+                        'INSERT INTO jenjang (id, nama, kode_sekolah, is_active) VALUES (:id, :nama, :kode, :active)
+                         ON DUPLICATE KEY UPDATE nama=VALUES(nama), kode_sekolah=VALUES(kode_sekolah), is_active=VALUES(is_active)'
+                    );
+                    $stmt->execute([
+                        ':id' => (string)($p['id'] ?? ''),
+                        ':nama' => (string)($p['nama'] ?? ''),
+                        ':kode' => $kodeSekolah,
+                        ':active' => array_key_exists('is_active', $p) ? (!empty($p['is_active']) ? 1 : 0) : 1,
+                    ]);
+                } else {
+                    $stmt = $pdo->prepare(
+                        'INSERT INTO jenjang (id, nama, is_active) VALUES (:id, :nama, :active)
+                         ON DUPLICATE KEY UPDATE nama=VALUES(nama), is_active=VALUES(is_active)'
+                    );
+                    $stmt->execute([
+                        ':id' => (string)($p['id'] ?? ''),
+                        ':nama' => (string)($p['nama'] ?? ''),
+                        ':active' => array_key_exists('is_active', $p) ? (!empty($p['is_active']) ? 1 : 0) : 1,
+                    ]);
+                }
                 $processed++;
             } elseif ($type === 'kelas') {
                 $stmt = $pdo->prepare(
@@ -493,6 +539,16 @@ if (($action === 'pull' || $action === 'restore') && $_SERVER['REQUEST_METHOD'] 
             if (!empty($profRows[0])) {
                 $profile = $profRows[0];
                 $profile['id'] = (int)($profile['id'] ?? 1);
+                if (array_key_exists('print_settings_json', $profile)) {
+                    $rawPrint = $profile['print_settings_json'];
+                    unset($profile['print_settings_json']);
+                    if (is_string($rawPrint) && trim($rawPrint) !== '') {
+                        $decodedPrint = json_decode($rawPrint, true);
+                        if (is_array($decodedPrint)) {
+                            $profile['print_settings'] = $decodedPrint;
+                        }
+                    }
+                }
                 $profile['updated_at'] = isset($profile['updated_at']) ? mysqlToIso((string)$profile['updated_at']) : null;
             }
         }
@@ -510,6 +566,10 @@ if (($action === 'pull' || $action === 'restore') && $_SERVER['REQUEST_METHOD'] 
 
         $jenjangRows = array_map(function ($r) {
             $r['is_active'] = !array_key_exists('is_active', $r) || !empty($r['is_active']);
+            if (array_key_exists('kode_sekolah', $r)) {
+                $cleanKode = preg_replace('/[^A-Za-z0-9]/', '', (string)($r['kode_sekolah'] ?? ''));
+                $r['kode_sekolah'] = $cleanKode !== '' ? substr($cleanKode, 0, 12) : '0000';
+            }
             return $r;
         }, $fetchSmallTable('jenjang'));
 

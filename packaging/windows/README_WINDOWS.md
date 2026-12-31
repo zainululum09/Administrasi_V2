@@ -4,8 +4,8 @@ KasSekolah dikemas sebagai **aplikasi web lokal yang tetap dibuka lewat browser*
 
 Saat installer `KasSekolah-Setup-2.0.0.exe` dipasang di komputer Windows:
 - **Server otomatis berjalan diam di latar belakang setiap Windows start** (tanpa jendela hitam CMD) melalui folder Startup pengguna (`KasSekolah Server.lnk`).
-- **Shortcut Desktop & Start Menu** memakai ikon `kassekolah.ico`, otomatis menyalakan server secara diam jika belum aktif, lalu **membuka KasSekolah di browser default** (`http://127.0.0.1:3847`).
-- **Mode produksi aktif otomatis** (`NODE_ENV=production`) sehingga label bantu / simulasi disembunyikan.
+- **Shortcut Desktop & Start Menu** memakai ikon `kassekolah.ico`, otomatis menyalakan server secara diam jika belum aktif, lalu **membuka KasSekolah di browser default** sesuai `PORT` di `.env` (default `http://127.0.0.1:3847` jika belum diatur).
+- **Mode produksi aktif otomatis** (`NODE_ENV=production`) kecuali diubah di `.env`.
 - **Database SQLite utama & antrean aman** disimpan di `Documents\KasSekolah\data` (`kassekolah.sqlite` & `sync_queue.sqlite`) — folder bisa disesuaikan saat wizard instalasi dan tidak ikut terhapus saat update atau uninstall.
 - **Log server** tersimpan di `%APPDATA%\KasSekolah\server.log` untuk memudahkan diagnosa jika server gagal aktif.
 
@@ -26,7 +26,7 @@ packaging\windows\release\KasSekolah-Setup-2.0.0.exe
 Isi paket `app-bundle` yang sudah disertakan otomatis:
 - Frontend hasil build (`dist/`) & backend (`server.mjs`) + dependensi produksi (`express`, `dotenv`, `zod`, `write-excel-file`) dengan SQLite bawaan Node.js 22 (`node:sqlite`, mode WAL).
 - Folder `sync-aapanel/` terbaru (`api_sync.php` dengan dukungan `Authorization` & `X-Sync-Token`, `.htaccess`, `config.example.php`, `schema_mysql.sql`, `README_AAPANEL.md`).
-- File `.env.example` dan `DOKUMENTASI_MIGRASI.md`.
+- File `.env.example`, `DOKUMENTASI_MIGRASI.md`, serta `.env` (jika ada di `packaging/windows/.env` atau root `.env` saat menjalankan `build-windows.bat`).
 
 ## Opsi Menjalankan Tanpa Installer (Langsung dari Folder Proyek)
 Jika tidak ingin membuat installer `.exe`, jalankan:
@@ -52,9 +52,15 @@ Jalankan `Hentikan Server KasSekolah` dari Start Menu (atau `packaging\windows\s
 - Pasang driver printer thermal 80mm di Windows dan atur ukuran kertas ke `80mm x 297mm` (atau roll).
 - Pada dialog cetak browser, pilih **Margins: None** dan nonaktifkan **Headers and footers** agar lebar struk presisi.
 
-## Catatan Koneksi Lokal (phpMyAdmin / XAMPP / Sync Localhost)
-Jika ingin menarik data dari `http://127.0.0.1/phpmyadmin` atau sinkronisasi ke `http://localhost/sync-aapanel/api_sync.php` di komputer yang sama, buat file `.env` di dalam `%LOCALAPPDATA%\KasSekolah\app-bundle\.env` berisi:
+## Pengaturan `.env` (Sebelum Build & Setelah Instalasi)
+- **Sebelum `build-windows.bat`**: letakkan `.env` di `packaging/windows/.env` (prioritas utama) atau di root proyek (`.env`). `prepare-bundle.cjs` akan menyalinnya ke `app-bundle/.env`.
+- **Setelah instalasi**: semua konfigurasi (`PORT`, `NODE_ENV`, `DATA_DIR`, `SQLITE_QUEUE_DIR`, `ALLOW_LOCAL_SYNC_TARGET`, `SYNC_API_TOKEN`, dll.) dibaca dari `%LOCALAPPDATA%\KasSekolah\app-bundle\.env`. Saat update/install ulang, file `.env` yang sudah ada di PC target **tidak akan tertimpa**.
+- Skrip `run-server.bat`, `open-kassekolah.vbs`, dan `stop-server.bat` otomatis mengikuti `PORT` dari `.env` (default `3847` jika kosong).
+
+Contoh isi `.env` untuk mengubah port dan mengizinkan koneksi lokal (phpMyAdmin / XAMPP / Sync Localhost):
 ```env
+PORT=3005
 ALLOW_LOCAL_SYNC_TARGET=true
 ```
-(file `.env` tidak akan tertimpa saat update installer), lalu hentikan dan jalankan ulang server KasSekolah.
+Setelah mengubah `.env`, hentikan lalu jalankan ulang server KasSekolah agar pengaturan baru aktif.
+

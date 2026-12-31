@@ -9,6 +9,20 @@ import { getSppMatrixByYear, listKas, listPembayaran } from '../txRepo';
 
 const router = Router();
 
+function getLatestKelasHistoryByNis(db: ReturnType<typeof getDb>, tahun: string) {
+  const latest = new Map<string, (typeof db.kelas_siswa)[number]>();
+  for (const ks of db.kelas_siswa) {
+    if (ks.deleted_at || ks.id_tahun !== tahun) continue;
+    const prev = latest.get(ks.nis);
+    const curKey = `${ks.tgl_upload || ''}|${ks.updated_at || ''}`;
+    const prevKey = prev ? `${prev.tgl_upload || ''}|${prev.updated_at || ''}` : '';
+    if (!prev || curKey >= prevKey) {
+      latest.set(ks.nis, ks);
+    }
+  }
+  return latest;
+}
+
 router.get('/api/laporan', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
   const db = getDb();
   const today = getServerTodayYmd();
@@ -164,16 +178,7 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
   }
 
   // Build latest kelas_siswa record per NIS for the requested TA
-  const latestHistoryByNis = new Map<string, (typeof db.kelas_siswa)[number]>();
-  for (const ks of db.kelas_siswa) {
-    if (ks.deleted_at || ks.id_tahun !== tahun) continue;
-    const prev = latestHistoryByNis.get(ks.nis);
-    const curKey = `${ks.tgl_upload || ''}|${ks.updated_at || ''}`;
-    const prevKey = prev ? `${prev.tgl_upload || ''}|${prev.updated_at || ''}` : '';
-    if (!prev || curKey >= prevKey) {
-      latestHistoryByNis.set(ks.nis, ks);
-    }
-  }
+  const latestHistoryByNis = getLatestKelasHistoryByNis(db, tahun);
 
   let students: Array<{
     nis: string;
@@ -336,13 +341,33 @@ router.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin',
     }
   } else if (mode === 'kelas') {
     const kelas = String(req.query.kelas || 'ALL');
-    rows = listPembayaran({
+    const allYearRows = listPembayaran({
       idTahun: tahun,
-      kelas,
       jenis: jenis !== 'ALL' ? jenis : undefined,
       jenisNot: 'SPP',
       orderBy: 'asc',
     });
+    if (kelas === 'ALL') {
+      rows = allYearRows;
+    } else {
+      const latestHistoryByNis = getLatestKelasHistoryByNis(db, tahun);
+      const memberNis = new Set<string>();
+      for (const [nis, ks] of latestHistoryByNis.entries()) {
+        if (ks.nama_kelas === kelas) memberNis.add(nis);
+      }
+      // Fallback to current siswa.kelas only for active TA when no class history exists for that class
+      if (memberNis.size === 0 && tahun === activeTa) {
+        for (const s of db.siswa) {
+          if (!s.deleted_at && s.kelas === kelas) memberNis.add(s.nis);
+        }
+      }
+      rows = allYearRows
+        .filter((p) => memberNis.has(p.nis) || p.ket_kelas === kelas)
+        .map((p) => ({
+          ...p,
+          ket_kelas: latestHistoryByNis.get(p.nis)?.nama_kelas || p.ket_kelas || kelas,
+        }));
+    }
   } else {
     const today = getServerTodayYmd();
     const start = String(req.query.start || today);

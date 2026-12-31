@@ -31,3 +31,13 @@ Folder `sync-aapanel/` ini digunakan sebagai tujuan **backup otomatis** dan **re
 - Pastikan nilai `api_token` di `config.php` **sama persis** dengan **Token API** di menu **Sinkronisasi** KasSekolah (atau `SYNC_API_TOKEN` di `.env`).
 - Jika memakai Apache/XAMPP, salin ulang `api_sync.php` terbaru dan file `.htaccess` ke folder `htdocs/sync-aapanel/`.
 
+## 4. Pembaruan Skema MySQL Lama (aaPanel)
+Jika database MySQL cloud sudah terpasang dari versi sebelumnya, jalankan perintah SQL berikut di phpMyAdmin agar `kode_sekolah` per jenjang, `app_name`, dan pengaturan cetak ikut tersinkronisasi:
+```sql
+ALTER TABLE `school_profile`
+  ADD COLUMN `app_name` VARCHAR(80) NOT NULL DEFAULT 'KasSekolah' AFTER `id`,
+  ADD COLUMN `print_settings_json` MEDIUMTEXT NULL AFTER `logo_url`;
+
+ALTER TABLE `jenjang`
+  ADD COLUMN `kode_sekolah` VARCHAR(12) NOT NULL DEFAULT '0000' AFTER `nama`;
+```

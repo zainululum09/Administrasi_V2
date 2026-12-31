@@ -37,6 +37,8 @@ Name: "autostart"; Description: "Jalankan server {#AppName} otomatis di latar be
 Source: "kassekolah.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "runtime\node.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "app-bundle\*"; DestDir: "{app}\app-bundle"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: ".env"
+; Salin .env bawaan build hanya jika belum ada di PC target agar pengaturan pasca-instalasi tidak tertimpa saat update
+Source: "app-bundle\.env"; DestDir: "{app}\app-bundle"; Flags: onlyifdoesntexist skipifsourcedoesntexist uninsneveruninstall
 Source: "scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion
 
 [Icons]
