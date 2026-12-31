@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -10,6 +12,13 @@
     font-family: var(--font-sans);
     background-color: #f4f6fb;
     color: #0f172a;
+    color-scheme: light;
+  }
+
+  html.dark {
+    background-color: #0b1220;
+    color: #f1f5f9;
+    color-scheme: dark;
   }
 
   .tabular-nums {
@@ -159,6 +168,529 @@
   }
 }
 
+/* ============================================================================
+   Centralized Dark Theme (applies when <html class="dark"> is active)
+   Print previews (.print-thermal-80, .print-a4-sheet) and brand gradients
+   ([data-ks-brand]) are explicitly isolated to preserve exact appearance.
+   ============================================================================ */
+html.dark body {
+  background-color: #0b1220 !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .ks-card {
+  background-color: #111a2c;
+  border-color: #25344f;
+}
+
+html.dark .ks-card-hover:hover {
+  border-color: #364b70;
+  box-shadow: 0 12px 30px -18px rgba(2, 6, 23, 0.8);
+}
+
+html.dark .ks-btn-primary {
+  background: linear-gradient(135deg, #2563eb 0%, #0d9488 100%);
+  color: #ffffff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+
+html.dark .ks-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: 0 8px 22px -6px rgba(37, 99, 235, 0.55);
+}
+
+html.dark .ks-btn-primary:disabled {
+  opacity: 0.45;
+}
+
+/* Dark scrollbars */
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334566;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475f8a;
+}
+
+/* Dark SweetAlert2 popups & toasts */
+html.dark .swal2-popup.ks-swal-popup,
+html.dark .swal2-popup.ks-swal-toast {
+  background: #111a2c !important;
+  border-color: #2c3e5e !important;
+  box-shadow: 0 24px 54px -20px rgba(2, 6, 23, 0.85) !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .swal2-title {
+  color: #f8fafc !important;
+}
+
+html.dark .swal2-html-container,
+html.dark .swal2-input-label {
+  color: #cbd5e1 !important;
+}
+
+html.dark .swal2-textarea,
+html.dark .swal2-input,
+html.dark .swal2-select {
+  background-color: #0b1220 !important;
+  border-color: #334566 !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .swal2-textarea::placeholder,
+html.dark .swal2-input::placeholder {
+  color: #64748b !important;
+}
+
+html.dark .swal2-timer-progress-bar {
+  background: rgba(56, 189, 248, 0.55) !important;
+}
+
+html.dark .swal2-validation-message {
+  background: rgba(225, 29, 72, 0.16) !important;
+  color: #fecdd3 !important;
+}
+
+/* Form controls */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.dark select,
+html.dark textarea {
+  color-scheme: dark;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+
+html.dark select option {
+  background-color: #111a2c;
+  color: #f1f5f9;
+}
+
+/* Keep selected brand/sidebar themes vibrant and crisp in dark mode */
+html.dark [data-ks-brand] {
+  filter: none;
+}
+
+/* Neutral surface & border remapping (scoped outside print sheets and brand panels) */
+@layer utilities {
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-\[\#f4f6fb\] {
+    background-color: #0b1220;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-white {
+    background-color: #111a2c;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-white\/95 {
+    background-color: rgba(17, 26, 44, 0.95);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-white\/90 {
+    background-color: rgba(17, 26, 44, 0.9);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-white\/80 {
+    background-color: rgba(17, 26, 44, 0.8);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-50\/60,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-50\/70,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-50\/80 {
+    background-color: #162238;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-100,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-100\/70 {
+    background-color: #1c2b45;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-200\/70 {
+    background-color: #243554;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-slate-300 {
+    background-color: #334566;
+  }
+
+  /* Dark borders */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-slate-100 {
+    border-color: #1d2a42;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-slate-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-slate-200\/80,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-slate-200\/90 {
+    border-color: #263652;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-slate-300 {
+    border-color: #344769;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-slate-400 {
+    border-color: #4b628c;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).divide-slate-100 > :not(:first-child) {
+    border-color: #1d2a42;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).divide-slate-200 > :not(:first-child) {
+    border-color: #263652;
+  }
+
+  /* Neutral text hierarchy */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-slate-950,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-slate-900 {
+    color: #f1f5f9;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-slate-800 {
+    color: #e2e8f0;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-slate-700 {
+    color: #cbd5e1;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-slate-600 {
+    color: #a3b3ca;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-slate-500 {
+    color: #8fa2be;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-slate-400 {
+    color: #7489a8;
+  }
+
+  /* Tinted semantic surfaces, badges & soft buttons (high-contrast on dark canvas) */
+  /* Indigo */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50\/20,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50\/30,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50\/40,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50\/50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50\/60,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50\/70,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-50\/80 {
+    background-color: rgba(99, 102, 241, 0.16);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-100,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-100\/70,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-100\/80,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-indigo-200\/70 {
+    background-color: rgba(99, 102, 241, 0.25);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-indigo-100,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-indigo-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-indigo-300 {
+    border-color: rgba(129, 140, 248, 0.42);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-indigo-400,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-indigo-500,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-indigo-600 {
+    border-color: #818cf8;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-indigo-500,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-indigo-600,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-indigo-700,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-indigo-800,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-indigo-900,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-indigo-950 {
+    color: #c7d2fe;
+  }
+
+  /* Blue */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-blue-50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-blue-50\/50 {
+    background-color: rgba(59, 130, 246, 0.16);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-blue-100 {
+    background-color: rgba(59, 130, 246, 0.25);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-blue-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-blue-200\/70 {
+    border-color: rgba(96, 165, 250, 0.42);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-blue-400,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-blue-500,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-blue-600 {
+    border-color: #60a5fa;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-blue-700,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-blue-800,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-blue-900,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-blue-950 {
+    color: #bfdbfe;
+  }
+
+  /* Teal */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-teal-50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-teal-50\/40 {
+    background-color: rgba(20, 184, 166, 0.15);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-teal-100,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-teal-100\/80 {
+    background-color: rgba(20, 184, 166, 0.24);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-teal-100,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-teal-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-teal-300 {
+    border-color: rgba(45, 212, 191, 0.4);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-teal-400,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-teal-500,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-teal-600 {
+    border-color: #2dd4bf;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-teal-600,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-teal-700,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-teal-800,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-teal-900,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-teal-950 {
+    color: #99f6e4;
+  }
+
+  /* Emerald */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-emerald-50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-emerald-50\/70,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-emerald-50\/80 {
+    background-color: rgba(16, 185, 129, 0.16);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-emerald-100 {
+    background-color: rgba(16, 185, 129, 0.25);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-emerald-200 {
+    border-color: rgba(52, 211, 153, 0.4);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-emerald-600,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-emerald-700,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-emerald-800,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-emerald-900 {
+    color: #a7f3d0;
+  }
+
+  /* Amber */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-amber-50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-amber-50\/70,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-amber-50\/80 {
+    background-color: rgba(245, 158, 11, 0.16);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-amber-100,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-amber-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-amber-200\/70,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-amber-300 {
+    background-color: rgba(245, 158, 11, 0.28);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-amber-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-amber-300 {
+    border-color: rgba(251, 191, 36, 0.42);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-amber-400 {
+    border-color: #fbbf24;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-amber-600,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-amber-700,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-amber-800,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-amber-900,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-amber-900\/90,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-amber-950 {
+    color: #fde68a;
+  }
+
+  /* Rose & Red */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-rose-50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-rose-50\/50,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-rose-50\/80,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-red-50 {
+    background-color: rgba(244, 63, 94, 0.16);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-rose-100,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).bg-rose-200 {
+    background-color: rgba(244, 63, 94, 0.26);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-rose-200,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-rose-300,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-red-200 {
+    border-color: rgba(251, 113, 133, 0.42);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-rose-400,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).border-rose-500 {
+    border-color: #fb7185;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-rose-600,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-rose-700,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-rose-800,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-rose-900,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).text-red-700 {
+    color: #fecdd3;
+  }
+
+  /* High-contrast hover states for buttons & interactive table rows */
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-slate-50:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-slate-50\/60:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-slate-100:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-slate-100\/70:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-slate-200:hover {
+    background-color: #20304d;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-indigo-50:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-indigo-50\/30:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-indigo-50\/60:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-indigo-50\/70:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-indigo-100:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-indigo-200:hover {
+    background-color: rgba(99, 102, 241, 0.3);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-indigo-600:hover {
+    background-color: #4f46e5;
+    color: #ffffff;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-teal-50:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-teal-100:hover {
+    background-color: rgba(20, 184, 166, 0.28);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-emerald-50:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-emerald-100:hover {
+    background-color: rgba(16, 185, 129, 0.28);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-emerald-700:hover {
+    background-color: #047857;
+    color: #ffffff;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-blue-100:hover {
+    background-color: rgba(59, 130, 246, 0.3);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-amber-50:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-amber-100:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-amber-200:hover {
+    background-color: rgba(245, 158, 11, 0.32);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-rose-50:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-rose-100:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-rose-200:hover {
+    background-color: rgba(244, 63, 94, 0.32);
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-rose-500:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-rose-600:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-rose-700:hover {
+    background-color: #e11d48;
+    color: #ffffff;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-slate-800:hover {
+    background-color: #334155;
+    color: #ffffff;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:text-slate-900:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:text-slate-800:hover {
+    color: #f8fafc;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:text-indigo-800:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:text-indigo-900:hover {
+    color: #e0e7ff;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:text-rose-700:hover,
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:text-rose-800:hover {
+    color: #ffe4e6;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:text-white:hover {
+    color: #ffffff;
+  }
+
+  html.dark :not([data-ks-brand]):not([data-ks-brand] *):not(.print-thermal-80):not(.print-thermal-80 *):not(.print-a4-sheet):not(.print-a4-sheet *).hover\:bg-white:hover {
+    background-color: #20304d;
+  }
+
+  /* Disabled buttons remain unmistakably muted in dark mode (keep paid SPP emerald buttons green) */
+  html.dark button:disabled:not(.ks-btn-primary):not(.bg-emerald-50):not(.bg-emerald-50\/80):not(.bg-emerald-50\/70) {
+    border-color: #263652;
+    background-color: #162238;
+    color: #64748b;
+  }
+
+  /* Re-assert crisp white text on solid saturated buttons/badges in dark mode */
+  html.dark .bg-indigo-600.text-white,
+  html.dark .bg-indigo-700.text-white,
+  html.dark .bg-blue-700.text-white,
+  html.dark .bg-teal-600.text-white,
+  html.dark .bg-emerald-500.text-white,
+  html.dark .bg-emerald-600.text-white,
+  html.dark .bg-emerald-700.text-white,
+  html.dark .bg-amber-500.text-white,
+  html.dark .bg-amber-600.text-white,
+  html.dark .bg-rose-500.text-white,
+  html.dark .bg-rose-600.text-white,
+  html.dark .bg-rose-700.text-white {
+    color: #ffffff;
+  }
+
+  html.dark .bg-slate-800.text-white,
+  html.dark .bg-slate-900.text-white {
+    background-color: #243554;
+    border-color: #3a5078;
+    color: #f8fafc;
+  }
+
+  /* Ensure amber-400 solid badge always keeps dark ink for contrast */
+  html.dark .bg-amber-400 {
+    color: #0f172a;
+  }
+
+  /* Always keep print previews looking like crisp white paper */
+  html.dark .print-thermal-80,
+  html.dark .print-a4-sheet {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light;
+    box-shadow: 0 12px 30px -16px rgba(2, 6, 23, 0.75);
+  }
+}
+
 /* Smooth scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
@@ -200,6 +732,28 @@
   background: rgba(255, 255, 255, 0.36);
 }
 
+.ks-sidebar-scroll-light {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
+}
+
+.ks-sidebar-scroll-light::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ks-sidebar-scroll-light::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ks-sidebar-scroll-light::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.22);
+  border-radius: 9999px;
+}
+
+.ks-sidebar-scroll-light::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.38);
+}
+
 /* Print Styles: Thermal 80mm (matching repository rule_paper.css) & Official A4 */
 .print-only-container {
   display: none;
@@ -210,9 +764,13 @@
     margin: 0;
   }
 
-  body {
+  html,
+  html.dark,
+  body,
+  html.dark body {
     background: #ffffff !important;
     color: #000000 !important;
+    color-scheme: light !important;
     margin: 0 !important;
     padding: 0 !important;
     -webkit-print-color-adjust: exact;

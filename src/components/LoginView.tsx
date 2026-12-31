@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { HardDrive, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 import { DEFAULT_LOGO_URL, IS_PROD, apiFetch, resolveLogoUrl, setAuthToken } from '../lib/api';
+import { useSidebarTheme, useTheme } from '../lib/theme';
+import { ThemeToggle } from './ThemeToggle';
 import type { UserAccount } from '../types';
 
 interface LoginViewProps {
@@ -20,6 +22,8 @@ export function LoginView({
   defaultQueueDir = '',
   onAuthenticated,
 }: LoginViewProps) {
+  const { mode, setMode } = useTheme();
+  const { sidebarThemeId, sidebarTheme, setSidebarThemeId } = useSidebarTheme();
   const brandLogo = logoUrl ? resolveLogoUrl(logoUrl) : DEFAULT_LOGO_URL;
   const [username, setUsername] = useState(setupRequired ? 'superadmin' : '');
   const [password, setPassword] = useState('');
@@ -65,73 +69,92 @@ export function LoginView({
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f6fb] px-4 py-10 md:flex md:items-center md:justify-center">
+    <div className="relative min-h-screen bg-[#f4f6fb] px-4 py-10 md:flex md:items-center md:justify-center">
+      <div className="absolute right-4 top-4 z-10">
+        <ThemeToggle
+          mode={mode}
+          onChange={setMode}
+          sidebarThemeId={sidebarThemeId}
+          onChangeSidebarTheme={setSidebarThemeId}
+        />
+      </div>
       <div className="ks-page-enter mx-auto grid w-full max-w-5xl items-stretch overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-30px_rgba(30,58,138,0.28)] lg:grid-cols-12">
         {/* Left brand panel */}
-        <div
-          className="flex flex-col justify-between p-8 text-white lg:col-span-5 lg:p-10"
-          style={{
-            background: 'linear-gradient(160deg, #1e3a8a 0%, #1d4ed8 48%, #0f766e 100%)',
-          }}
-        >
-          <div>
-            <div className="flex items-center gap-3.5">
-              <img
-                src={brandLogo}
-                alt={schoolName || appName}
-                referrerPolicy="no-referrer"
-                className="h-12 w-12 shrink-0 rounded-xl bg-white object-contain p-1 shadow-md"
-              />
+        {(() => {
+          const isLight = Boolean(sidebarTheme.isLight);
+          const titleCls = isLight ? 'text-slate-900' : 'text-white';
+          const bodyCls = isLight ? 'text-slate-800' : 'text-white/90';
+          const subCls = isLight ? 'text-slate-700' : 'text-white/85';
+          const dividerCls = isLight ? 'border-slate-900/15' : 'border-white/20';
+          const iconStyle = { color: sidebarTheme.softAccent || (isLight ? '#1d4ed8' : '#e0f2fe') };
+          return (
+            <div
+              data-ks-brand="true"
+              className={`flex flex-col justify-between p-8 lg:col-span-5 lg:p-10 ${titleCls}`}
+              style={{ background: sidebarTheme.gradient }}
+            >
               <div>
-                <div className="text-xl font-bold tracking-tight text-white">{appName}</div>
-                <div className="text-xs text-blue-100/90">Administrasi Keuangan Sekolah</div>
+                <div className="flex items-center gap-3.5">
+                  <img
+                    src={brandLogo}
+                    alt={schoolName || appName}
+                    referrerPolicy="no-referrer"
+                    className={`h-12 w-12 shrink-0 rounded-xl bg-white object-contain p-1 ${
+                      isLight ? 'shadow-sm ring-1 ring-slate-900/10' : 'shadow-md'
+                    }`}
+                  />
+                  <div>
+                    <div className={`text-xl font-bold tracking-tight ${titleCls}`}>{appName}</div>
+                    <div className={`text-xs ${subCls}`}>Administrasi Keuangan Sekolah</div>
+                  </div>
+                </div>
+                <p className={`mt-5 text-sm leading-relaxed ${bodyCls}`}>
+                  Sistem administrasi pembayaran sekolah multi-jenjang yang cepat untuk kasir, tetap
+                  berjalan saat internet terputus, dan mencadangkan data otomatis ke server aaPanel Anda.
+                </p>
               </div>
-            </div>
-            <p className="mt-5 text-sm leading-relaxed text-blue-50/90">
-              Sistem administrasi pembayaran sekolah multi-jenjang yang cepat untuk kasir, tetap
-              berjalan saat internet terputus, dan mencadangkan data otomatis ke server aaPanel Anda.
-            </p>
-          </div>
 
-          <div className="mt-10 space-y-5 border-t border-white/15 pt-7 text-sm">
-            <div className="flex items-start gap-3">
-              <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-teal-200" />
-              <div>
-                <div className="font-medium text-white">Penyimpanan Lokal Offline-First</div>
-                <div className="mt-0.5 text-xs text-blue-100/80">
-                  Transaksi tetap tercatat di komputer lokal saat koneksi internet padam.
+              <div className={`mt-10 space-y-5 border-t pt-7 text-sm ${dividerCls}`}>
+                <div className="flex items-start gap-3">
+                  <HardDrive className="mt-0.5 h-4 w-4 shrink-0" style={iconStyle} />
+                  <div>
+                    <div className={`font-medium ${titleCls}`}>Penyimpanan Lokal Offline-First</div>
+                    <div className={`mt-0.5 text-xs ${subCls}`}>
+                      Transaksi tetap tercatat di komputer lokal saat koneksi internet padam.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <RefreshCw className="mt-0.5 h-4 w-4 shrink-0" style={iconStyle} />
+                  <div>
+                    <div className={`font-medium ${titleCls}`}>Sinkronisasi 2 Arah ke PHP aaPanel</div>
+                    <div className={`mt-0.5 text-xs ${subCls}`}>
+                      Backup berkala otomatis dan fitur restore penuh saat berganti komputer.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Printer className="mt-0.5 h-4 w-4 shrink-0" style={iconStyle} />
+                  <div>
+                    <div className={`font-medium ${titleCls}`}>Kwitansi Thermal 80mm &amp; Laporan A4</div>
+                    <div className={`mt-0.5 text-xs ${subCls}`}>
+                      Cetak struk pembayaran langsung di kasir dan laporan lengkap sesuai format sekolah.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" style={iconStyle} />
+                  <div>
+                    <div className={`font-medium ${titleCls}`}>6 Role &amp; Audit Aktivitas</div>
+                    <div className={`mt-0.5 text-xs ${subCls}`}>
+                      Super Admin, Admin, Bendahara, Kepala Sekolah, Tata Usaha, dan Portal Siswa.
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
-            <div className="flex items-start gap-3">
-              <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 text-teal-200" />
-              <div>
-                <div className="font-medium text-white">Sinkronisasi 2 Arah ke PHP aaPanel</div>
-                <div className="mt-0.5 text-xs text-blue-100/80">
-                  Backup berkala otomatis dan fitur restore penuh saat berganti komputer.
-                </div>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <Printer className="mt-0.5 h-4 w-4 shrink-0 text-teal-200" />
-              <div>
-                <div className="font-medium text-white">Kwitansi Thermal 80mm & Laporan A4</div>
-                <div className="mt-0.5 text-xs text-blue-100/80">
-                  Cetak struk pembayaran langsung di kasir dan laporan lengkap sesuai format sekolah.
-                </div>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-200" />
-              <div>
-                <div className="font-medium text-white">6 Role & Audit Aktivitas</div>
-                <div className="mt-0.5 text-xs text-blue-100/80">
-                  Super Admin, Admin, Bendahara, Kepala Sekolah, Tata Usaha, dan Portal Siswa.
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+          );
+        })()}
 
         {/* Right form panel */}
         <div className="flex flex-col justify-center p-8 lg:col-span-7 lg:p-12">

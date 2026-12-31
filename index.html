@@ -10,6 +10,22 @@
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#1e3a8a" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('ks_theme_mode') || 'system';
+          var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.dataset.theme = isDark ? 'dark' : 'light';
+          root.dataset.themeMode = mode;
+          if (isDark) {
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0b1220');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/jpeg" href="/src/assets/images/logo_yayasan_default_1798185986002.jpg" />
     <link rel="apple-touch-icon" href="/src/assets/images/logo_yayasan_default_1798185986002.jpg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

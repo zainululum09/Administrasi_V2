@@ -44,7 +44,9 @@ import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { SiswaPortalView } from './components/SiswaPortalView';
 import { SiswaView } from './components/SiswaView';
 import { SyncView } from './components/SyncView';
+import { ThemeToggle } from './components/ThemeToggle';
 import { apiFetch, formatEta, resolveLogoUrl, setAuthToken, setDocumentFavicon } from './lib/api';
+import { useSidebarTheme, useTheme } from './lib/theme';
 import {
   DEFAULT_ROUTE,
   getAllowedSettingsTabs,
@@ -97,6 +99,8 @@ function readInitialRoute(): NavRouteState {
 }
 
 export default function App() {
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { sidebarThemeId, setSidebarThemeId } = useSidebarTheme();
   const initialNav = readInitialRoute();
   const isPopStateRef = useRef(false);
   const [booting, setBooting] = useState(true);
@@ -603,6 +607,7 @@ export default function App() {
           isActivelySyncing={isActivelySyncing}
           pendingTotal={pendingTotal}
           mobileMenuOpen={mobileMenuOpen}
+          sidebarThemeId={sidebarThemeId}
           onToggleLaporan={() =>
             setLaporanOpen((prev) => {
               const next = !prev;
@@ -639,7 +644,14 @@ export default function App() {
               <div className="truncate text-sm font-semibold text-slate-900">{headerTitle}</div>
             </div>
 
-            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              <ThemeToggle
+                mode={themeMode}
+                onChange={setThemeMode}
+                sidebarThemeId={sidebarThemeId}
+                onChangeSidebarTheme={setSidebarThemeId}
+                compact
+              />
               {canViewSync && (
                 <button
                   type="button"
