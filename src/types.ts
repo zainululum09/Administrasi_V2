@@ -75,6 +75,7 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
 export interface SchoolProfile {
   id: number;
   app_name?: string;
+  kode_sekolah?: string;
   nama_sekolah: string;
   alamat_singkat: string;
   telepon: string;
@@ -111,6 +112,7 @@ export interface UserAccount {
 export interface Jenjang {
   id: string;
   nama: string;
+  kode_sekolah?: string;
   is_active?: boolean;
 }
 

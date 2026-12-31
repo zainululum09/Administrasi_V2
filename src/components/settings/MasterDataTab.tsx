@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Pencil, Plus, Save, Trash2, X } from 'lucide-react';
 import { confirmDialog, notifyError, notifySuccess } from '../../lib/alerts';
 import { apiFetch, formatRupiah } from '../../lib/api';
-import { sortKelasItems } from '../../lib/siswaStatus';
+import { DEFAULT_KODE_SEKOLAH, normalizeKodeSekolah, sortKelasItems } from '../../lib/siswaStatus';
 import type { MasterData } from '../../types';
 
 type MasterType =
@@ -39,6 +39,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
   const [mNom, setMNom] = useState('0');
   const [mKet, setMKet] = useState('');
   const [mKelasJenjang, setMKelasJenjang] = useState('');
+  const [mJenjangKode, setMJenjangKode] = useState(DEFAULT_KODE_SEKOLAH);
   const [mTaActive, setMTaActive] = useState(true);
   const [creating, setCreating] = useState(false);
   const [cError, setCError] = useState<string | null>(null);
@@ -49,6 +50,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
   const [eNom, setENom] = useState('0');
   const [eKet, setEKet] = useState('');
   const [eKelasJenjang, setEKelasJenjang] = useState('');
+  const [eJenjangKode, setEJenjangKode] = useState(DEFAULT_KODE_SEKOLAH);
   const [eActive, setEActive] = useState(true);
   const [eSaving, setESaving] = useState(false);
   const [eError, setEError] = useState<string | null>(null);
@@ -61,6 +63,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
     setMNom('0');
     setMKet('');
     setMKelasJenjang('');
+    setMJenjangKode(DEFAULT_KODE_SEKOLAH);
     setMTaActive(true);
     setCError(null);
   };
@@ -82,6 +85,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
     setENom('0');
     setEKet('');
     setEKelasJenjang('');
+    setEJenjangKode(DEFAULT_KODE_SEKOLAH);
     setEActive(true);
     setEError(null);
     setESaving(false);
@@ -115,6 +119,11 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
     setENom('nominal_default' in item ? String(item.nominal_default ?? 0) : '0');
     setEKet('ket' in item ? item.ket || '' : '');
     setEKelasJenjang('id_jenjang' in item ? item.id_jenjang || '' : '');
+    setEJenjangKode(
+      'kode_sekolah' in item && typeof item.kode_sekolah === 'string' && item.kode_sekolah.trim()
+        ? item.kode_sekolah.trim()
+        : DEFAULT_KODE_SEKOLAH
+    );
     setEActive('is_active' in item ? item.is_active !== false : true);
     setEError(null);
   };
@@ -129,7 +138,11 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
     try {
       const body =
         masterType === 'jenjang'
-          ? { id: idToSend, nama: mNama.trim() }
+          ? {
+              id: idToSend,
+              nama: mNama.trim(),
+              kode_sekolah: normalizeKodeSekolah(mJenjangKode),
+            }
           : masterType === 'kelas'
             ? {
                 ...(idToSend ? { id: idToSend } : {}),
@@ -173,7 +186,12 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
     try {
       const body =
         masterType === 'jenjang'
-          ? { id: editingId, nama: eNama.trim(), is_active: eActive }
+          ? {
+              id: editingId,
+              nama: eNama.trim(),
+              kode_sekolah: normalizeKodeSekolah(eJenjangKode),
+              is_active: eActive,
+            }
           : masterType === 'kelas'
             ? {
                 id: editingId,
@@ -536,6 +554,11 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                     <td className="px-4 py-2.5 text-slate-500">
                       {isJenjang || isKelas ? (
                         <div className="flex flex-wrap items-center gap-3">
+                          {isJenjang && (
+                            <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-800">
+                              Kode: {normalizeKodeSekolah('kode_sekolah' in item ? (item.kode_sekolah as string | undefined) : undefined)}
+                            </span>
+                          )}
                           {isKelas && jenjangLabel && (
                             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                               {jenjangLabel}
@@ -700,6 +723,28 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                   />
                 </div>
 
+                {masterType === 'jenjang' && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                      Kode Sekolah (Format NIS)
+                    </label>
+                    <input
+                      maxLength={12}
+                      value={mJenjangKode}
+                      onChange={(e) => setMJenjangKode(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))}
+                      placeholder="0000"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Contoh NIS:{' '}
+                      <span className="font-mono font-semibold text-slate-700">
+                        2627{normalizeKodeSekolah(mJenjangKode)}7001
+                      </span>
+                      . Jenjang dengan kode sama akan melanjutkan nomor urut NIS.
+                    </p>
+                  </div>
+                )}
+
                 {masterType === 'kelas' && (
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-slate-600">
@@ -849,6 +894,28 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
                   />
                 </div>
+
+                {masterType === 'jenjang' && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                      Kode Sekolah (Format NIS)
+                    </label>
+                    <input
+                      maxLength={12}
+                      value={eJenjangKode}
+                      onChange={(e) => setEJenjangKode(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))}
+                      placeholder="0000"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Contoh NIS:{' '}
+                      <span className="font-mono font-semibold text-slate-700">
+                        2627{normalizeKodeSekolah(eJenjangKode)}7001
+                      </span>
+                      . Jenjang dengan kode sama akan melanjutkan nomor urut NIS.
+                    </p>
+                  </div>
+                )}
 
                 {masterType === 'kelas' && (
                   <div>

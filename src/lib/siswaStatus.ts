@@ -150,3 +150,11 @@ export function buildJenjangCode2(idJenjang: string | null | undefined): string 
   if (digits.length === 1) return `0${digits}`;
   return '00';
 }
+
+export const DEFAULT_KODE_SEKOLAH = '0000';
+
+export function normalizeKodeSekolah(raw?: string | null): string {
+  const cleaned = String(raw || '').replace(/[^a-zA-Z0-9]/g, '').trim().slice(0, 12);
+  return cleaned || DEFAULT_KODE_SEKOLAH;
+}
+

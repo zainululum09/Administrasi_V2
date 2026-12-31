@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { normalizeKodeSekolah } from '../../src/lib/siswaStatus';
 import { DEFAULT_PRINT_SETTINGS } from '../../src/types';
 import {
   buildKelasId,
@@ -17,6 +18,7 @@ type MasterType = (typeof MASTER_TYPES)[number];
 
 const profileSchema = z.object({
   app_name: z.string().trim().min(2).max(50).optional(),
+  kode_sekolah: z.string().trim().max(12).regex(/^[a-zA-Z0-9]*$/).optional(),
   nama_sekolah: z.string().min(2).max(100),
   alamat_singkat: z.string().max(160),
   telepon: z.string().max(40),
@@ -99,6 +101,10 @@ router.put('/api/master/profile', requireAuth, requireRoles('superadmin'), (req,
     ...db.school_profile,
     ...parsed.data,
     app_name: parsed.data.app_name?.trim() || db.school_profile.app_name || 'KasSekolah',
+    kode_sekolah:
+      parsed.data.kode_sekolah !== undefined
+        ? normalizeKodeSekolah(parsed.data.kode_sekolah)
+        : normalizeKodeSekolah(db.school_profile.kode_sekolah),
     logo_url: parsed.data.logo_url !== undefined ? parsed.data.logo_url.trim() : db.school_profile.logo_url,
     updated_at: new Date().toISOString(),
   };
@@ -148,6 +154,7 @@ router.post('/api/master/:type', requireAuth, requireRoles('superadmin', 'admin'
       .object({
         id: z.string().min(2).max(10),
         nama: z.string().min(1).max(60),
+        kode_sekolah: z.string().trim().max(12).regex(/^[a-zA-Z0-9]*$/).optional(),
         is_active: z.boolean().optional(),
       })
       .safeParse(req.body);
@@ -155,15 +162,25 @@ router.post('/api/master/:type', requireAuth, requireRoles('superadmin', 'admin'
     const id = parsed.data.id.trim().toUpperCase();
     const idx = db.jenjang.findIndex((j) => j.id === id);
     const existingActive = idx >= 0 ? db.jenjang[idx].is_active !== false : true;
+    const existingKode = idx >= 0 ? normalizeKodeSekolah(db.jenjang[idx].kode_sekolah) : '0000';
     const rec = {
       id,
       nama: parsed.data.nama.trim(),
+      kode_sekolah:
+        parsed.data.kode_sekolah !== undefined
+          ? normalizeKodeSekolah(parsed.data.kode_sekolah)
+          : existingKode,
       is_active: parsed.data.is_active !== undefined ? parsed.data.is_active : existingActive,
     };
     if (idx >= 0) db.jenjang[idx] = rec;
     else db.jenjang.push(rec);
     enqueueSync('jenjang', rec.id, 'upsert', rec);
-    writeAudit(req.auth!, idx >= 0 ? 'UPDATE' : 'CREATE', 'jenjang', `${rec.id} - ${rec.nama} (${rec.is_active ? 'Aktif' : 'Nonaktif'})`);
+    writeAudit(
+      req.auth!,
+      idx >= 0 ? 'UPDATE' : 'CREATE',
+      'jenjang',
+      `${rec.id} - ${rec.nama} (Kode Sekolah: ${rec.kode_sekolah}, ${rec.is_active ? 'Aktif' : 'Nonaktif'})`
+    );
     saveDb();
     return void res.json(rec);
   }

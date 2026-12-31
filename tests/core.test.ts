@@ -61,6 +61,7 @@ import {
   isAlumniKelas,
   isFinalGradeKelas,
   matchesSiswaQuery,
+  normalizeKodeSekolah,
   sortKelasItems,
 } from '../src/lib/siswaStatus';
 import { DEFAULT_PRINT_SETTINGS } from '../src/types';
@@ -716,5 +717,10 @@ describe('siswaStatus helpers', () => {
     assert.equal(buildJenjangCode2('J02'), '02');
     assert.equal(buildJenjangCode2('J1'), '01');
     assert.equal(buildJenjangCode2('J06'), '06');
+
+    assert.equal(normalizeKodeSekolah(''), '0000');
+    assert.equal(normalizeKodeSekolah(null), '0000');
+    assert.equal(normalizeKodeSekolah('1234'), '1234');
+    assert.equal(normalizeKodeSekolah(' 09-87 '), '0987');
   });
 });

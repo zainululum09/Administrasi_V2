@@ -175,6 +175,7 @@ function createInitialSchema(): DatabaseSchema {
     school_profile: {
       id: 1,
       app_name: 'KasSekolah',
+      kode_sekolah: '0000',
       nama_sekolah: 'Sekolah Terpadu Nusantara',
       alamat_singkat: 'Jl. Pendidikan No. 12, Bogor',
       telepon: '0251-8001234',
@@ -189,12 +190,12 @@ function createInitialSchema(): DatabaseSchema {
     },
     users: [],
     jenjang: [
-      { id: 'J01', nama: 'MI', is_active: true },
-      { id: 'J02', nama: 'SMP', is_active: true },
-      { id: 'J03', nama: 'SMA', is_active: true },
-      { id: 'J04', nama: 'SMK - Bisnis dan Pemasaran', is_active: true },
-      { id: 'J05', nama: 'SMK - Akuntansi dan Keuangan', is_active: true },
-      { id: 'J06', nama: 'SMK - Farmasi', is_active: true },
+      { id: 'J01', nama: 'MI', kode_sekolah: '0000', is_active: true },
+      { id: 'J02', nama: 'SMP', kode_sekolah: '0000', is_active: true },
+      { id: 'J03', nama: 'SMA', kode_sekolah: '0000', is_active: true },
+      { id: 'J04', nama: 'SMK - Bisnis dan Pemasaran', kode_sekolah: '0000', is_active: true },
+      { id: 'J05', nama: 'SMK - Akuntansi dan Keuangan', kode_sekolah: '0000', is_active: true },
+      { id: 'J06', nama: 'SMK - Farmasi', kode_sekolah: '0000', is_active: true },
     ],
     kelas: [],
     tahun_ajaran: [

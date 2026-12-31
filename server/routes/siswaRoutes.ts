@@ -5,12 +5,12 @@ import writeXlsxFile, { type Feature, type FileContent, type Row } from 'write-e
 import { insertElementMarkupAccordingToOrderOfSiblings } from 'write-excel-file/utility';
 import {
   EMPTY_KELAS_FILTER,
-  buildJenjangCode2,
   buildSortedActiveKelasNames,
   buildTaCode4,
   extractTingkatKelas,
   isAlumniKelas,
   matchesSiswaQuery,
+  normalizeKodeSekolah,
 } from '../../src/lib/siswaStatus';
 import type { TahunAjaran } from '../../src/types';
 import {
@@ -404,18 +404,27 @@ router.get(
   requireRoles('superadmin', 'admin', 'ttusaha', 'bendahara'),
   (req, res) => {
     const db = getDb();
-    const idJenjang = String(req.query.id_jenjang || '').trim();
+    const idJenjang = String(req.query.id_jenjang || '').trim().toUpperCase();
     const kelas = String(req.query.kelas || '').trim();
     const tingkat = extractTingkatKelas(kelas);
-    if (!idJenjang || !tingkat) {
-      res.json({ nis: '', prefix: '', seq: 0, ta_code: '', jenjang_code: '', tingkat: '' });
+    if (!tingkat) {
+      res.json({ nis: '', prefix: '', seq: 0, ta_code: '', kode_sekolah: '', tingkat: '' });
       return;
     }
 
     const activeTa = db.tahun_ajaran.find((t) => t.is_active) || db.tahun_ajaran[0] || null;
     const taCode = buildTaCode4(activeTa);
-    const jenjangCode = buildJenjangCode2(idJenjang);
-    const prefix = `${taCode}${jenjangCode}${tingkat}`;
+    const selectedJenjang = db.jenjang.find((j) => j.id.toUpperCase() === idJenjang);
+    const kodeSekolah = normalizeKodeSekolah(selectedJenjang?.kode_sekolah);
+    const prefix = `${taCode}${kodeSekolah}${tingkat}`;
+
+    // All jenjang sharing the exact same kode_sekolah share one continuous NIS sequence
+    const sameCodeJenjangIds = new Set(
+      db.jenjang
+        .filter((j) => normalizeKodeSekolah(j.kode_sekolah) === kodeSekolah)
+        .map((j) => j.id.toUpperCase())
+    );
+    if (idJenjang) sameCodeJenjangIds.add(idJenjang);
 
     const allNisSet = new Set(db.siswa.map((s) => s.nis.trim()));
     let maxSeq = 0;
@@ -434,7 +443,7 @@ router.get(
       }
 
       if (
-        s.id_jenjang === idJenjang &&
+        sameCodeJenjangIds.has(String(s.id_jenjang || '').trim().toUpperCase()) &&
         extractTingkatKelas(s.kelas) === tingkat &&
         /^\d+$/.test(nisClean) &&
         nisClean.length >= 6
@@ -456,7 +465,7 @@ router.get(
       prefix,
       seq: nextSeq,
       ta_code: taCode,
-      jenjang_code: jenjangCode,
+      kode_sekolah: kodeSekolah,
       tingkat,
     });
   }

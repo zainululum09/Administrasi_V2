@@ -88,6 +88,7 @@ function ensureSchema(db: SqliteHandle): void {
     CREATE TABLE IF NOT EXISTS school_profile (
       id INTEGER PRIMARY KEY,
       app_name TEXT NOT NULL DEFAULT 'KasSekolah',
+      kode_sekolah TEXT NOT NULL DEFAULT '0000',
       nama_sekolah TEXT NOT NULL,
       alamat_singkat TEXT NOT NULL DEFAULT '',
       telepon TEXT NOT NULL DEFAULT '',
@@ -143,6 +144,7 @@ function ensureSchema(db: SqliteHandle): void {
     CREATE TABLE IF NOT EXISTS jenjang (
       id TEXT PRIMARY KEY,
       nama TEXT NOT NULL,
+      kode_sekolah TEXT NOT NULL DEFAULT '0000',
       is_active INTEGER NOT NULL DEFAULT 1
     );
 
@@ -283,6 +285,8 @@ function ensureSchema(db: SqliteHandle): void {
 
   // Backward-compatible column upgrades for existing .sqlite files
   ensureColumnExists(db, 'school_profile', 'print_settings_json', 'print_settings_json TEXT');
+  ensureColumnExists(db, 'school_profile', 'kode_sekolah', "kode_sekolah TEXT NOT NULL DEFAULT '0000'");
+  ensureColumnExists(db, 'jenjang', 'kode_sekolah', "kode_sekolah TEXT NOT NULL DEFAULT '0000'");
 }
 
 export function getAppDbHandle(): SqliteHandle | null {
@@ -446,13 +450,14 @@ export function readSchemaFromSqlite(fallback: DatabaseSchema): DatabaseSchema {
   }
 
   const profileRow = db.get(
-    'SELECT id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, print_settings_json, updated_at FROM school_profile LIMIT 1'
+    'SELECT id, app_name, kode_sekolah, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, print_settings_json, updated_at FROM school_profile LIMIT 1'
   );
   const parsedPrintSettings = profileRow ? parsePrintSettings(profileRow.print_settings_json) : undefined;
   const school_profile: SchoolProfile = profileRow
     ? {
         id: asNum(profileRow.id, 1),
         app_name: asStr(profileRow.app_name, 'KasSekolah').trim() || 'KasSekolah',
+        kode_sekolah: asStr(profileRow.kode_sekolah, '0000').trim() || '0000',
         nama_sekolah: asStr(profileRow.nama_sekolah, fallback.school_profile.nama_sekolah),
         alamat_singkat: asStr(profileRow.alamat_singkat),
         telepon: asStr(profileRow.telepon),
@@ -515,12 +520,18 @@ export function readSchemaFromSqlite(fallback: DatabaseSchema): DatabaseSchema {
     ])
   );
 
-  const jenjang: Jenjang[] = db.all('SELECT id, nama, is_active FROM jenjang').map((r) => ({
-    id: asStr(r.id),
-    nama: asStr(r.nama),
-    is_active: asNum(r.is_active, 1) === 1,
-  }));
-  primeSnapshot('jenjang', jenjang.map((j) => [j.id, fastSig([j.id, j.nama, j.is_active !== false ? 1 : 0])]));
+  const jenjang: Jenjang[] = db
+    .all('SELECT id, nama, kode_sekolah, is_active FROM jenjang')
+    .map((r) => ({
+      id: asStr(r.id),
+      nama: asStr(r.nama),
+      kode_sekolah: asStr(r.kode_sekolah, '0000').trim() || '0000',
+      is_active: asNum(r.is_active, 1) === 1,
+    }));
+  primeSnapshot(
+    'jenjang',
+    jenjang.map((j) => [j.id, fastSig([j.id, j.nama, j.kode_sekolah || '0000', j.is_active !== false ? 1 : 0])])
+  );
 
   const kelas: Kelas[] = db
     .all('SELECT id, nama, id_jenjang, is_active FROM kelas ORDER BY nama ASC')
@@ -643,6 +654,7 @@ export function readSchemaFromSqlite(fallback: DatabaseSchema): DatabaseSchema {
   lastProfileSig = fastSig([
     school_profile.id ?? 1,
     school_profile.app_name || 'KasSekolah',
+    school_profile.kode_sekolah || '0000',
     school_profile.nama_sekolah || '',
     school_profile.alamat_singkat || '',
     school_profile.telepon || '',
@@ -711,6 +723,7 @@ export function writeSchemaToSqlite(schema: DatabaseSchema, forceFull = false): 
       const profileVals: SqlParam[] = [
         sp.id ?? 1,
         sp.app_name || 'KasSekolah',
+        sp.kode_sekolah || '0000',
         sp.nama_sekolah || '',
         sp.alamat_singkat || '',
         sp.telepon || '',
@@ -725,8 +738,8 @@ export function writeSchemaToSqlite(schema: DatabaseSchema, forceFull = false): 
         db.run('DELETE FROM school_profile');
         db.run(
           `INSERT INTO school_profile
-            (id, app_name, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, print_settings_json, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, app_name, kode_sekolah, nama_sekolah, alamat_singkat, telepon, header_kop, footer_kwitansi, logo_url, print_settings_json, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           profileVals
         );
         lastProfileSig = profileSig;
@@ -778,8 +791,8 @@ export function writeSchemaToSqlite(schema: DatabaseSchema, forceFull = false): 
 
       diffAndSyncTable(
         db, 'jenjang', 'id', schema.jenjang, (j) => j.id,
-        (j) => [j.id, j.nama, j.is_active !== false ? 1 : 0],
-        'INSERT OR REPLACE INTO jenjang (id, nama, is_active) VALUES (?, ?, ?)',
+        (j) => [j.id, j.nama, j.kode_sekolah || '0000', j.is_active !== false ? 1 : 0],
+        'INSERT OR REPLACE INTO jenjang (id, nama, kode_sekolah, is_active) VALUES (?, ?, ?, ?)',
         forceFull
       );
 
