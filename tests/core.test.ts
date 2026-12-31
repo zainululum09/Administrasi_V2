@@ -645,6 +645,92 @@ describe('legacyImporter pemasukan/pengeluaran mapping', () => {
     assert.ok(k8b && k8b.is_active === true);
     assert.equal(db.kelas.length, 2);
   });
+
+  it('preserves multi-TA kelas_siswa history with alternate TA columns, colliding IDs, and date fallback', async () => {
+    const { getDb } = await import('../server/db');
+    const { normalizeAndImportTables } = await import('../server/legacyImporter');
+    const db = getDb();
+    db.siswa = [
+      {
+        nis: '24250001',
+        nama: 'Budi Kelas 9',
+        id_jenjang: 'SMP',
+        kelas: '9 A',
+        spp_nominal: 200000,
+        angkatan: 2024,
+        ttl: '',
+        kelamin: 'L',
+        created_at: '2024-07-15',
+        updated_at: new Date().toISOString(),
+        deleted_at: null,
+      },
+    ];
+    db.kelas_siswa = [];
+
+    const parsedTables = new Map<string, Array<Map<string, string | number | null>>>();
+    parsedTables.set('kelas_siswa', [
+      new Map<string, string | number | null>([
+        ['id', 'dup-id'],
+        ['nis', '24250001'],
+        ['thn_ajaran', '2024/2025'],
+        ['nama_kelas', '7 A'],
+      ]),
+      new Map<string, string | number | null>([
+        ['id', 'dup-id'],
+        ['nis', '24250001'],
+        ['id_ta', '25/26'],
+        ['nama_kelas', '8 A'],
+      ]),
+      new Map<string, string | number | null>([
+        ['id', ''],
+        ['nis', '24250001'],
+        ['tgl_upload', '2026-07-15'],
+        ['nama_kelas', '9 A'],
+      ]),
+    ]);
+
+    const res = await normalizeAndImportTables(
+      parsedTables,
+      [{ name: 'kelas_siswa', target: 'kelas_siswa' }],
+      'dump',
+      { userId: 'u-test', username: 'tester', namaLengkap: 'Tester', role: 'superadmin' },
+      false
+    );
+
+    const history = db.kelas_siswa.filter((k) => k.nis === '24250001' && !k.deleted_at);
+    assert.equal(history.length, 3);
+    assert.deepEqual(
+      history.map((h) => `${h.id_tahun}:${h.nama_kelas}`).sort(),
+      ['TH2425:7 A', 'TH2526:8 A', 'TH2627:9 A']
+    );
+    assert.equal(new Set(history.map((h) => h.id)).size, 3);
+    assert.ok(res.tables[0].adjustments.some((a) => a.includes('diturunkan dari tanggal upload')));
+
+    // Verify clear warnings when TA column AND date are missing and rows collapse onto active TA
+    db.kelas_siswa = [];
+    const noTaTables = new Map<string, Array<Map<string, string | number | null>>>();
+    noTaTables.set('kelas_siswa', [
+      new Map<string, string | number | null>([
+        ['nis', '24250001'],
+        ['nama_kelas', '7 A'],
+        ['kolom_aneh', 'foo'],
+      ]),
+      new Map<string, string | number | null>([
+        ['nis', '24250001'],
+        ['nama_kelas', '9 A'],
+        ['kolom_aneh', 'bar'],
+      ]),
+    ]);
+    const warnRes = await normalizeAndImportTables(
+      noTaTables,
+      [{ name: 'kelas_siswa', target: 'kelas_siswa' }],
+      'dump',
+      { userId: 'u-test', username: 'tester', namaLengkap: 'Tester', role: 'superadmin' },
+      false
+    );
+    assert.ok(warnRes.warnings.some((w) => w.includes('tidak memiliki kolom Tahun Ajaran') && w.includes('kolom_aneh')));
+    assert.ok(warnRes.warnings.some((w) => w.includes('menimpa riwayat kelas lain')));
+  });
 });
 
 describe('siswaStatus helpers', () => {

@@ -7681,6 +7681,28 @@ var KELAS_NAMA_KEYS = [
   "kd_kelas",
   "id_kelas"
 ];
+var TAHUN_ID_KEYS = [
+  "id_tahun",
+  "id_tahun_ajaran",
+  "tahun_ajaran",
+  "tahun_ajar",
+  "tahun_akademik",
+  "tahun_pelajaran",
+  "th_ajaran",
+  "thn_ajaran",
+  "th_ajar",
+  "thn_ajar",
+  "thajaran",
+  "id_ta",
+  "ta",
+  "id_tapel",
+  "tapel",
+  "id_thn",
+  "kode_tahun",
+  "kd_tahun",
+  "tahun",
+  "periode"
+];
 function getTableRows(parsedMap, tableName) {
   const exact = parsedMap.get(tableName);
   if (exact) return exact;
@@ -7940,7 +7962,34 @@ function normalizeTahunId(raw, fallbackId) {
   if (/^TH\d{4}$/i.test(s)) return s.toUpperCase();
   const yr = /(\d{4})\D+(\d{4})/.exec(s);
   if (yr) return `TH${yr[1].slice(2)}${yr[2].slice(2)}`;
+  const yr2 = /^(?:TA|TH|THN)?\s*(\d{2})\s*[\/\-]\s*(\d{2})$/i.exec(s);
+  if (yr2) {
+    const y1 = Number(yr2[1]);
+    const y2 = Number(yr2[2]);
+    if (y2 === y1 + 1 && y1 >= 10 && y1 <= 99) return `TH${yr2[1]}${yr2[2]}`;
+  }
+  const yr4Compact = /^(?:TA|TH)(\d{2})(\d{2})$/i.exec(s);
+  if (yr4Compact) {
+    const y1 = Number(yr4Compact[1]);
+    const y2 = Number(yr4Compact[2]);
+    if (y2 === y1 + 1 && y1 >= 10 && y1 <= 99) return `TH${yr4Compact[1]}${yr4Compact[2]}`;
+  }
+  if (/^\d{4}$/.test(s)) {
+    const y1 = Number(s.slice(0, 2));
+    const y2 = Number(s.slice(2, 4));
+    if (y2 === y1 + 1 && y1 >= 10 && y1 <= 99) return `TH${s}`;
+  }
   return s.slice(0, 12).toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+}
+function inferTahunIdFromDate(isoDate) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+  if (!m) return "";
+  const yr = Number(m[1]);
+  const mo = Number(m[2]);
+  if (!Number.isInteger(yr) || yr < 1991 || yr > 2099 || mo < 1 || mo > 12) return "";
+  const startYr = mo >= 7 ? yr : yr - 1;
+  const endYr = startYr + 1;
+  return `TH${String(startYr).slice(2)}${String(endYr).slice(2)}`;
 }
 function extractSiswaFilterOptions(parsedMap, mappings) {
   const jenjangSet = /* @__PURE__ */ new Set();
@@ -7979,7 +8028,7 @@ function extractSiswaFilterOptions(parsedMap, mappings) {
     const isStorTable = name.toLowerCase().includes("stor");
     const dateKeys = isStorTable ? ["tglupdate", "tgl_update", "tanggal", "tgl_bayar", "tgl", "tgl_transaksi", "created_at"] : ["tanggal", "tgl_bayar", "tgl", "tgl_transaksi", "tglupdate", "tgl_update", "created_at"];
     for (const r of rows) {
-      const rawTa = pickStr(r, ["id_tahun", "tahun", "tapel", "tahun_ajaran"]);
+      const rawTa = pickStr(r, TAHUN_ID_KEYS);
       if (rawTa) {
         const idTa = normalizeTahunId(rawTa, "");
         if (idTa) tahunAjaranSet.add(idTa);
@@ -8445,9 +8494,14 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
           ksIdxByNisTa.set(`${k.nis}\0${k.id_tahun}`, i);
         }
       });
+      const seenNisTaThisTable = /* @__PURE__ */ new Set();
+      const collapsedSample = [];
       let relatedSkipped = 0;
       let missingKeyCount = 0;
       let yearSkipped = 0;
+      let inferredTaFromDateCount = 0;
+      let fallbackActiveTaCount = 0;
+      let collapsedSameNisTaCount = 0;
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {
         const r = rows[rIdx];
         const nis = pickStr(r, SISWA_NIS_KEYS);
@@ -8463,15 +8517,42 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
             relatedSkipped++;
             summary.skipped++;
           } else {
-            const idTahun = normalizeTahunId(pickStr(r, ["id_tahun", "tahun", "tapel", "tahun_ajaran"]), activeTa);
+            const rawDateStr = pickStr(r, ["tgl_upload", "tanggal", "tgl_update", "created_at"]);
+            const parsedDate = tryParseDate(rawDateStr);
+            const tglUpload = parsedDate || normalizeDate(rawDateStr);
+            const rawTa = pickStr(r, TAHUN_ID_KEYS);
+            let idTahun = normalizeTahunId(rawTa, "");
+            if (!idTahun) {
+              const inferredTa = parsedDate ? inferTahunIdFromDate(parsedDate) : "";
+              if (inferredTa) {
+                idTahun = inferredTa;
+                inferredTaFromDateCount++;
+              } else {
+                idTahun = activeTa;
+                fallbackActiveTaCount++;
+              }
+            }
             if (filterIdTahunSet.size > 0 && !filterIdTahunSet.has(idTahun.toUpperCase())) {
               yearSkipped++;
               summary.skipped++;
             } else {
-              const tglUpload = normalizeDate(pickStr(r, ["tgl_upload", "tanggal", "created_at"]));
-              const id = pickStr(r, ["id"]) || stableId("ks", `${trimmedNis}|${idTahun}`);
+              const rawId = pickStr(r, ["id"]);
+              const nisTaKey = `${trimmedNis}\0${idTahun}`;
+              let idx = -1;
+              if (rawId && ksIdxById.has(rawId)) {
+                const candidateIdx = ksIdxById.get(rawId);
+                const candidate = db.kelas_siswa[candidateIdx];
+                if (candidate && candidate.nis === trimmedNis && candidate.id_tahun === idTahun) {
+                  idx = candidateIdx;
+                }
+              }
+              if (idx < 0) {
+                idx = ksIdxByNisTa.get(nisTaKey) ?? -1;
+              }
+              const deterministicId = stableId("ks", `${trimmedNis}|${idTahun}`);
+              const safeId = rawId && (!ksIdxById.has(rawId) || idx === ksIdxById.get(rawId)) ? rawId : deterministicId;
               const rec = {
-                id,
+                id: safeId,
                 nis: trimmedNis,
                 id_tahun: idTahun,
                 nama_kelas: namaKelas.slice(0, 40),
@@ -8479,11 +8560,15 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
                 updated_at: ts,
                 deleted_at: null
               };
-              const nisTaKey = `${rec.nis}\0${rec.id_tahun}`;
-              const idx = ksIdxById.get(rec.id) ?? ksIdxByNisTa.get(nisTaKey) ?? -1;
               let changed = true;
               let finalRec = rec;
               if (idx >= 0) {
+                if (seenNisTaThisTable.has(nisTaKey)) {
+                  collapsedSameNisTaCount++;
+                  if (collapsedSample.length < 3) {
+                    collapsedSample.push(`${trimmedNis}/${idTahun}`);
+                  }
+                }
                 const prev = db.kelas_siswa[idx];
                 finalRec = { ...rec, id: prev.id };
                 changed = prev.nis !== finalRec.nis || prev.id_tahun !== finalRec.id_tahun || prev.nama_kelas !== finalRec.nama_kelas || prev.tgl_upload !== finalRec.tgl_upload || prev.deleted_at !== null;
@@ -8497,6 +8582,7 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
                 db.kelas_siswa.push(rec);
                 summary.inserted++;
               }
+              seenNisTaThisTable.add(nisTaKey);
               if (changed) {
                 queueForCloud("kelas_siswa", finalRec.id, finalRec);
                 if (pendingSyncBatch.length >= SYNC_FLUSH_CHUNK) await flushSyncBatchIfNeeded(false);
@@ -8524,6 +8610,9 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
         }
       }
       doneRows = tableStartDoneRows + rows.length;
+      if (inferredTaFromDateCount > 0) {
+        addAdj(`${inferredTaFromDateCount} baris memakai Tahun Ajaran yang diturunkan dari tanggal upload`);
+      }
       if (missingKeyCount > 0) {
         addAdj(`${missingKeyCount} baris mapping dilewati karena kolom NIS/kelas kosong`);
       }
@@ -8532,6 +8621,17 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
       }
       if (yearSkipped > 0) {
         addAdj(`${yearSkipped} mapping kelas dilewati karena di luar filter Tahun Ajaran`);
+      }
+      if (fallbackActiveTaCount > 0) {
+        const sampleCols = rows.length > 0 ? [...rows[0].keys()].slice(0, 12).join(", ") : "-";
+        warnings.push(
+          `Tabel "${item.name}": ${fallbackActiveTaCount} baris tidak memiliki kolom Tahun Ajaran yang dikenali sehingga jatuh ke TA aktif (${activeTa}). Kolom sumber: [${sampleCols}].`
+        );
+      }
+      if (collapsedSameNisTaCount > 0) {
+        warnings.push(
+          `Tabel "${item.name}": ${collapsedSameNisTaCount} baris menimpa riwayat kelas lain karena memiliki kombinasi (NIS, Tahun Ajaran) yang sama${collapsedSample.length > 0 ? ` (contoh: ${collapsedSample.join(", ")})` : ""}.`
+        );
       }
       if (rows.length > 0 && summary.inserted === 0 && summary.updated === 0) {
         const sampleCols = [...rows[0].keys()].slice(0, 12).join(", ");
@@ -8582,7 +8682,7 @@ async function normalizeAndImportTables(parsedMap, mappings, source, actor, enqu
               usedTglUpdate = true;
             }
             const tanggal = pickDate(r, dateKeys);
-            const idTahun = normalizeTahunId(pickStr(r, ["id_tahun", "tahun", "tapel", "tahun_ajaran"]), activeTa);
+            const idTahun = normalizeTahunId(pickStr(r, TAHUN_ID_KEYS), activeTa);
             const txYear = Number(tanggal.slice(0, 4));
             const outOfTaFilter = filterIdTahunSet.size > 0 && !filterIdTahunSet.has(idTahun.toUpperCase());
             const outOfYearFilter = filterPayYearsSet.size > 0 && !filterPayYearsSet.has(txYear);
