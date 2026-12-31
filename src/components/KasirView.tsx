@@ -108,7 +108,34 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const getSelectedLabel = (s: Siswa | null) => (s ? `${s.nis} - ${s.nama}` : '');
+
+  const clearSearchForNextStudent = () => {
+    if (selectedSiswa && searchQuery === getSelectedLabel(selectedSiswa)) {
+      setSearchQuery('');
+      setSuggestions([]);
+    }
+  };
+
+  const handleSearchBlur = () => {
+    if (selectedSiswa && !searchQuery.trim()) {
+      setSearchQuery(getSelectedLabel(selectedSiswa));
+      setSuggestions([]);
+    }
+  };
+
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (selectedSiswa) {
+        setSearchQuery(getSelectedLabel(selectedSiswa));
+      } else {
+        setSearchQuery('');
+      }
+      setSuggestions([]);
+      searchInputRef.current?.blur();
+      return;
+    }
     if (e.key === 'Enter' && searchQuery.trim()) {
       e.preventDefault();
       if (suggestions.length > 0) {
@@ -376,9 +403,16 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
             ref={searchInputRef}
             type="text"
             value={searchQuery}
+            onFocus={clearSearchForNextStudent}
+            onClick={clearSearchForNextStudent}
+            onBlur={handleSearchBlur}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Scan NIS atau ketik nama / kelas siswa lalu tekan Enter..."
+            placeholder={
+              selectedSiswa
+                ? 'Ketik nama / scan NIS siswa berikutnya lalu tekan Enter...'
+                : 'Scan NIS atau ketik nama / kelas siswa lalu tekan Enter...'
+            }
             className="w-full bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
           />
           {selectedSiswa && (
