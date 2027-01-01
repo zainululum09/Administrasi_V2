@@ -13,20 +13,21 @@ Saat installer `KasSekolah-Setup-2.0.0.exe` dipasang di komputer Windows:
 - **Di komputer target (kasir/admin)**: Windows 10/11 (64-bit) — **TIDAK perlu instal Node.js** karena runtime portabel `node.exe` sudah ikut terpaket otomatis di dalam installer (`{app}\runtime\node.exe`).
 - **Di komputer pembuat installer (build)**: Windows + **Node.js 20 LTS atau 22 LTS** (akan disalin otomatis ke `runtime\node.exe`) + **Inno Setup 6** (gratis di `https://jrsoftware.org/isdl.php`).
 
-## Cara Membuat File Installer (`.exe`)
+## Cara Membuat File Installer (`.exe`) & Portable Trial (`.zip`)
 Cukup klik dua kali file:
 ```
 packaging\windows\build-windows.bat
 ```
-File installer akan dihasilkan di:
-```
-packaging\windows\release\KasSekolah-Setup-2.0.0.exe
-```
+Kedua paket akan dihasilkan di folder `packaging\windows\release\`:
+- **Installer (Produksi)**: `KasSekolah-Setup-2.0.0.exe` (auto-start, port `3847`, data di `Documents\KasSekolah\data`)
+- **Portable (Trial & Error)**: `KasSekolah-Portable-2.0.0\` dan `KasSekolah-Portable-2.0.0.zip`
+  - **100% terisolasi** dari versi Installer: data trial tersimpan di dalam folder `.\data\`, port default `3947`, tanpa auto-start, dan tanpa menyalin `.env` produksi.
+  - Dilengkapi `Jalankan-KasSekolah-Portable.bat`, `Hentikan-KasSekolah-Portable.bat`, dan `Reset-Data-Trial.bat` untuk mengulang uji coba dari awal.
 
 Isi paket `app-bundle` yang sudah disertakan otomatis:
 - Frontend hasil build (`dist/`) & backend (`server.mjs`) + dependensi produksi (`express`, `dotenv`, `zod`, `write-excel-file`) dengan SQLite bawaan Node.js 22 (`node:sqlite`, mode WAL).
 - Folder `sync-aapanel/` terbaru (`api_sync.php` dengan dukungan `Authorization` & `X-Sync-Token`, `.htaccess`, `config.example.php`, `schema_mysql.sql`, `README_AAPANEL.md`).
-- File `.env.example`, `DOKUMENTASI_MIGRASI.md`, serta `.env` (jika ada di `packaging/windows/.env` atau root `.env` saat menjalankan `build-windows.bat`).
+- File `.env.example`, `DOKUMENTASI_MIGRASI.md`, serta `.env` (khusus Installer — jika ada di `packaging/windows/.env` atau root `.env` saat menjalankan `build-windows.bat`).
 
 ## Opsi Menjalankan Tanpa Installer (Langsung dari Folder Proyek)
 Jika tidak ingin membuat installer `.exe`, jalankan:

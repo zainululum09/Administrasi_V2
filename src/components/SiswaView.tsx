@@ -73,6 +73,7 @@ interface SiswaViewProps {
   canEdit: boolean;
   canCreate?: boolean;
   onSyncPendingChanged: () => void;
+  onMasterUpdated?: () => void;
 }
 
 export function SiswaView({
@@ -80,6 +81,7 @@ export function SiswaView({
   canEdit,
   canCreate = canEdit,
   onSyncPendingChanged,
+  onMasterUpdated,
 }: SiswaViewProps) {
   const [subTab, setSubTab] = useState<'data' | 'mapping'>('data');
   const [autoNisLoading, setAutoNisLoading] = useState(false);
@@ -505,23 +507,33 @@ export function SiswaView({
       ttl: form.ttl.trim(),
     };
     try {
+      let kelasCreated = false;
       if (editingNis) {
-        await apiFetch(`/api/siswa/${encodeURIComponent(editingNis)}`, {
+        const res = await apiFetch<{ kelas_created?: boolean }>(`/api/siswa/${encodeURIComponent(editingNis)}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        setMsg({ type: 'ok', text: `Data siswa ${payload.nama} diperbarui.` });
+        kelasCreated = Boolean(res?.kelas_created);
+        setMsg({
+          type: 'ok',
+          text: `Data siswa ${payload.nama} diperbarui${kelasCreated ? ` (kelas "${payload.kelas}" ditambahkan ke Data Master & Mapping TA aktif)` : ''}.`,
+        });
         notifySuccess('Data siswa diperbarui', payload.nama);
       } else {
-        await apiFetch('/api/siswa', {
+        const res = await apiFetch<{ kelas_created?: boolean }>('/api/siswa', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setMsg({ type: 'ok', text: `Siswa baru ${payload.nama} ditambahkan.` });
+        kelasCreated = Boolean(res?.kelas_created);
+        setMsg({
+          type: 'ok',
+          text: `Siswa baru ${payload.nama} ditambahkan${kelasCreated ? ` (kelas "${payload.kelas}" ditambahkan ke Data Master & Mapping TA aktif)` : ''}.`,
+        });
         notifySuccess('Siswa baru ditambahkan', payload.nama);
       }
       setModalOpen(false);
       onSyncPendingChanged();
+      if (kelasCreated) onMasterUpdated?.();
       await load();
     } catch (err) {
       const text = err instanceof Error ? err.message : 'Gagal menyimpan siswa.';
@@ -636,6 +648,7 @@ export function SiswaView({
       setMsg({ type: 'ok', text: `Impor Excel siswa selesai: ${summary}` });
       notifySuccess('Impor Excel siswa selesai', summary);
       onSyncPendingChanged();
+      onMasterUpdated?.();
       await load();
     } catch (err) {
       const text = err instanceof Error ? err.message : 'Gagal mengimpor file Excel.';

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Download, Printer } from 'lucide-react';
+import { Check, Clock, Download, Printer } from 'lucide-react';
 import {
   apiDownload,
   apiFetch,
@@ -57,7 +57,16 @@ function SppKelasMatrixTable({
   rows,
   bulanAkademik,
 }: {
-  rows: Array<{ nis: string; nama: string; kelas: string; bulan: Record<string, number>; total: number }>;
+  rows: Array<{
+    nis: string;
+    nama: string;
+    kelas: string;
+    spp_nominal?: number;
+    bulan: Record<string, number>;
+    lunas_count?: number;
+    cicil_count?: number;
+    total: number;
+  }>;
   bulanAkademik: MasterData['bulan_akademik'];
 }) {
   const pager = usePagination(rows, 10);
@@ -65,6 +74,20 @@ function SppKelasMatrixTable({
 
   return (
     <div>
+      <div className="flex flex-wrap items-center gap-4 border-b border-slate-100 bg-slate-50/40 px-4 py-2 text-[11px] text-slate-600">
+        <span className="inline-flex items-center gap-1.5">
+          <Check className="h-3.5 w-3.5 text-emerald-600" />
+          Lunas
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Clock className="h-3.5 w-3.5 text-amber-600" />
+          Cicil (belum lunas)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="text-slate-300">-</span>
+          Belum bayar
+        </span>
+      </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
@@ -94,6 +117,7 @@ function SppKelasMatrixTable({
             ) : (
               pager.paginatedItems.map((r, idx) => {
                 const rowNo = (pager.pageSize === 0 ? 0 : (pager.page - 1) * pager.pageSize) + idx + 1;
+                const tarif = Math.max(0, Number(r.spp_nominal) || 0);
                 return (
                   <tr key={r.nis} className="transition-colors hover:bg-indigo-50/30">
                     <td className="px-3 py-2 text-slate-500 tabular-nums">{rowNo}</td>
@@ -102,16 +126,25 @@ function SppKelasMatrixTable({
                     <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.kelas}</td>
                     {bulanAkademik.map((b) => {
                       const val = Number(r.bulan?.[b.id]) || 0;
+                      const isCicil = val > 0 && tarif > 0 && val < tarif;
                       return (
                         <td
                           key={b.id}
                           className="px-2 py-2 text-center"
-                          title={val > 0 ? `${b.nama}: ${formatRupiah(val)}` : `${b.nama}: Belum bayar`}
+                          title={
+                            val <= 0
+                              ? `${b.nama}: Belum bayar`
+                              : isCicil
+                                ? `${b.nama}: Cicil ${formatRupiah(val)} / ${formatRupiah(tarif)} (Sisa ${formatRupiah(tarif - val)})`
+                                : `${b.nama}: Lunas ${formatRupiah(val)}`
+                          }
                         >
-                          {val > 0 ? (
-                            <Check className="mx-auto h-3.5 w-3.5 text-emerald-600" />
-                          ) : (
+                          {val <= 0 ? (
                             <span className="text-slate-300">-</span>
+                          ) : isCicil ? (
+                            <Clock className="mx-auto h-3.5 w-3.5 text-amber-600" />
+                          ) : (
+                            <Check className="mx-auto h-3.5 w-3.5 text-emerald-600" />
                           )}
                         </td>
                       );
@@ -258,6 +291,7 @@ export function LaporanView({
       if (sppMode === 'nis') {
         const siswa = result.siswa as Record<string, unknown> | null;
         const rows = (result.rows as Array<Record<string, unknown>>) || [];
+        const totalSisa = Number(result.total_sisa_cicilan) || 0;
         return {
           category,
           mode,
@@ -266,17 +300,42 @@ export function LaporanView({
           subtitle: siswa
             ? `${siswa.nis} · ${siswa.nama} · ${siswa.kelas} · TA ${result.tahun_label}`
             : `NIS ${nis || '-'} · TA ${result.tahun_label}`,
+          summary:
+            totalSisa > 0
+              ? [
+                  { label: 'Total Dibayar', value: formatRupiah(Number(result.total) || 0) },
+                  { label: 'Sisa Cicilan', value: formatRupiah(totalSisa) },
+                ]
+              : undefined,
           columns: ['No', 'Bulan', 'Status', 'Kelas Bayar', 'Tanggal Bayar', 'No. Struk', 'Nominal'],
-          rows: rows.map((r, i) => [
-            i + 1,
-            String(r.bulan),
-            r.lunas ? 'Lunas' : 'Belum',
-            r.lunas ? String(r.ket_kelas || siswa?.kelas || '-') : '-',
-            r.tanggal ? formatTanggal(String(r.tanggal)) : '-',
-            String(r.kode_transaksi || '-'),
-            r.lunas ? formatRupiahDesimal(Number(r.nominal)) : '-',
-          ]),
-          footerTotal: { label: 'Total Dibayar', value: formatRupiahDesimal(Number(result.total) || 0) },
+          rows: rows.map((r, i) => {
+            const nominal = Number(r.nominal) || 0;
+            const sisa = Number(r.sisa) || 0;
+            const status = String(r.status || (r.lunas ? 'lunas' : r.cicil ? 'cicil' : 'belum'));
+            const hasPaid = status === 'lunas' || status === 'cicil';
+            const dateList = Array.isArray(r.tanggal_list)
+              ? (r.tanggal_list as string[]).map((d) => formatTanggal(d)).join(', ')
+              : r.tanggal
+                ? formatTanggal(String(r.tanggal))
+                : '-';
+            return [
+              i + 1,
+              String(r.bulan),
+              status === 'lunas' ? 'Lunas' : status === 'cicil' ? `Cicil (${Number(r.cicilan_count) || 1}x)` : 'Belum',
+              hasPaid ? String(r.ket_kelas || siswa?.kelas || '-') : '-',
+              hasPaid ? dateList : '-',
+              hasPaid ? String(r.kode_transaksi || '-') : '-',
+              status === 'lunas'
+                ? formatRupiahDesimal(nominal)
+                : status === 'cicil'
+                  ? `${formatRupiahDesimal(nominal)} (sisa ${formatRupiah(sisa)})`
+                  : '-',
+            ];
+          }),
+          footerTotal: {
+            label: totalSisa > 0 ? `Total Dibayar (Sisa Cicilan: ${formatRupiah(totalSisa)})` : 'Total Dibayar',
+            value: formatRupiahDesimal(Number(result.total) || 0),
+          },
         };
       }
       if (sppMode === 'tanggal') {
@@ -299,15 +358,30 @@ export function LaporanView({
           footerTotal: { label: 'Total SPP', value: formatRupiah(Number(result.total) || 0) },
         };
       }
-      const rows = (result.rows as Array<{ nis: string; nama: string; kelas: string; lunas_count: number; total: number }>) || [];
+      const rows =
+        (result.rows as Array<{
+          nis: string;
+          nama: string;
+          kelas: string;
+          lunas_count: number;
+          cicil_count?: number;
+          total: number;
+        }>) || [];
       return {
         category,
         mode,
         profile,
         title: 'LAPORAN SPP PER KELAS',
         subtitle: `Kelas: ${kelas} · TA ${result.tahun_label}`,
-        columns: ['No', 'NIS', 'Nama', 'Kelas', 'Lunas', 'Total'],
-        rows: rows.map((r, i) => [i + 1, r.nis, r.nama, r.kelas, `${r.lunas_count}/12 bln`, formatRupiah(r.total)]),
+        columns: ['No', 'NIS', 'Nama', 'Kelas', 'Status', 'Total'],
+        rows: rows.map((r, i) => [
+          i + 1,
+          r.nis,
+          r.nama,
+          r.kelas,
+          `${r.lunas_count}/12 bln${r.cicil_count ? ` (${r.cicil_count} cicil)` : ''}`,
+          formatRupiah(r.total),
+        ]),
         footerTotal: { label: 'Total Kelas', value: formatRupiah(Number(result.total) || 0) },
       };
     }
@@ -769,7 +843,18 @@ export function LaporanView({
           <div className="p-8 text-center text-xs text-slate-500">Menyiapkan data laporan...</div>
         ) : category === 'spp' && sppMode === 'kelas' ? (
           <SppKelasMatrixTable
-            rows={(result.rows as Array<{ nis: string; nama: string; kelas: string; bulan: Record<string, number>; total: number }>) || []}
+            rows={
+              (result.rows as Array<{
+                nis: string;
+                nama: string;
+                kelas: string;
+                spp_nominal?: number;
+                bulan: Record<string, number>;
+                lunas_count?: number;
+                cicil_count?: number;
+                total: number;
+              }>) || []
+            }
             bulanAkademik={master.bulan_akademik}
           />
         ) : (

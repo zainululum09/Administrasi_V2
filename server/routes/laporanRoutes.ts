@@ -125,18 +125,47 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
   if (mode === 'nis') {
     const nis = String(req.query.nis || '').trim();
     const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at) || null;
-    const pays = siswa ? listPembayaran({ nis, idTahun: tahun, jenis: 'SPP' }) : [];
-    const byBulan = new Map(pays.map((p) => [p.id_bulan, p]));
+    const pays = siswa ? listPembayaran({ nis, idTahun: tahun, jenis: 'SPP', orderBy: 'asc' }) : [];
+    const byBulan = new Map<string, Pembayaran[]>();
+    for (const p of pays) {
+      if (!p.id_bulan) continue;
+      const list = byBulan.get(p.id_bulan);
+      if (list) list.push(p);
+      else byBulan.set(p.id_bulan, [p]);
+    }
+    const tarif = Math.max(0, Number(siswa?.spp_nominal) || 0);
     const rows = db.bulan_akademik.map((b) => {
-      const p = byBulan.get(b.id);
+      const items = byBulan.get(b.id) || [];
+      const totalPaid = items.reduce((s, p) => s + p.nominal, 0);
+      const isLunas = totalPaid > 0 && (tarif === 0 || totalPaid >= tarif);
+      const isCicil = totalPaid > 0 && tarif > 0 && totalPaid < tarif;
+      const status: 'lunas' | 'cicil' | 'belum' = isLunas ? 'lunas' : isCicil ? 'cicil' : 'belum';
+      const sisa = isCicil ? tarif - totalPaid : 0;
+      const uniqueKelas = [...new Set(items.map((p) => p.ket_kelas).filter(Boolean))];
+      const uniqueKodes = [...new Set(items.map((p) => p.kode_transaksi).filter(Boolean))];
+      const uniqueDates = [...new Set(items.map((p) => p.tanggal).filter(Boolean))];
       return {
         id_bulan: b.id,
         bulan: b.nama,
-        lunas: Boolean(p),
-        tanggal: p?.tanggal || null,
-        kode_transaksi: p?.kode_transaksi || null,
-        ket_kelas: p?.ket_kelas || null,
-        nominal: p?.nominal || 0,
+        lunas: isLunas,
+        cicil: isCicil,
+        status,
+        tarif,
+        sisa,
+        cicilan_count: items.length,
+        tanggal: items.length > 0 ? items[items.length - 1].tanggal : null,
+        tanggal_list: uniqueDates,
+        kode_transaksi: uniqueKodes.length > 0 ? uniqueKodes.join(', ') : null,
+        ket_kelas: uniqueKelas.length > 0 ? uniqueKelas.join(', ') : null,
+        nominal: totalPaid,
+        payments: items.map((p) => ({
+          id: p.id,
+          tanggal: p.tanggal,
+          kode_transaksi: p.kode_transaksi,
+          ket_kelas: p.ket_kelas,
+          nominal: p.nominal,
+          keterangan: p.keterangan,
+        })),
       };
     });
     res.json({
@@ -148,6 +177,7 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
       siswa: siswa ? { ...siswa, jenjang_nama: jenjangMap.get(siswa.id_jenjang) || siswa.id_jenjang } : null,
       rows,
       total: rows.reduce((s, r) => s + r.nominal, 0),
+      total_sisa_cicilan: rows.reduce((s, r) => s + r.sisa, 0),
     });
     return;
   }
@@ -285,12 +315,18 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
     const bulanStatus: Record<string, number> = {};
     let total = 0;
     let lunasCount = 0;
+    let cicilCount = 0;
+    const tarif = Math.max(0, Number(s.spp_nominal) || 0);
     for (const b of db.bulan_akademik) {
       const val = payIndex.get(`${s.nis}:${b.id}`) || 0;
       bulanStatus[b.id] = val;
       if (val > 0) {
         total += val;
-        lunasCount += 1;
+        if (tarif > 0 && val < tarif) {
+          cicilCount += 1;
+        } else {
+          lunasCount += 1;
+        }
       }
     }
     return {
@@ -301,6 +337,7 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
       spp_nominal: s.spp_nominal,
       bulan: bulanStatus,
       lunas_count: lunasCount,
+      cicil_count: cicilCount,
       total,
     };
   });

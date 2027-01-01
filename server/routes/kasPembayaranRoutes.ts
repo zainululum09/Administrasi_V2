@@ -22,7 +22,6 @@ import {
   getServerTodayYmd,
 } from '../http/receipts';
 import {
-  findActiveSppDuplicate,
   getDashboardKasStats,
   getDashboardPayStats,
   getKasById,
@@ -30,6 +29,7 @@ import {
   getPembayaranByKode,
   getPembayaranByNisTanggal,
   getRecentReceiptRows,
+  getSppPaidSummaryByMonth,
   insertKas,
   listKas,
   listPembayaran,
@@ -201,8 +201,10 @@ router.post('/api/pembayaran', requireAuth, requireRoles('superadmin', 'admin', 
     return { item, normalizedJenis, idBulan };
   });
 
-  // Validate all SPP duplicates BEFORE inserting any row
-  for (const { normalizedJenis, idBulan } of normalizedItems) {
+  // Validate all SPP items against remaining monthly balance BEFORE inserting any row
+  const sppSummary = getSppPaidSummaryByMonth(siswa.nis, parsed.data.id_tahun);
+  const sppTarget = Math.max(0, Number(siswa.spp_nominal) || 0);
+  for (const { item, normalizedJenis, idBulan } of normalizedItems) {
     if (normalizedJenis === 'SPP' && idBulan) {
       const bName = db.bulan_akademik.find((b) => b.id === idBulan)?.nama || idBulan;
       if (seenBulan.has(idBulan)) {
@@ -210,8 +212,20 @@ router.post('/api/pembayaran', requireAuth, requireRoles('superadmin', 'admin', 
         return;
       }
       seenBulan.add(idBulan);
-      const duplicate = findActiveSppDuplicate(siswa.nis, parsed.data.id_tahun, idBulan);
-      if (duplicate) {
+      const prev = sppSummary.get(idBulan) || { total: 0, count: 0 };
+      if (sppTarget > 0) {
+        if (prev.total >= sppTarget) {
+          res.status(409).json({ error: `SPP bulan ${bName} untuk tahun ajaran ini sudah lunas.` });
+          return;
+        }
+        const sisa = sppTarget - prev.total;
+        if (item.nominal > sisa) {
+          res.status(409).json({
+            error: `Nominal SPP bulan ${bName} melebihi sisa tagihan (Rp ${sisa.toLocaleString('id-ID')}).`,
+          });
+          return;
+        }
+      } else if (prev.count > 0) {
         res.status(409).json({ error: `SPP bulan ${bName} untuk tahun ajaran ini sudah dibayar.` });
         return;
       }
@@ -220,25 +234,47 @@ router.post('/api/pembayaran', requireAuth, requireRoles('superadmin', 'admin', 
 
   const ts = new Date().toISOString();
   const kodeTransaksi = nextReceiptCode(parsed.data.tanggal);
-  const created: Pembayaran[] = normalizedItems.map(({ item, normalizedJenis, idBulan }) => ({
-    id: crypto.randomUUID(),
-    kode_transaksi: kodeTransaksi,
-    id_bayar: idBulan
-      ? `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}`
-      : `${siswa.nis}-${normalizedJenis}-${Date.now().toString(36).slice(-4)}`,
-    nis: siswa.nis,
-    id_jenjang: siswa.id_jenjang,
-    ket_kelas: siswa.kelas,
-    id_tahun: parsed.data.id_tahun,
-    jenis: normalizedJenis,
-    id_bulan: idBulan,
-    nominal: item.nominal,
-    tanggal: parsed.data.tanggal,
-    keterangan: item.keterangan?.trim() || '',
-    user_id: req.auth!.userId,
-    updated_at: ts,
-    deleted_at: null,
-  }));
+  const taLabel = db.tahun_ajaran.find((t) => t.id === parsed.data.id_tahun)?.label || parsed.data.id_tahun;
+  const created: Pembayaran[] = normalizedItems.map(({ item, normalizedJenis, idBulan }) => {
+    const prev = idBulan ? sppSummary.get(idBulan) || { total: 0, count: 0 } : null;
+    const isInstallmentFollowUp = Boolean(idBulan && prev && prev.count > 0);
+    const idBayar = idBulan
+      ? isInstallmentFollowUp
+        ? `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}-C${prev!.count + 1}-${Date.now().toString(36).slice(-4)}`
+        : `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}`
+      : `${siswa.nis}-${normalizedJenis}-${Date.now().toString(36).slice(-4)}`;
+
+    let keterangan = item.keterangan?.trim() || '';
+    if (normalizedJenis === 'SPP' && idBulan && !keterangan) {
+      const bName = db.bulan_akademik.find((b) => b.id === idBulan)?.nama || idBulan;
+      const prevTotal = prev?.total || 0;
+      if (sppTarget > 0 && prevTotal + item.nominal < sppTarget) {
+        keterangan = `Cicilan SPP ${bName} (${taLabel}) · Sisa Rp ${(sppTarget - prevTotal - item.nominal).toLocaleString('id-ID')}`;
+      } else if (prevTotal > 0) {
+        keterangan = `Pelunasan SPP ${bName} (${taLabel})`;
+      } else {
+        keterangan = `SPP ${bName} (${taLabel})`;
+      }
+    }
+
+    return {
+      id: crypto.randomUUID(),
+      kode_transaksi: kodeTransaksi,
+      id_bayar: idBayar,
+      nis: siswa.nis,
+      id_jenjang: siswa.id_jenjang,
+      ket_kelas: siswa.kelas,
+      id_tahun: parsed.data.id_tahun,
+      jenis: normalizedJenis,
+      id_bulan: idBulan,
+      nominal: item.nominal,
+      tanggal: parsed.data.tanggal,
+      keterangan,
+      user_id: req.auth!.userId,
+      updated_at: ts,
+      deleted_at: null,
+    };
+  });
 
   upsertPembayaranBatch(created);
   for (const pay of created) {

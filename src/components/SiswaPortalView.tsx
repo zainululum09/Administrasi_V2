@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Check, Printer } from 'lucide-react';
-import { apiFetch, formatRupiah, formatTanggal } from '../lib/api';
+import { Check, Clock, Printer } from 'lucide-react';
+import { apiFetch, formatAngka, formatRupiah, formatTanggal } from '../lib/api';
 import { TablePagination, usePagination } from './TablePagination';
 import type { MasterData, Pembayaran, ReceiptData, Siswa } from '../types';
 
@@ -37,9 +37,13 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
   }
 
   const activeTa = master.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
-  const paidMonths = new Set(
-    payments.filter((p) => p.jenis === 'SPP' && p.id_tahun === activeTa && p.id_bulan).map((p) => p.id_bulan!)
-  );
+  const paidTotalsByMonth = new Map<string, number>();
+  for (const p of payments) {
+    if (p.jenis === 'SPP' && p.id_tahun === activeTa && p.id_bulan) {
+      paidTotalsByMonth.set(p.id_bulan, (paidTotalsByMonth.get(p.id_bulan) || 0) + (Number(p.nominal) || 0));
+    }
+  }
+  const sppTarget = Math.max(0, Number(student.spp_nominal) || 0);
 
   return (
     <div className="space-y-6">
@@ -56,21 +60,29 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
         </h2>
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
           {master.bulan_akademik.map((b) => {
-            const lunas = paidMonths.has(b.id);
+            const paid = paidTotalsByMonth.get(b.id) || 0;
+            const lunas = paid > 0 && (sppTarget === 0 || paid >= sppTarget);
+            const cicil = paid > 0 && sppTarget > 0 && paid < sppTarget;
+            const sisa = cicil ? sppTarget - paid : 0;
             return (
               <div
                 key={b.id}
                 className={`rounded-lg border px-3.5 py-2.5 text-xs ${
                   lunas
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                    : 'border-slate-200 bg-slate-50 text-slate-600'
+                    : cicil
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-slate-50 text-slate-600'
                 }`}
               >
                 <div className="flex items-center justify-between font-semibold">
                   <span>{b.nama}</span>
                   {lunas && <Check className="h-3.5 w-3.5 text-emerald-700" />}
+                  {cicil && <Clock className="h-3.5 w-3.5 text-amber-700" />}
                 </div>
-                <div className="mt-0.5 text-[11px]">{lunas ? 'Lunas' : 'Belum dibayar'}</div>
+                <div className="mt-0.5 text-[11px] tabular-nums">
+                  {lunas ? 'Lunas' : cicil ? `Cicil · Sisa ${formatAngka(sisa)}` : 'Belum dibayar'}
+                </div>
               </div>
             );
           })}

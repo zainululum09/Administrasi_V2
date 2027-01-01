@@ -11,7 +11,10 @@ interface CartItem {
   jenis: string;
   label: string;
   id_bulan: string | null;
+  bulan_nama?: string;
   nominal: number;
+  max_nominal?: number;
+  prev_paid?: number;
   keterangan: string;
 }
 
@@ -34,6 +37,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
   }, [defaultTa]);
   const [tanggal, setTanggal] = useState(todayIsoDate());
   const [paidMonths, setPaidMonths] = useState<string[]>([]);
+  const [paidTotals, setPaidTotals] = useState<Record<string, number>>({});
   const [kelasHistory, setKelasHistory] = useState<KelasHistoryItem[]>([]);
   const [history, setHistory] = useState<Pembayaran[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -87,11 +91,14 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
         siswa: Siswa;
         tahun_ajaran: string;
         spp_paid_months: string[];
+        spp_partial_months?: string[];
+        spp_paid_totals?: Record<string, number>;
         kelas_history?: KelasHistoryItem[];
         payments: Pembayaran[];
       }>(`/api/siswa/${encodeURIComponent(nis)}?tahun=${encodeURIComponent(ta)}`);
       setSelectedSiswa(res.siswa);
       setPaidMonths(res.spp_paid_months);
+      setPaidTotals(res.spp_paid_totals || {});
       setKelasHistory(Array.isArray(res.kelas_history) ? res.kelas_history : []);
       setHistory(res.payments);
       setSearchQuery(`${res.siswa.nis} - ${res.siswa.nama}`);
@@ -153,6 +160,31 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
     }
   };
 
+  const buildSppCartCopy = (
+    bulanNama: string,
+    taLabel: string,
+    nominal: number,
+    prevPaid: number,
+    maxNominal?: number
+  ): { label: string; keterangan: string } => {
+    if (maxNominal && maxNominal > 0 && nominal > 0 && nominal < maxNominal) {
+      return {
+        label: `Cicilan SPP ${bulanNama}`,
+        keterangan: `Cicilan SPP ${bulanNama} (${taLabel}) · Sisa ${formatRupiah(maxNominal - nominal)}`,
+      };
+    }
+    if (prevPaid > 0 && (!maxNominal || nominal >= maxNominal)) {
+      return {
+        label: `Pelunasan SPP ${bulanNama}`,
+        keterangan: `Pelunasan SPP ${bulanNama} (${taLabel})`,
+      };
+    }
+    return {
+      label: `SPP ${bulanNama}`,
+      keterangan: `SPP ${bulanNama} (${taLabel})`,
+    };
+  };
+
   const toggleSppMonth = (bulanId: string, bulanNama: string) => {
     if (!selectedSiswa || paidMonths.includes(bulanId)) return;
     const key = `SPP-${bulanId}`;
@@ -161,18 +193,49 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
         return prev.filter((c) => c.key !== key);
       }
       const taLabel = master.tahun_ajaran.find((t) => t.id === tahunAjaran)?.label || tahunAjaran;
+      const prevPaid = paidTotals[bulanId] || 0;
+      const sppTarget = Math.max(0, Number(selectedSiswa.spp_nominal) || 0);
+      const maxNominal = sppTarget > 0 ? Math.max(0, sppTarget - prevPaid) : undefined;
+      const defaultNominal = maxNominal !== undefined ? maxNominal : selectedSiswa.spp_nominal;
+      const copy = buildSppCartCopy(bulanNama, taLabel, defaultNominal, prevPaid, maxNominal);
       return [
         ...prev,
         {
           key,
           jenis: 'SPP',
-          label: `SPP ${bulanNama}`,
+          label: copy.label,
           id_bulan: bulanId,
-          nominal: selectedSiswa.spp_nominal,
-          keterangan: `SPP ${bulanNama} (${taLabel})`,
+          bulan_nama: bulanNama,
+          nominal: defaultNominal,
+          max_nominal: maxNominal,
+          prev_paid: prevPaid,
+          keterangan: copy.keterangan,
         },
       ];
     });
+  };
+
+  const updateSppCartNominal = (key: string, nextNominal: number) => {
+    const clean = Math.max(0, Math.round(Number.isFinite(nextNominal) ? nextNominal : 0));
+    const taLabel = master.tahun_ajaran.find((t) => t.id === tahunAjaran)?.label || tahunAjaran;
+    setCart((prev) =>
+      prev.map((c) => {
+        if (c.key !== key || c.jenis !== 'SPP' || !c.id_bulan) return c;
+        const copy = buildSppCartCopy(
+          c.bulan_nama || c.id_bulan,
+          taLabel,
+          clean,
+          c.prev_paid || 0,
+          c.max_nominal
+        );
+        return {
+          ...c,
+          nominal: clean,
+          label: copy.label,
+          keterangan: copy.keterangan,
+        };
+      })
+    );
   };
 
   const handleSelectOtherJenis = (kode: string) => {
@@ -211,8 +274,31 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
 
   const cartTotal = cart.reduce((sum, i) => sum + i.nominal, 0);
 
+  const cartHasInvalidNominal = cart.some(
+    (c) => c.nominal <= 0 || (c.max_nominal !== undefined && c.nominal > c.max_nominal)
+  );
+
+  const partialMonthsCount = useMemo(() => {
+    if (!selectedSiswa) return 0;
+    const sppTarget = Math.max(0, Number(selectedSiswa.spp_nominal) || 0);
+    if (sppTarget <= 0) return 0;
+    return Object.values(paidTotals).filter((val) => val > 0 && val < sppTarget).length;
+  }, [paidTotals, selectedSiswa]);
+
   const handleSubmit = async () => {
     if (!selectedSiswa || cart.length === 0) return;
+    const invalidItem = cart.find(
+      (c) => c.nominal <= 0 || (c.max_nominal !== undefined && c.nominal > c.max_nominal)
+    );
+    if (invalidItem) {
+      const text =
+        invalidItem.nominal <= 0
+          ? `Masukkan nominal valid (> 0) untuk ${invalidItem.label}.`
+          : `Nominal ${invalidItem.label} melebihi sisa tagihan (${formatRupiah(invalidItem.max_nominal || 0)}).`;
+      setMessage({ type: 'err', text });
+      notifyError('Nominal tidak valid', text);
+      return;
+    }
     setSubmitting(true);
     setMessage(null);
     try {
@@ -362,7 +448,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
           <div className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-1.5 shadow-xs">
             <Calendar className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
             <label htmlFor="kasir-tanggal" className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
-              Tanggal Transaksi
+              Tanggal Pembayaran
             </label>
             <input
               id="kasir-tanggal"
@@ -521,7 +607,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                   }`}
                 >
                   {t === 'spp'
-                    ? `SPP 12 Bulan (${paidMonths.length}/12)`
+                    ? `SPP 12 Bulan (${paidMonths.length}/12${partialMonthsCount > 0 ? ` · ${partialMonthsCount} cicil` : ''})`
                     : t === 'lain'
                       ? 'Pembayaran Lain'
                       : `Riwayat (${history.length})`}
@@ -531,35 +617,65 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
 
             {tab === 'spp' && (
               <div className="ks-card ks-page-enter p-5">
-                <div className="mb-3 flex items-center justify-between">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-900">Pilih Bulan SPP (Juli – Juni)</h2>
-                  <span className="text-xs text-slate-500">Klik bulan yang belum lunas</span>
+                  <span className="text-xs text-slate-500">Default bayar penuh; nominal bisa diubah untuk cicilan</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
                   {master.bulan_akademik.map((b) => {
                     const isPaid = paidMonths.includes(b.id);
-                    const inCart = cart.some((c) => c.key === `SPP-${b.id}`);
+                    const paidSoFar = paidTotals[b.id] || 0;
+                    const sppTarget = Math.max(0, Number(selectedSiswa.spp_nominal) || 0);
+                    const isPartial = !isPaid && paidSoFar > 0;
+                    const sisa = sppTarget > 0 ? Math.max(0, sppTarget - paidSoFar) : 0;
+                    const cartItem = cart.find((c) => c.key === `SPP-${b.id}`);
+                    const inCart = Boolean(cartItem);
                     return (
                       <button
                         key={b.id}
                         type="button"
                         disabled={isPaid}
                         onClick={() => toggleSppMonth(b.id, b.nama)}
+                        title={
+                          isPaid
+                            ? `${b.nama}: Lunas`
+                            : isPartial
+                              ? `${b.nama}: Sudah dibayar ${formatRupiah(paidSoFar)} · Sisa ${formatRupiah(sisa)}`
+                              : `${b.nama}: Belum dibayar`
+                        }
                         className={`flex flex-col items-start rounded-xl border px-3.5 py-3 text-left transition-all duration-200 ease-in-out ${
                           isPaid
                             ? 'cursor-not-allowed border-emerald-200 bg-emerald-50/80 text-emerald-800'
                             : inCart
                               ? 'border-indigo-600 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-600'
-                              : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-400 hover:bg-indigo-50/30'
+                              : isPartial
+                                ? 'border-amber-300 bg-amber-50/90 text-amber-900 hover:border-amber-500 hover:bg-amber-100/70'
+                                : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-400 hover:bg-indigo-50/30'
                         }`}
                       >
-                        <div className="flex w-full items-center justify-between">
+                        <div className="flex w-full items-center justify-between gap-1">
                           <span className="text-xs font-semibold">{b.nama}</span>
-                          {isPaid && <Check className="h-3.5 w-3.5 text-emerald-700" />}
+                          {isPaid && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-700" />}
+                          {!isPaid && isPartial && <Clock className="h-3.5 w-3.5 shrink-0 text-amber-700" />}
                         </div>
-                        <span className="mt-1 font-mono text-[11px] tabular-nums opacity-80">
-                          {isPaid ? 'Lunas' : inCart ? 'Dipilih' : formatAngka(selectedSiswa.spp_nominal)}
+                        <span className="mt-1 font-mono text-[11px] tabular-nums opacity-85">
+                          {isPaid
+                            ? 'Lunas'
+                            : inCart && cartItem
+                              ? cartItem.max_nominal && cartItem.nominal < cartItem.max_nominal
+                                ? `Cicil ${formatAngka(cartItem.nominal)}`
+                                : isPartial
+                                  ? `Lunas ${formatAngka(cartItem.nominal)}`
+                                  : 'Dipilih'
+                              : isPartial
+                                ? `Sisa ${formatAngka(sisa)}`
+                                : formatAngka(selectedSiswa.spp_nominal)}
                         </span>
+                        {isPartial && !inCart && (
+                          <span className="mt-0.5 text-[10px] font-medium text-amber-800/90 tabular-nums">
+                            Masuk {formatAngka(paidSoFar)}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -693,7 +809,12 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                               {tahunLabelMap.get(h.id_tahun) || h.id_tahun || '-'}
                             </td>
                             <td className="px-4 py-2.5 text-slate-800">
-                              {h.jenis === 'SPP' && h.bulan_nama ? `SPP ${h.bulan_nama}` : h.jenis_nama}
+                              <div>{h.jenis === 'SPP' && h.bulan_nama ? `SPP ${h.bulan_nama}` : h.jenis_nama}</div>
+                              {h.jenis === 'SPP' && h.keterangan && /cicil|pelunasan/i.test(h.keterangan) && (
+                                <div className="mt-0.5 text-[10px] font-medium text-amber-700">
+                                  {h.keterangan}
+                                </div>
+                              )}
                             </td>
                             <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
                               {formatRupiah(h.nominal)}
@@ -764,30 +885,124 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                     Belum ada item dipilih
                   </div>
                 ) : (
-                  cart.map((c) => (
-                    <div key={c.key} className="flex items-start justify-between gap-2 py-2.5">
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900">{c.label}</div>
-                        <div className="truncate text-[11px] text-slate-500">{c.keterangan}</div>
+                  cart.map((c) => {
+                    const isSpp = c.jenis === 'SPP' && Boolean(c.id_bulan);
+                    const exceedsMax = c.max_nominal !== undefined && c.nominal > c.max_nominal;
+                    const isEmptyOrZero = c.nominal <= 0;
+                    const isPartialPay = c.max_nominal !== undefined && c.nominal > 0 && c.nominal < c.max_nominal;
+                    return (
+                      <div key={c.key} className="space-y-1.5 py-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900">{c.label}</div>
+                            <div className="truncate text-[11px] text-slate-500">{c.keterangan}</div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {!isSpp && (
+                              <span className="font-mono text-xs font-medium text-slate-800 tabular-nums">
+                                {formatAngka(c.nominal)}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeCartItem(c.key)}
+                              className="rounded-lg bg-rose-600 p-1.5 text-white transition-colors hover:bg-rose-700"
+                              aria-label="Hapus item"
+                              title="Hapus dari keranjang"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        {isSpp && (
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-medium text-slate-500">Rp</span>
+                              <input
+                                type="number"
+                                min={1}
+                                step={1000}
+                                max={c.max_nominal}
+                                value={c.nominal > 0 ? c.nominal : ''}
+                                onChange={(e) => updateSppCartNominal(c.key, Number(e.target.value))}
+                                aria-label={`Nominal ${c.label}`}
+                                className={`w-full rounded-lg border bg-white px-2.5 py-1 font-mono text-xs font-semibold text-slate-900 outline-none tabular-nums focus:ring-2 ${
+                                  exceedsMax || isEmptyOrZero
+                                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                                    : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-500/15'
+                                }`}
+                              />
+                              {c.max_nominal !== undefined && c.nominal !== c.max_nominal && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateSppCartNominal(c.key, c.max_nominal!)}
+                                  className="shrink-0 rounded-md bg-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-800 transition-colors hover:bg-slate-300 whitespace-nowrap"
+                                >
+                                  Penuh
+                                </button>
+                              )}
+                            </div>
+                            {exceedsMax && (
+                              <div className="text-[10px] font-medium text-rose-600 tabular-nums">
+                                Maksimal {formatRupiah(c.max_nominal!)}
+                              </div>
+                            )}
+                            {!exceedsMax && isEmptyOrZero && (
+                              <div className="text-[10px] font-medium text-rose-600">
+                                Nominal wajib lebih dari Rp 0
+                              </div>
+                            )}
+                            {!exceedsMax && !isEmptyOrZero && (isPartialPay || (c.prev_paid || 0) > 0) && (
+                              <div className="flex flex-wrap items-center gap-x-2 text-[10px] tabular-nums">
+                                {(c.prev_paid || 0) > 0 && (
+                                  <span className="text-slate-500">Sudah masuk {formatRupiah(c.prev_paid!)}</span>
+                                )}
+                                {isPartialPay ? (
+                                  <span className="font-semibold text-amber-700">
+                                    Sisa {formatRupiah(c.max_nominal! - c.nominal)}
+                                  </span>
+                                ) : (
+                                  <span className="font-semibold text-emerald-700">Lunas setelah bayar</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <span className="font-mono text-xs font-medium text-slate-800 tabular-nums">
-                          {formatAngka(c.nominal)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeCartItem(c.key)}
-                          className="rounded-lg bg-rose-600 p-1.5 text-white transition-colors hover:bg-rose-700"
-                          aria-label="Hapus item"
-                          title="Hapus dari keranjang"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
+
+              {cart.length > 0 && (
+                <div className="mb-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="kasir-tanggal-bayar"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700"
+                    >
+                      <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                      Tanggal Pembayaran
+                    </label>
+                    {tanggal !== todayIsoDate() && (
+                      <button
+                        type="button"
+                        onClick={() => setTanggal(todayIsoDate())}
+                        className="ks-btn-primary-solid rounded-md px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap"
+                      >
+                        Hari Ini
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="kasir-tanggal-bayar"
+                    type="date"
+                    value={tanggal}
+                    onChange={(e) => setTanggal(e.target.value || todayIsoDate())}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 outline-none tabular-nums focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                  />
+                </div>
+              )}
 
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">Total Bayar</span>
@@ -798,7 +1013,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
 
               <button
                 type="button"
-                disabled={cart.length === 0 || submitting}
+                disabled={cart.length === 0 || submitting || cartHasInvalidNominal}
                 onClick={() => void handleSubmit()}
                 className="ks-btn-primary mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               >

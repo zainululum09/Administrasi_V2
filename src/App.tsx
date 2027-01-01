@@ -750,6 +750,7 @@ export default function App() {
                   canEdit={canEditSiswa}
                   canCreate={canCreateSiswa}
                   onSyncPendingChanged={() => void refreshSyncStatus()}
+                  onMasterUpdated={() => void refreshMaster()}
                 />
               )}
               {activePage === 'kas' && canViewKas && (

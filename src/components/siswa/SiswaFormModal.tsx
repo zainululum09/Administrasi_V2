@@ -60,12 +60,16 @@ export function SiswaFormModal({
   const seen = new Set<string>();
   for (const k of filteredKelas) {
     const nama = k.nama.trim();
-    if (!nama || seen.has(nama)) continue;
-    seen.add(nama);
+    if (!nama || seen.has(nama.toLowerCase())) continue;
+    seen.add(nama.toLowerCase());
     uniqueKelasNames.push(nama);
   }
+  const allMasterKelasLower = new Set(
+    (master.kelas || []).map((k) => k.nama.trim().toLowerCase()).filter(Boolean)
+  );
   const currentKelas = form.kelas.trim();
-  const hasCurrentOutOfList = Boolean(currentKelas && !seen.has(currentKelas));
+  const hasCurrentOutOfList = Boolean(currentKelas && !seen.has(currentKelas.toLowerCase()));
+  const isNewMasterKelas = Boolean(currentKelas && !allMasterKelasLower.has(currentKelas.toLowerCase()));
 
   return createPortal(
     <div
@@ -111,22 +115,31 @@ export function SiswaFormModal({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Kelas (Opsional)</label>
-              <select
+              <label htmlFor="siswa-form-kelas" className="mb-1 block text-xs font-medium text-slate-700">
+                Kelas (Opsional)
+              </label>
+              <input
+                id="siswa-form-kelas"
+                type="text"
+                list="siswa-form-kelas-options"
+                maxLength={40}
                 value={form.kelas}
                 onChange={(e) => onChange({ ...form, kelas: e.target.value })}
+                placeholder="Pilih atau ketik kelas baru"
+                autoComplete="off"
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                <option value="">-- Belum ada kelas --</option>
-                {hasCurrentOutOfList && (
-                  <option value={currentKelas}>{currentKelas} (Kelas saat ini)</option>
-                )}
+              />
+              <datalist id="siswa-form-kelas-options">
+                {hasCurrentOutOfList && <option value={currentKelas} />}
                 {uniqueKelasNames.map((nama) => (
-                  <option key={nama} value={nama}>
-                    {nama}
-                  </option>
+                  <option key={nama} value={nama} />
                 ))}
-              </select>
+              </datalist>
+              {isNewMasterKelas && (
+                <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                  Kelas baru &ldquo;{currentKelas}&rdquo; akan otomatis ditambahkan ke Data Master &amp; Mapping TA aktif.
+                </p>
+              )}
             </div>
             <div className="sm:col-span-2">
               <div className="mb-1 flex items-center justify-between gap-2">

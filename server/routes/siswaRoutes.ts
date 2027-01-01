@@ -12,8 +12,9 @@ import {
   matchesSiswaQuery,
   normalizeKodeSekolah,
 } from '../../src/lib/siswaStatus';
-import type { TahunAjaran } from '../../src/types';
+import type { Kelas, TahunAjaran } from '../../src/types';
 import {
+  buildKelasId,
   enqueueSync,
   enqueueSyncBatch,
   getDb,
@@ -26,6 +27,41 @@ import { XLSX_MIME, enrichPembayaran, parseTahunAjaranRank, xlsHeader } from '..
 import { listPembayaran } from '../txRepo';
 
 const router = Router();
+
+function ensureKelasInMaster(
+  db: ReturnType<typeof getDb>,
+  namaKelas: string,
+  idJenjang: string,
+  options?: { enqueue?: boolean }
+): { created: boolean; kelas: Kelas } | null {
+  const namaClean = namaKelas.trim();
+  if (!namaClean) return null;
+  if (!Array.isArray(db.kelas)) db.kelas = [];
+  const existing = db.kelas.find(
+    (k) => k.nama.trim().toLowerCase() === namaClean.toLowerCase()
+  );
+  if (existing) {
+    return { created: false, kelas: existing };
+  }
+  let id = buildKelasId(namaClean);
+  if (db.kelas.some((k) => k.id === id)) {
+    let seq = 2;
+    const base = id.slice(0, 16);
+    while (db.kelas.some((k) => k.id === `${base}-${seq}`)) seq++;
+    id = `${base}-${seq}`;
+  }
+  const rec = {
+    id,
+    nama: namaClean,
+    id_jenjang: idJenjang.trim().toUpperCase(),
+    is_active: true,
+  };
+  db.kelas.push(rec);
+  if (options?.enqueue !== false) {
+    enqueueSync('kelas', rec.id, 'upsert', rec as unknown as Record<string, unknown>);
+  }
+  return { created: true, kelas: rec };
+}
 
 const siswaSchema = z.object({
   nis: z.string().min(2).max(30),
@@ -544,9 +580,23 @@ router.get('/api/siswa/:nis', requireAuth, (req, res) => {
   }
   const tahun = String(req.query.tahun || db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627');
   const payments = enrichPembayaran(listPembayaran({ nis, orderBy: 'desc' }));
-  const sppPaidMonths = payments
-    .filter((p) => p.jenis === 'SPP' && p.id_tahun === tahun && p.id_bulan)
-    .map((p) => p.id_bulan as string);
+  const sppPaidTotals: Record<string, number> = {};
+  for (const p of payments) {
+    if (p.jenis === 'SPP' && p.id_tahun === tahun && p.id_bulan) {
+      sppPaidTotals[p.id_bulan] = (sppPaidTotals[p.id_bulan] || 0) + (Number(p.nominal) || 0);
+    }
+  }
+  const sppTarget = Math.max(0, Number(siswa.spp_nominal) || 0);
+  const sppPaidMonths: string[] = [];
+  const sppPartialMonths: string[] = [];
+  for (const [bulanId, totalPaid] of Object.entries(sppPaidTotals)) {
+    if (totalPaid <= 0) continue;
+    if (sppTarget > 0 && totalPaid < sppTarget) {
+      sppPartialMonths.push(bulanId);
+    } else {
+      sppPaidMonths.push(bulanId);
+    }
+  }
 
   const tahunMap = new Map(db.tahun_ajaran.map((t) => [t.id, t.label]));
   const kelasHistory = db.kelas_siswa
@@ -570,7 +620,9 @@ router.get('/api/siswa/:nis', requireAuth, (req, res) => {
   res.json({
     siswa,
     tahun_ajaran: tahun,
-    spp_paid_months: [...new Set(sppPaidMonths)],
+    spp_paid_months: sppPaidMonths,
+    spp_partial_months: sppPartialMonths,
+    spp_paid_totals: sppPaidTotals,
     kelas_history: kelasHistory,
     payments,
   });
@@ -589,13 +641,17 @@ router.post('/api/siswa', requireAuth, requireRoles('superadmin', 'admin', 'ttus
     res.status(409).json({ error: `NIS ${nis} sudah terdaftar.` });
     return;
   }
+  const rawKelas = parsed.data.kelas.trim();
+  const idJenjang = parsed.data.id_jenjang.trim();
+  const ensuredKelas = rawKelas ? ensureKelasInMaster(db, rawKelas, idJenjang) : null;
+  const finalKelas = ensuredKelas ? ensuredKelas.kelas.nama : rawKelas;
   const ts = new Date().toISOString();
   const today = ts.slice(0, 10);
   const rec = {
     nis,
     nama: parsed.data.nama.trim(),
-    id_jenjang: parsed.data.id_jenjang.trim(),
-    kelas: parsed.data.kelas.trim(),
+    id_jenjang: idJenjang,
+    kelas: finalKelas,
     spp_nominal: parsed.data.spp_nominal,
     angkatan: parsed.data.angkatan,
     ttl: parsed.data.ttl?.trim() || '',
@@ -608,28 +664,40 @@ router.post('/api/siswa', requireAuth, requireRoles('superadmin', 'admin', 'ttus
   enqueueSync('siswa', rec.nis, 'upsert', rec);
 
   if (rec.kelas) {
-    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
-    const ks = {
-      id: crypto.randomUUID(),
-      nis: rec.nis,
-      id_tahun: activeTa,
-      nama_kelas: rec.kelas,
-      tgl_upload: today,
-      updated_at: ts,
-      deleted_at: null,
-    };
-    db.kelas_siswa.push(ks);
-    enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || 'TH2627';
+    const existingKs = db.kelas_siswa.find(
+      (k) => !k.deleted_at && k.nis === rec.nis && k.id_tahun === activeTa
+    );
+    if (existingKs) {
+      if (existingKs.nama_kelas !== rec.kelas) {
+        existingKs.nama_kelas = rec.kelas;
+        existingKs.tgl_upload = today;
+        existingKs.updated_at = ts;
+        enqueueSync('kelas_siswa', existingKs.id, 'upsert', existingKs as unknown as Record<string, unknown>);
+      }
+    } else {
+      const ks = {
+        id: crypto.randomUUID(),
+        nis: rec.nis,
+        id_tahun: activeTa,
+        nama_kelas: rec.kelas,
+        tgl_upload: today,
+        updated_at: ts,
+        deleted_at: null,
+      };
+      db.kelas_siswa.push(ks);
+      enqueueSync('kelas_siswa', ks.id, 'upsert', ks);
+    }
   }
 
   writeAudit(
     req.auth!,
     'CREATE',
     'siswa',
-    `Menambahkan siswa ${rec.nis} - ${rec.nama}${rec.kelas ? ` (${rec.kelas})` : ' (belum ada kelas)'}.`
+    `Menambahkan siswa ${rec.nis} - ${rec.nama}${rec.kelas ? ` (${rec.kelas})` : ' (belum ada kelas)'}${ensuredKelas?.created ? ` · master kelas "${ensuredKelas.kelas.nama}" dibuat otomatis` : ''}.`
   );
   saveDb();
-  res.status(201).json(rec);
+  res.status(201).json({ ...rec, kelas_created: Boolean(ensuredKelas?.created) });
 });
 
 router.put('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
@@ -646,12 +714,15 @@ router.put('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', '
     return;
   }
   const prevKelas = rec.kelas;
-  const nextKelas = parsed.data.kelas.trim();
+  const rawNextKelas = parsed.data.kelas.trim();
+  const nextJenjang = parsed.data.id_jenjang.trim();
+  const ensuredKelas = rawNextKelas ? ensureKelasInMaster(db, rawNextKelas, nextJenjang) : null;
+  const nextKelas = ensuredKelas ? ensuredKelas.kelas.nama : rawNextKelas;
   const ts = new Date().toISOString();
   const today = ts.slice(0, 10);
   Object.assign(rec, {
     nama: parsed.data.nama.trim(),
-    id_jenjang: parsed.data.id_jenjang.trim(),
+    id_jenjang: nextJenjang,
     kelas: nextKelas,
     spp_nominal: parsed.data.spp_nominal,
     angkatan: parsed.data.angkatan,
@@ -663,7 +734,7 @@ router.put('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', '
 
   // Keep active academic year kelas_siswa in sync when student class is edited directly
   if (nextKelas) {
-    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || 'TH2627';
     const existingKs = db.kelas_siswa.find(
       (k) => !k.deleted_at && k.nis === rec.nis && k.id_tahun === activeTa
     );
@@ -689,9 +760,14 @@ router.put('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', '
     }
   }
 
-  writeAudit(req.auth!, 'UPDATE', 'siswa', `Memperbarui siswa ${rec.nis} - ${rec.nama}.`);
+  writeAudit(
+    req.auth!,
+    'UPDATE',
+    'siswa',
+    `Memperbarui siswa ${rec.nis} - ${rec.nama}${ensuredKelas?.created ? ` · master kelas "${ensuredKelas.kelas.nama}" dibuat otomatis` : ''}.`
+  );
   saveDb();
-  res.json(rec);
+  res.json({ ...rec, kelas_created: Boolean(ensuredKelas?.created) });
 });
 
 router.delete('/api/siswa/:nis', requireAuth, requireRoles('superadmin', 'admin', 'ttusaha'), (req, res) => {
@@ -930,7 +1006,17 @@ router.post('/api/siswa/import', requireAuth, requireRoles('superadmin', 'admin'
   for (const row of parsed.data.rows) {
     let nis = row.nis.trim();
     const idJenjang = row.id_jenjang.trim();
-    const kelas = row.kelas.trim();
+    const rawKelas = row.kelas.trim();
+    const ensuredKelas = rawKelas ? ensureKelasInMaster(db, rawKelas, idJenjang, { enqueue: false }) : null;
+    if (ensuredKelas?.created) {
+      pendingSyncEntries.push({
+        entityType: 'kelas',
+        entityId: ensuredKelas.kelas.id,
+        operation: 'upsert',
+        payload: ensuredKelas.kelas as unknown as Record<string, unknown>,
+      });
+    }
+    const kelas = ensuredKelas ? ensuredKelas.kelas.nama : rawKelas;
 
     if (!nis) {
       const gen = nisTracker.nextFor(idJenjang, kelas);

@@ -211,6 +211,25 @@ export function findActiveSppDuplicate(nis: string, idTahun: string, idBulan: st
   return row ? mapPembayaran(row) : null;
 }
 
+export function getSppPaidSummaryByMonth(
+  nis: string,
+  idTahun: string
+): Map<string, { total: number; count: number }> {
+  const db = getAppDbHandle();
+  const map = new Map<string, { total: number; count: number }>();
+  if (!db) return map;
+  for (const r of db.all(
+    `SELECT id_bulan, COALESCE(SUM(nominal), 0) AS total, COUNT(*) AS cnt
+     FROM pembayaran
+     WHERE deleted_at IS NULL AND nis = ? AND id_tahun = ? AND jenis = 'SPP' AND id_bulan IS NOT NULL
+     GROUP BY id_bulan`,
+    [nis, idTahun]
+  )) {
+    map.set(asStr(r.id_bulan), { total: asNum(r.total), count: asNum(r.cnt) });
+  }
+  return map;
+}
+
 export interface PembayaranQueryOptions {
   nis?: string;
   idTahun?: string;
@@ -399,11 +418,12 @@ export function getSppMatrixByYear(idTahun: string): Map<string, number> {
   const map = new Map<string, number>();
   if (!db) return map;
   for (const r of db.all(
-    `SELECT nis, id_bulan, nominal FROM pembayaran
-     WHERE deleted_at IS NULL AND id_tahun = ? AND jenis = 'SPP' AND id_bulan IS NOT NULL`,
+    `SELECT nis, id_bulan, COALESCE(SUM(nominal), 0) AS total FROM pembayaran
+     WHERE deleted_at IS NULL AND id_tahun = ? AND jenis = 'SPP' AND id_bulan IS NOT NULL
+     GROUP BY nis, id_bulan`,
     [idTahun]
   )) {
-    map.set(`${asStr(r.nis)}:${asStr(r.id_bulan)}`, asNum(r.nominal));
+    map.set(`${asStr(r.nis)}:${asStr(r.id_bulan)}`, asNum(r.total));
   }
   return map;
 }
