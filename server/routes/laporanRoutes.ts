@@ -135,6 +135,7 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
         lunas: Boolean(p),
         tanggal: p?.tanggal || null,
         kode_transaksi: p?.kode_transaksi || null,
+        ket_kelas: p?.ket_kelas || null,
         nominal: p?.nominal || 0,
       };
     });

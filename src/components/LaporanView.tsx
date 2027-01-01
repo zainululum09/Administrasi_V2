@@ -266,11 +266,12 @@ export function LaporanView({
           subtitle: siswa
             ? `${siswa.nis} · ${siswa.nama} · ${siswa.kelas} · TA ${result.tahun_label}`
             : `NIS ${nis || '-'} · TA ${result.tahun_label}`,
-          columns: ['No', 'Bulan', 'Status', 'Tanggal Bayar', 'No. Struk', 'Nominal'],
+          columns: ['No', 'Bulan', 'Status', 'Kelas Bayar', 'Tanggal Bayar', 'No. Struk', 'Nominal'],
           rows: rows.map((r, i) => [
             i + 1,
             String(r.bulan),
             r.lunas ? 'Lunas' : 'Belum',
+            r.lunas ? String(r.ket_kelas || siswa?.kelas || '-') : '-',
             r.tanggal ? formatTanggal(String(r.tanggal)) : '-',
             String(r.kode_transaksi || '-'),
             r.lunas ? formatRupiahDesimal(Number(r.nominal)) : '-',
