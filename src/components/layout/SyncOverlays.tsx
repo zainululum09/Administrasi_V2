@@ -88,32 +88,32 @@ export function SyncOverlays({
               className="ks-modal-enter w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="border-b border-slate-100 bg-amber-50/80 px-5 py-4">
+              <div data-ks-brand="true" className="ks-modal-header px-5 py-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
+                    <div className="ks-modal-header-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-xs">
                       {isSyncPaused ? <Pause className="h-5 w-5" /> : <Loader2 className="h-5 w-5 animate-spin" />}
                     </div>
                     <div className="min-w-0">
-                      <h3 id="heavy-sync-modal-title" className="text-sm font-bold text-slate-900">
+                      <h3 id="heavy-sync-modal-title" className="ks-modal-header-title text-sm font-bold">
                         {isSyncPaused
                           ? 'Sinkronisasi Penuh Dijeda'
                           : syncStatus?.sync_mode === 'snapshot'
                             ? 'Upload Ulang Snapshot Berjalan'
                             : 'Pemulihan Data dari Cloud Berjalan'}
                       </h3>
-                      <p className="text-xs text-slate-600">
+                      <p className="ks-modal-header-subtitle text-xs">
                         Proses sinkronisasi penuh ke server aaPanel
                       </p>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onChangeHeavySyncModalMode('minimized')}
                       title="Minimize ke kartu kecil di pojok kanan bawah"
                       aria-label="Minimize jendela sinkronisasi"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-amber-200/70 hover:text-slate-800"
+                      className="ks-modal-header-btn flex h-8 w-8 items-center justify-center rounded-lg"
                     >
                       <Minus className="h-4 w-4" />
                     </button>
@@ -122,7 +122,7 @@ export function SyncOverlays({
                       onClick={() => onChangeHeavySyncModalMode('closed')}
                       title="Tutup jendela (proses tetap berjalan)"
                       aria-label="Tutup jendela sinkronisasi"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-amber-200/70 hover:text-slate-800"
+                      className="ks-modal-header-btn flex h-8 w-8 items-center justify-center rounded-lg"
                     >
                       <X className="h-4 w-4" />
                     </button>

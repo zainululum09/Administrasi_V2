@@ -146,8 +146,16 @@ export function getStoredSidebarTheme(): SidebarThemeId {
 export function applySidebarTheme(id: SidebarThemeId): SidebarThemeOption {
   const option = getSidebarThemeOption(id);
   const root = document.documentElement;
+  const isLight = Boolean(option.isLight);
   root.dataset.sidebarTheme = option.id;
   root.style.setProperty('--ks-sidebar-bg', option.gradient);
+  root.style.setProperty('--ks-sidebar-fg', isLight ? '#0f172a' : '#ffffff');
+  root.style.setProperty('--ks-sidebar-fg-muted', isLight ? '#334155' : 'rgba(255, 255, 255, 0.85)');
+  root.style.setProperty('--ks-sidebar-border', isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.18)');
+  root.style.setProperty('--ks-sidebar-control-bg', isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.14)');
+  root.style.setProperty('--ks-sidebar-control-hover', isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.26)');
+  root.style.setProperty('--ks-sidebar-icon-bg', isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.20)');
+  root.style.setProperty('--ks-sidebar-icon-fg', isLight ? '#0f172a' : '#ffffff');
   return option;
 }
 

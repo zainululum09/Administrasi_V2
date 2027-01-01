@@ -650,12 +650,15 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
               onSubmit={addMasterItem}
               className="ks-modal-enter my-auto w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div
+                data-ks-brand="true"
+                className="ks-modal-header flex items-center justify-between px-5 py-3.5"
+              >
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="ks-modal-header-title text-sm font-semibold">
                     Tambah {MASTER_TYPE_LABELS[masterType]} Baru
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="ks-modal-header-subtitle text-xs">
                     Lengkapi informasi {MASTER_TYPE_LABELS[masterType].toLowerCase()} di bawah ini.
                   </p>
                 </div>
@@ -663,7 +666,7 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
                   type="button"
                   disabled={creating}
                   onClick={closeCreateModal}
-                  className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
+                  className="ks-modal-header-btn rounded-lg p-1.5 disabled:opacity-50"
                   aria-label="Tutup"
                 >
                   <X className="h-4 w-4" />
@@ -844,18 +847,21 @@ export function MasterDataTab({ master, onMsg, onMasterUpdated }: MasterDataTabP
               onSubmit={saveEditItem}
               className="ks-modal-enter my-auto w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div
+                data-ks-brand="true"
+                className="ks-modal-header flex items-center justify-between px-5 py-3.5"
+              >
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="ks-modal-header-title text-sm font-semibold">
                     Edit {MASTER_TYPE_LABELS[masterType]}
                   </h3>
-                  <p className="font-mono text-xs text-slate-500">{editingId}</p>
+                  <p className="ks-modal-header-subtitle font-mono text-xs">{editingId}</p>
                 </div>
                 <button
                   type="button"
                   disabled={eSaving}
                   onClick={closeEditModal}
-                  className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
+                  className="ks-modal-header-btn rounded-lg p-1.5 disabled:opacity-50"
                   aria-label="Tutup"
                 >
                   <X className="h-4 w-4" />

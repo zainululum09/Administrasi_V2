@@ -74,15 +74,19 @@ export function SiswaFormModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="ks-modal-enter my-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-          <h3 className="text-sm font-semibold text-slate-900">
+      <div className="ks-modal-enter my-auto w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div
+          data-ks-brand="true"
+          className="ks-modal-header flex items-center justify-between px-5 py-3.5"
+        >
+          <h3 className="ks-modal-header-title text-sm font-semibold">
             {editingNis ? 'Edit Data Siswa' : 'Tambah Siswa Baru'}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+            className="ks-modal-header-btn rounded-lg p-1.5"
+            aria-label="Tutup"
           >
             <X className="h-4 w-4" />
           </button>

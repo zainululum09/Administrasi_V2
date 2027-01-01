@@ -166,6 +166,38 @@
     box-shadow: 0 10px 28px -18px rgba(15, 23, 42, 0.25);
     transform: translateY(-1px);
   }
+
+  /* Modal headers automatically follow the active sidebar background color */
+  .ks-modal-header {
+    background: var(--ks-sidebar-bg, linear-gradient(170deg, #1d4ed8 0%, #2563eb 52%, #0284c7 100%));
+    color: var(--ks-sidebar-fg, #ffffff);
+    border-bottom: 1px solid var(--ks-sidebar-border, rgba(255, 255, 255, 0.18));
+    border-top-left-radius: 15px;
+    border-top-right-radius: 15px;
+  }
+
+  .ks-modal-header-title {
+    color: var(--ks-sidebar-fg, #ffffff);
+  }
+
+  .ks-modal-header-subtitle {
+    color: var(--ks-sidebar-fg-muted, rgba(255, 255, 255, 0.85));
+  }
+
+  .ks-modal-header-icon {
+    background-color: var(--ks-sidebar-icon-bg, rgba(255, 255, 255, 0.2));
+    color: var(--ks-sidebar-icon-fg, #ffffff);
+  }
+
+  .ks-modal-header-btn {
+    color: var(--ks-sidebar-fg, #ffffff);
+    background-color: var(--ks-sidebar-control-bg, rgba(255, 255, 255, 0.14));
+    transition: background-color 150ms ease-in-out, opacity 150ms ease-in-out;
+  }
+
+  .ks-modal-header-btn:hover:not(:disabled) {
+    background-color: var(--ks-sidebar-control-hover, rgba(255, 255, 255, 0.26));
+  }
 }
 
 /* ============================================================================

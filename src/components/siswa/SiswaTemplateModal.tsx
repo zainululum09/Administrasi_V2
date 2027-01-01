@@ -26,20 +26,24 @@ export function SiswaTemplateModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="ks-modal-enter my-auto w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+      <div className="ks-modal-enter my-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div
+          data-ks-brand="true"
+          className="ks-modal-header flex items-center justify-between px-5 py-3.5"
+        >
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Unduh Template Excel (.xlsx)</h3>
+            <h3 className="ks-modal-header-title text-sm font-bold">Unduh Template Excel (.xlsx)</h3>
             {!IS_PROD && (
-              <p className="text-xs text-slate-500">
-                File Excel asli dilengkapi sheet <strong>Referensi Kode</strong> untuk jenjang aktif & tahun ajaran.
+              <p className="ks-modal-header-subtitle text-xs">
+                File Excel asli dilengkapi sheet <strong>Referensi Kode</strong> untuk jenjang aktif &amp; tahun ajaran.
               </p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100"
+            className="ks-modal-header-btn rounded-lg p-1.5"
+            aria-label="Tutup"
           >
             <X className="h-4 w-4" />
           </button>

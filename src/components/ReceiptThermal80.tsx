@@ -445,17 +445,20 @@ export function ReceiptPreviewModal({ receipt, profile, onClose, onPreparePrint 
       }}
     >
       <div className="ks-modal-enter my-auto flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+        <div
+          data-ks-brand="true"
+          className="ks-modal-header flex items-center justify-between px-5 py-3.5"
+        >
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="ks-modal-header-title text-sm font-semibold">
               Pratinjau Kwitansi {thermal.paper_width_mm}mm
             </h3>
-            <p className="text-xs text-slate-500 tabular-nums">{receipt.kode_transaksi}</p>
+            <p className="ks-modal-header-subtitle text-xs tabular-nums">{receipt.kode_transaksi}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 transition-colors duration-200 ease-in-out hover:bg-slate-100 hover:text-slate-900"
+            className="ks-modal-header-btn rounded-lg p-1.5"
             aria-label="Tutup"
           >
             <X className="h-4 w-4" />

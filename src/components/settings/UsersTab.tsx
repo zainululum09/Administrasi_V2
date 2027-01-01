@@ -305,16 +305,19 @@ export function UsersTab({ currentUser, onMsg, onCurrentUserUpdated }: UsersTabP
               onSubmit={saveEditUser}
               className="ks-modal-enter my-auto w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div
+                data-ks-brand="true"
+                className="ks-modal-header flex items-center justify-between px-5 py-3.5"
+              >
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">Edit Akun Pengguna</h3>
-                  <p className="font-mono text-xs text-slate-500">{editingUser.username}</p>
+                  <h3 className="ks-modal-header-title text-sm font-semibold">Edit Akun Pengguna</h3>
+                  <p className="ks-modal-header-subtitle font-mono text-xs">{editingUser.username}</p>
                 </div>
                 <button
                   type="button"
                   disabled={eSaving}
                   onClick={closeEditModal}
-                  className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
+                  className="ks-modal-header-btn rounded-lg p-1.5 disabled:opacity-50"
                   aria-label="Tutup"
                 >
                   <X className="h-4 w-4" />

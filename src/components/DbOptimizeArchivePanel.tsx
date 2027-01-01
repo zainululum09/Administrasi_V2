@@ -438,13 +438,16 @@ export function DbOptimizeArchivePanel({ onChanged }: DbOptimizeArchivePanelProp
               if (e.target === e.currentTarget) setPreview(null);
             }}
           >
-            <div className="ks-modal-enter my-auto w-full max-w-3xl rounded-2xl border border-slate-200 bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <div className="ks-modal-enter my-auto w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+              <div
+                data-ks-brand="true"
+                className="ks-modal-header flex items-center justify-between px-5 py-3.5"
+              >
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">
+                  <h3 className="ks-modal-header-title text-sm font-bold">
                     Pratinjau Arsip TA {preview.label} ({preview.id_tahun})
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="ks-modal-header-subtitle text-xs">
                     {preview.pembayaran_count} pembayaran ({formatRupiah(preview.total_nominal)}) ·{' '}
                     {preview.kelas_siswa_count} riwayat kelas
                   </p>
@@ -452,7 +455,8 @@ export function DbOptimizeArchivePanel({ onChanged }: DbOptimizeArchivePanelProp
                 <button
                   type="button"
                   onClick={() => setPreview(null)}
-                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                  className="ks-modal-header-btn rounded-lg p-1.5"
+                  aria-label="Tutup"
                 >
                   <X className="h-4 w-4" />
                 </button>
