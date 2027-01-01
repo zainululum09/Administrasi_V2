@@ -388,25 +388,25 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
                 key={`spp-${idx}`}
                 className={isLastSpp ? 'border-b border-dashed border-slate-500' : undefined}
               >
-                <td className={`${idx === 0 ? 'pt-1.5' : 'pt-0.5'} ${isLastSpp ? 'pb-1.5' : 'pb-0.5'} pr-1 align-top font-semibold`}>
+                <td className={`${idx === 0 ? 'pt-2' : 'pt-1.5'} ${isLastSpp ? 'pb-2' : 'pb-1.5'} pr-1 align-top font-semibold`}>
                   {idx === 0 ? 'SPP' : ''}
                 </td>
-                <td className={`${idx === 0 ? 'pt-1.5' : 'pt-0.5'} ${isLastSpp ? 'pb-1.5' : 'pb-0.5'} pr-1 align-top`}>
+                <td className={`${idx === 0 ? 'pt-2' : 'pt-1.5'} ${isLastSpp ? 'pb-2' : 'pb-1.5'} pr-1 align-top`}>
                   <div>
                     {idx + 1}. {bulanText}
                   </div>
                   {shortTag && (
-                    <div className="pl-3 text-[10px] font-semibold">
+                    <div className="pl-3 pt-0.5 text-[10px] font-semibold">
                       {shortTag}
                     </div>
                   )}
                   {isLastSpp && !hasBothGroups && (
-                    <div className="mt-0.5 text-[10px] text-slate-700">
+                    <div className="mt-1 text-[10px] text-slate-700">
                       T.A. {receipt.tahun_ajaran}
                     </div>
                   )}
                 </td>
-                <td className={`${idx === 0 ? 'pt-1.5' : 'pt-0.5'} ${isLastSpp ? 'pb-1.5' : 'pb-0.5'} text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap`}>
+                <td className={`${idx === 0 ? 'pt-2' : 'pt-1.5'} ${isLastSpp ? 'pb-2' : 'pb-1.5'} text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap`}>
                   {formatRupiahDesimal(item.nominal)}
                 </td>
               </tr>
@@ -414,14 +414,20 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
           })}
 
           {hasBothGroups && (
-            <tr className="border-b border-slate-900 font-semibold">
-              <td colSpan={2} className="py-1 pr-2 text-right text-[10.5px]">
-                Subtotal SPP <span className="font-normal text-slate-700">(T.A. {receipt.tahun_ajaran})</span>
-              </td>
-              <td className="py-1 text-right font-mono text-[10.5px] tabular-nums whitespace-nowrap">
-                {formatRupiahDesimal(sppTotal)}
-              </td>
-            </tr>
+            <>
+              <tr className="border-b border-slate-900 font-semibold">
+                <td colSpan={2} className="py-1.5 pr-2 text-left text-[10.5px]">
+                  <div>Subtotal SPP</div>
+                  <div className="text-[10px] font-normal text-slate-700">T.A. {receipt.tahun_ajaran}</div>
+                </td>
+                <td className="py-1.5 text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+                  {formatRupiahDesimal(sppTotal)}
+                </td>
+              </tr>
+              <tr aria-hidden="true">
+                <td colSpan={3} className="h-3.5" />
+              </tr>
+            </>
           )}
 
           {otherItems.map((item, idx) => {
@@ -429,16 +435,24 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
             return (
               <tr
                 key={`other-${idx}`}
-                className={isLastOther && hasBothGroups ? 'border-b border-dashed border-slate-500' : 'border-b border-slate-900'}
+                className={
+                  isLastOther && hasBothGroups
+                    ? 'border-b border-dashed border-slate-500'
+                    : isLastOther
+                      ? 'border-b border-slate-900'
+                      : undefined
+                }
               >
-                <td className="py-1.5 pr-1 align-top font-semibold">{item.label}</td>
-                <td className="py-1.5 pr-1 align-top">
+                <td className={`${idx === 0 ? 'pt-2' : 'pt-1.5'} ${isLastOther ? 'pb-2' : 'pb-1.5'} pr-1 align-top font-semibold`}>
+                  {item.label}
+                </td>
+                <td className={`${idx === 0 ? 'pt-2' : 'pt-1.5'} ${isLastOther ? 'pb-2' : 'pb-1.5'} pr-1 align-top`}>
                   {item.keterangan && <div>{item.keterangan}</div>}
-                  {!hasBothGroups && (
-                    <div className="text-[10px] text-slate-700">T.A. {receipt.tahun_ajaran}</div>
+                  {!hasBothGroups && isLastOther && (
+                    <div className="mt-1 text-[10px] text-slate-700">T.A. {receipt.tahun_ajaran}</div>
                   )}
                 </td>
-                <td className="py-1.5 text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+                <td className={`${idx === 0 ? 'pt-2' : 'pt-1.5'} ${isLastOther ? 'pb-2' : 'pb-1.5'} text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap`}>
                   {formatRupiahDesimal(item.nominal)}
                 </td>
               </tr>
@@ -447,20 +461,21 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
 
           {hasBothGroups && (
             <tr className="border-b border-slate-900 font-semibold">
-              <td colSpan={2} className="py-1 pr-2 text-right text-[10.5px]">
-                Subtotal Pembayaran Lain
+              <td colSpan={2} className="py-1.5 pr-2 text-left text-[10.5px]">
+                <div>Subtotal Pembayaran Lain</div>
+                <div className="text-[10px] font-normal text-slate-700">T.A. {receipt.tahun_ajaran}</div>
               </td>
-              <td className="py-1 text-right font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+              <td className="py-1.5 text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap">
                 {formatRupiahDesimal(otherTotal)}
               </td>
             </tr>
           )}
 
           <tr className="border-b border-slate-900 font-bold">
-            <td colSpan={2} className="py-1.5 pr-2 text-right">
+            <td colSpan={2} className="py-2 pr-2 text-right">
               Total
             </td>
-            <td className="py-1.5 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+            <td className="py-2 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
               {formatRupiahDesimal(receipt.total)}
             </td>
           </tr>
