@@ -165,6 +165,24 @@
   filter: brightness(0.92);
 }
 
+.ks-row-hover {
+  transition: background-color 140ms ease-in-out, box-shadow 140ms ease-in-out;
+}
+
+.ks-row-hover:hover,
+.ks-row-hover:focus-visible {
+  background-color: #dbeafe;
+  background-color: color-mix(in srgb, var(--ks-primary-solid, #1d4ed8) 15%, #ffffff);
+  box-shadow: inset 4px 0 0 var(--ks-primary-solid, #1d4ed8);
+  outline: none;
+}
+
+.ks-row-hover:active {
+  background-color: #bfdbfe;
+  background-color: color-mix(in srgb, var(--ks-primary-solid, #1d4ed8) 24%, #ffffff);
+  box-shadow: inset 4px 0 0 var(--ks-primary-solid, #1d4ed8);
+}
+
 @layer components {
   .ks-card {
     background-color: #ffffff;
@@ -250,6 +268,20 @@ html.dark .ks-btn-primary:disabled {
 html.dark .ks-btn-primary-solid {
   background-color: var(--ks-primary-solid, #1d4ed8);
   color: var(--ks-primary-fg, #ffffff);
+}
+
+html.dark .ks-row-hover:hover,
+html.dark .ks-row-hover:focus-visible {
+  background-color: rgba(59, 130, 246, 0.24);
+  background-color: color-mix(in srgb, var(--ks-primary-solid, #3b82f6) 28%, #111a2c);
+  box-shadow: inset 4px 0 0 var(--ks-primary-solid, #60a5fa);
+  outline: none;
+}
+
+html.dark .ks-row-hover:active {
+  background-color: rgba(59, 130, 246, 0.34);
+  background-color: color-mix(in srgb, var(--ks-primary-solid, #3b82f6) 38%, #111a2c);
+  box-shadow: inset 4px 0 0 var(--ks-primary-solid, #60a5fa);
 }
 
 /* Dark scrollbars */

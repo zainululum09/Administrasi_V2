@@ -854,7 +854,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                         void openStudentHistory(tx.nis);
                       }
                     }}
-                    className="cursor-pointer transition-colors duration-150 ease-in-out hover:bg-indigo-50/70 focus-visible:bg-indigo-50 focus-visible:outline-none active:bg-indigo-100/70"
+                    className="ks-row-hover group cursor-pointer"
                   >
                     <td className="whitespace-nowrap px-5 py-2.5 text-slate-600 tabular-nums">
                       {formatTanggal(tx.tanggal)}
