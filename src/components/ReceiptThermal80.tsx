@@ -144,8 +144,34 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
   const thermal = resolvePrintSettings(profile.print_settings).thermal;
   const contentWidthMm = Math.max(40, Math.min(thermal.content_width_mm, thermal.paper_width_mm));
 
-  // Kelompokkan item SPP seperti cetak_kwitansi_hari.php (1. Juli, 2. Agustus, ... + T.A.)
-  const sppItems = receipt.items.filter((i) => i.label.toUpperCase().startsWith('SPP '));
+  const ACADEMIC_MONTH_ORDER: Record<string, number> = {
+    juli: 1,
+    agustus: 2,
+    september: 3,
+    oktober: 4,
+    november: 5,
+    desember: 6,
+    januari: 7,
+    februari: 8,
+    maret: 9,
+    april: 10,
+    mei: 11,
+    juni: 12,
+  };
+  const sppItems = receipt.items
+    .filter((i) => i.label.toUpperCase().startsWith('SPP '))
+    .slice()
+    .sort((a, b) => {
+      const aMonth = a.label.replace(/^SPP\s+/i, '').trim().toLowerCase();
+      const bMonth = b.label.replace(/^SPP\s+/i, '').trim().toLowerCase();
+      const aOrd = ACADEMIC_MONTH_ORDER[aMonth] ?? 999;
+      const bOrd = ACADEMIC_MONTH_ORDER[bMonth] ?? 999;
+      if (aOrd !== bOrd) return aOrd - bOrd;
+      const aIsPartial = /bayar sebagian|sebagian|cicil/i.test(a.keterangan || '');
+      const bIsPartial = /bayar sebagian|sebagian|cicil/i.test(b.keterangan || '');
+      if (aIsPartial !== bIsPartial) return aIsPartial ? -1 : 1;
+      return 0;
+    });
   const otherItems = receipt.items.filter((i) => !i.label.toUpperCase().startsWith('SPP '));
   const sppTotal = sppItems.reduce((sum, i) => sum + i.nominal, 0);
 

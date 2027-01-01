@@ -109,7 +109,27 @@ export function buildReceiptFromRows(rows: Pembayaran[], kodeOverride?: string):
   const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
   const bulanUrutanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.urutan]));
 
-  const items = rows.map((r) => ({
+  const sortedRows = [...rows].sort((a, b) => {
+    const aIsSpp = a.jenis === 'SPP' && Boolean(a.id_bulan);
+    const bIsSpp = b.jenis === 'SPP' && Boolean(b.id_bulan);
+    if (aIsSpp && bIsSpp) {
+      const aOrd = bulanUrutanMap.get(a.id_bulan!) ?? 999;
+      const bOrd = bulanUrutanMap.get(b.id_bulan!) ?? 999;
+      if (aOrd !== bOrd) return aOrd - bOrd;
+      const aIsPartial = /bayar sebagian|sebagian|cicil/i.test(a.keterangan || '');
+      const bIsPartial = /bayar sebagian|sebagian|cicil/i.test(b.keterangan || '');
+      if (aIsPartial !== bIsPartial) return aIsPartial ? -1 : 1;
+      const updCmp = (a.updated_at || '').localeCompare(b.updated_at || '');
+      if (updCmp !== 0) return updCmp;
+      return a.id.localeCompare(b.id);
+    }
+    if (aIsSpp !== bIsSpp) return aIsSpp ? -1 : 1;
+    const updCmp = (a.updated_at || '').localeCompare(b.updated_at || '');
+    if (updCmp !== 0) return updCmp;
+    return a.id.localeCompare(b.id);
+  });
+
+  const items = sortedRows.map((r) => ({
     label:
       r.jenis === 'SPP' && r.id_bulan
         ? `SPP ${bulanMap.get(r.id_bulan) || r.id_bulan}`
