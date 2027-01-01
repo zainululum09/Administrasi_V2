@@ -95,7 +95,7 @@ export function PrintSettingsTab({ printSettings, onMsg, onSaved }: PrintSetting
                     thermal: { ...DEFAULT_PRINT_SETTINGS.thermal },
                   }))
                 }
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-300"
               >
                 <RotateCcw className="h-3 w-3" />
                 Reset
@@ -126,10 +126,10 @@ export function PrintSettingsTab({ printSettings, onMsg, onSaved }: PrintSetting
                           },
                         }))
                       }
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                         active
-                          ? 'border-teal-600 bg-teal-50 text-teal-800'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          ? 'ks-btn-primary-solid'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
                       {preset.label}
@@ -291,7 +291,7 @@ export function PrintSettingsTab({ printSettings, onMsg, onSaved }: PrintSetting
                     a4: { ...DEFAULT_PRINT_SETTINGS.a4 },
                   }))
                 }
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-300"
               >
                 <RotateCcw className="h-3 w-3" />
                 Reset
@@ -339,10 +339,10 @@ export function PrintSettingsTab({ printSettings, onMsg, onSaved }: PrintSetting
                           a4: { ...prev.a4, orientation: val },
                         }))
                       }
-                      className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                      className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors ${
                         printForm.a4.orientation === val
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          ? 'ks-btn-primary-solid'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
                       {label}

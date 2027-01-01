@@ -191,7 +191,7 @@ export function SyncOverlays({
                       className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
                         isSyncPaused
                           ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                          : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                       }`}
                     >
                       {isSyncPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
@@ -241,7 +241,7 @@ export function SyncOverlays({
                       className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                         isSyncPaused
                           ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                       }`}
                     >
                       {isSyncPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
@@ -252,7 +252,7 @@ export function SyncOverlays({
                     onClick={() => onChangeHeavySyncModalMode('open')}
                     title="Perbesar jendela sinkronisasi"
                     aria-label="Perbesar jendela sinkronisasi"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-200 text-slate-800 transition-colors hover:bg-slate-300"
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
                   </button>
@@ -261,7 +261,7 @@ export function SyncOverlays({
                     onClick={() => onChangeHeavySyncModalMode('closed')}
                     title="Tutup kartu progres (proses tetap berjalan)"
                     aria-label="Tutup kartu progres sinkronisasi"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-200 text-slate-700 transition-colors hover:bg-slate-300 hover:text-slate-900"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -332,7 +332,7 @@ export function SyncOverlays({
                     onClick={onOpenMigrasiSettings}
                     title="Buka jendela migrasi"
                     aria-label="Buka jendela migrasi"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 transition-colors hover:bg-indigo-100"
+                    className="ks-btn-primary-solid flex h-7 w-7 items-center justify-center rounded-lg"
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
                   </button>
@@ -341,7 +341,7 @@ export function SyncOverlays({
                     onClick={onDismissLegacyBg}
                     title="Tutup kartu progres (proses tetap berjalan)"
                     aria-label="Tutup kartu progres migrasi"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-200 text-slate-700 transition-colors hover:bg-slate-300 hover:text-slate-900"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

@@ -123,7 +123,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => void load()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-400 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-xs transition-colors duration-200 ease-in-out hover:border-slate-500 hover:bg-slate-100 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors duration-200 ease-in-out hover:bg-slate-300 whitespace-nowrap shrink-0"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Segarkan
@@ -183,10 +183,10 @@ export function DashboardView({
           <button
             type="button"
             onClick={onOpenSync}
-            className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors ${
+            className={`mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors ${
               data.sync_pending > 0
-                ? 'border-amber-200 bg-amber-300 text-slate-950 hover:bg-amber-200'
-                : 'border-white/40 bg-white/95 text-indigo-800 hover:bg-white'
+                ? 'bg-amber-300 text-slate-950 hover:bg-amber-200'
+                : 'bg-white/95 text-indigo-800 hover:bg-white'
             }`}
           >
             {data.sync_pending > 0
@@ -323,7 +323,7 @@ export function DashboardView({
                       <button
                         type="button"
                         onClick={() => void handleReprint(p.kode_transaksi)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-400 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800 shadow-xs transition-colors hover:border-indigo-500 hover:bg-indigo-100"
+                        className="ks-btn-primary-solid inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold shadow-xs"
                       >
                         <Printer className="h-3.5 w-3.5" />
                         80mm

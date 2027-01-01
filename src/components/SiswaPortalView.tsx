@@ -113,7 +113,7 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
                           );
                           onPrintReceipt(rec);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                        className="ks-btn-primary-solid inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold"
                       >
                         <Printer className="h-3 w-3" />
                         Hari
@@ -126,7 +126,7 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
                           );
                           onPrintReceipt(rec);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                        className="inline-flex items-center gap-1 rounded-md bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-300"
                       >
                         <Printer className="h-3 w-3" />
                         Detail

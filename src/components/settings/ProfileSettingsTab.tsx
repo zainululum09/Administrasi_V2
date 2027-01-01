@@ -92,7 +92,7 @@ export function ProfileSettingsTab({ profile: initialProfile, onMsg, onSaved }: 
             Digunakan otomatis di header sidebar, favicon browser, halaman login, laporan A4, dan kwitansi thermal 80mm.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-600 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100">
+            <label className="ks-btn-primary-solid inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold">
               <Upload className="h-3.5 w-3.5" />
               Ganti Logo (PNG/JPG/WebP)
               <input
@@ -105,7 +105,7 @@ export function ProfileSettingsTab({ profile: initialProfile, onMsg, onSaved }: 
             <button
               type="button"
               onClick={() => setProfile((prev) => ({ ...prev, logo_url: DEFAULT_LOGO_URL }))}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-300"
             >
               <RotateCcw className="h-3 w-3" />
               Reset Default

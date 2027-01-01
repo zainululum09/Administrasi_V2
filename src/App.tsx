@@ -636,7 +636,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:bg-slate-50 lg:hidden"
+                className="rounded-lg bg-slate-100 p-1.5 text-slate-700 transition-colors hover:bg-slate-200 lg:hidden"
                 aria-label="Buka menu"
               >
                 <Menu className="h-5 w-5" />
@@ -663,28 +663,28 @@ export default function App() {
                         : `Sinkronisasi ${syncModeLabel} sedang berjalan — Jangan tutup browser atau matikan komputer`
                       : 'Buka halaman Sinkronisasi'
                   }
-                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-xs transition-all duration-200 ease-in-out whitespace-nowrap ${
+                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-xs transition-all duration-200 ease-in-out whitespace-nowrap ${
                     isActivelySyncing
                       ? isSyncPaused
-                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                        : 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                        ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
                       : isEffectivelyOffline
-                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                         : pendingTotal > 0
-                          ? 'border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100'
-                          : 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100'
+                          ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
                   }`}
                 >
                   {isActivelySyncing ? (
                     isSyncPaused ? (
-                      <Pause className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <Pause className="h-3.5 w-3.5 shrink-0 text-slate-950" />
                     ) : (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
                     )
                   ) : isEffectivelyOffline ? (
-                    <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <WifiOff className="h-3.5 w-3.5 shrink-0 text-slate-950" />
                   ) : (
-                    <Wifi className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <Wifi className="h-3.5 w-3.5 shrink-0 text-white" />
                   )}
                   <span>
                     {isActivelySyncing
@@ -700,9 +700,9 @@ export default function App() {
                       className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
                         isActivelySyncing
                           ? isSyncPaused
-                            ? 'bg-amber-500 text-white'
-                            : 'bg-indigo-600 text-white'
-                          : 'bg-amber-500 text-white'
+                            ? 'bg-slate-950/20 text-slate-950'
+                            : 'bg-white/25 text-white'
+                          : 'bg-slate-950/20 text-slate-950'
                       }`}
                     >
                       {pendingTotal} antrean

@@ -85,7 +85,7 @@ export function SiswaTemplateModal({
                     `mapping-kelas-${new Date().toISOString().slice(0, 10)}.xlsx`
                   )
                 }
-                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-600 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100"
+                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-700"
               >
                 <Download className="h-3.5 w-3.5" />
                 Ekspor Excel Mapping

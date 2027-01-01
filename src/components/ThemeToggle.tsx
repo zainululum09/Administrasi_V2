@@ -68,11 +68,11 @@ export function ThemeToggle({
         aria-haspopup="dialog"
         aria-label="Pengaturan mode tampilan dan warna sidebar"
         title={`Tema: ${activeModeOpt.label}${activeSidebarTheme ? ` · ${activeSidebarTheme.label}` : ''}`}
-        className={`inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition-all duration-150 hover:bg-slate-50 hover:text-slate-900 ${
-          open ? 'ring-2 ring-indigo-500/35 border-indigo-400' : ''
+        className={`inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-xs transition-all duration-150 hover:bg-slate-200 hover:text-slate-950 ${
+          open ? 'ring-2 ring-indigo-500/35' : ''
         }`}
       >
-        <ActiveIcon className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+        <ActiveIcon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ks-primary-solid, #1d4ed8)' }} />
         {!compact && <span className="hidden sm:inline">{activeModeOpt.label}</span>}
         {activeSidebarTheme && (
           <span
@@ -114,7 +114,7 @@ export function ThemeToggle({
                     onClick={() => onChange(opt.value)}
                     className={`inline-flex flex-col items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all duration-150 ${
                       active
-                        ? 'bg-indigo-600 text-white shadow-xs'
+                        ? 'ks-btn-primary-solid shadow-xs'
                         : 'text-slate-600 hover:bg-white hover:text-slate-900'
                     }`}
                   >

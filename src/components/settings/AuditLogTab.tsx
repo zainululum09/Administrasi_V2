@@ -63,7 +63,7 @@ export function AuditLogTab({ isSuperAdmin, onMsg }: AuditLogTabProps) {
             <button
               type="button"
               onClick={() => void pruneOldLogs()}
-              className="whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+              className="whitespace-nowrap rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
             >
               Bersihkan Log Lama
             </button>

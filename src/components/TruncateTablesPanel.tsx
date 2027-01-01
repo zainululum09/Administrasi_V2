@@ -172,28 +172,28 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
             <button
               type="button"
               onClick={() => selectPreset('transaksi')}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+              className="rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700"
             >
               Transaksi Saja
             </button>
             <button
               type="button"
               onClick={() => selectPreset('operasional')}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+              className="rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700"
             >
               Transaksi + Siswa
             </button>
             <button
               type="button"
               onClick={() => selectPreset('all')}
-              className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 shadow-xs transition-colors hover:bg-rose-100"
+              className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
             >
               Centang Semua
             </button>
             <button
               type="button"
               onClick={() => selectPreset('none')}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-600 shadow-xs transition-colors hover:bg-slate-100"
+              className="rounded-lg bg-slate-200 px-2.5 py-1 font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-300"
             >
               Batal
             </button>
@@ -201,7 +201,7 @@ export function TruncateTablesPanel({ onTruncated }: TruncateTablesPanelProps) {
               type="button"
               onClick={() => void loadTables()}
               title="Muat ulang jumlah data"
-              className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 shadow-xs transition-colors hover:bg-slate-100"
+              className="rounded-lg bg-slate-200 p-1.5 text-slate-800 shadow-xs transition-colors hover:bg-slate-300"
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>

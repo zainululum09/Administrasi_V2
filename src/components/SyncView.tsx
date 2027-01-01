@@ -238,7 +238,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
         <button
           type="button"
           onClick={() => void apiDownload('/api/sync/backup-local', `backup-kassekolah-${new Date().toISOString().slice(0, 10)}.json`)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-300 whitespace-nowrap"
         >
           <HardDrive className="h-3.5 w-3.5" />
           Unduh Backup JSON Lokal
@@ -337,7 +337,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                   className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
                     isPaused
                       ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      : 'border border-amber-400 bg-white text-amber-900 hover:bg-amber-100'
+                      : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                   }`}
                 >
                   {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
@@ -348,7 +348,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                 <button
                   type="button"
                   onClick={onOpenSyncModal}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100"
+                  className="ks-btn-primary-solid inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
                 >
                   <Maximize2 className="h-3 w-3" />
                   Tampilkan Jendela
@@ -424,7 +424,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                   'Kirim seluruh data lokal saat ini ke server aaPanel sebagai backup penuh?'
                 )
               }
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
             >
               <CloudUpload className="h-3.5 w-3.5" />
               Backup Penuh ke Cloud
@@ -433,7 +433,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
               type="button"
               disabled={isSyncingLive}
               onClick={() => void runAction('/api/sync/pull', { mode: 'pull' })}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-700 disabled:opacity-50"
             >
               <CloudDownload className="h-3.5 w-3.5" />
               Tarik Pembaruan
@@ -448,7 +448,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                   'Restore seluruh data dari server aaPanel ke komputer ini? Data dengan timestamp lebih baru akan diperbarui.'
                 )
               }
-              className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
             >
               <CloudDownload className="h-3.5 w-3.5" />
               Restore dari Cloud (Ganti PC)
@@ -493,7 +493,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                   type="button"
                   disabled={busy}
                   onClick={() => void handleGenerateToken()}
-                  className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-50"
+                  className="ks-btn-primary-solid inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                 >
                   <KeyRound className="h-3 w-3" />
                   Generate Token
@@ -515,7 +515,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                   onClick={() => setShowToken((v) => !v)}
                   title={showToken ? 'Sembunyikan token' : 'Tampilkan token'}
                   aria-label={showToken ? 'Sembunyikan token' : 'Tampilkan token'}
-                  className="shrink-0 rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition-colors hover:bg-slate-50"
+                  className="shrink-0 rounded-lg bg-slate-200 p-2 text-slate-800 transition-colors hover:bg-slate-300"
                 >
                   {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
@@ -525,7 +525,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                     onClick={() => void handleCopyToken()}
                     title="Salin token"
                     aria-label="Salin token"
-                    className="shrink-0 rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition-colors hover:bg-slate-50"
+                    className="shrink-0 rounded-lg bg-slate-200 p-2 text-slate-800 transition-colors hover:bg-slate-300"
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </button>
@@ -580,7 +580,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
             <button
               type="submit"
               disabled={busy}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="ks-btn-primary rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
             >
               Simpan Pengaturan
             </button>
@@ -606,7 +606,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
                   <button
                     type="button"
                     onClick={() => void apiDownload(`/api/sync/bundle/${f.file}`, f.file)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+                    className="ks-btn-primary-solid inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-xs"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Unduh
@@ -654,7 +654,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
           <button
             type="button"
             onClick={() => void fetchStatusSilent(false)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-300"
           >
             <RefreshCw className={`h-3 w-3 ${isSyncingLive ? 'animate-spin' : ''}`} />
             Segarkan

@@ -26,6 +26,11 @@ export interface TotalHarianData {
   totalMasukLain: number;
   totalPemasukan: number;
   selisih: number;
+  /** Optional itemized transaction list included on thermal prints */
+  detailItems?: Array<{
+    heading: string;
+    rows: Array<{ tanggal: string; label: string; detail: string; nominal: number }>;
+  }>;
 }
 
 export interface PrintableReportPayload {
@@ -395,6 +400,10 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
 
       {payload.totalHarian ? (
         <div className="my-2 space-y-2.5 text-[10.5px]">
+          <div className="border-b border-dashed border-slate-700 pb-1 text-center font-bold text-slate-900">
+            {payload.totalHarian.tanggalLabel}
+          </div>
+
           <div className="border-b border-dashed border-slate-600 pb-2">
             <div className="mb-1 font-bold underline">Pengeluaran</div>
             {payload.totalHarian.pengeluaran.length === 0 ? (
@@ -402,12 +411,12 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
             ) : (
               payload.totalHarian.pengeluaran.map((k, idx) => (
                 <div key={idx} className="py-0.5">
-                  <div className="flex justify-between gap-2">
-                    <span className="truncate font-medium">{k.jenis_nama}</span>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-words font-medium">{k.jenis_nama}</span>
                     <span className="shrink-0 font-mono tabular-nums">{formatAngkaDesimal(k.nominal)}</span>
                   </div>
                   {k.keterangan && (
-                    <div className="whitespace-pre-line pl-1 text-[9.5px] leading-snug text-slate-700">
+                    <div className="whitespace-pre-line break-words pl-1 text-[9.5px] leading-snug text-slate-700">
                       {k.keterangan}
                     </div>
                   )}
@@ -426,8 +435,8 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
               <div key={box.id} className="border border-slate-800 px-2 py-1.5">
                 <div className="mb-0.5 text-center font-bold underline">{box.nama}</div>
                 {box.items.map((r, idx) => (
-                  <div key={idx} className="flex justify-between gap-2">
-                    <span className="truncate">{r.nama}</span>
+                  <div key={idx} className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-words">{r.nama}</span>
                     <span className="shrink-0 font-mono tabular-nums">{formatAngkaDesimal(r.total)}</span>
                   </div>
                 ))}
@@ -442,8 +451,8 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
             <div className="border border-slate-800 px-2 py-1.5">
               <div className="mb-0.5 text-center font-bold underline">Pemasukan Lain</div>
               {payload.totalHarian.pemasukanLainBox.map((r, idx) => (
-                <div key={idx} className="flex justify-between gap-2">
-                  <span className="truncate">{r.nama}</span>
+                <div key={idx} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words">{r.nama}</span>
                   <span className="shrink-0 font-mono tabular-nums">{formatAngkaDesimal(r.total)}</span>
                 </div>
               ))}
@@ -451,6 +460,31 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
                 <span>+ Subtotal</span>
                 <span className="font-mono tabular-nums">{formatAngkaDesimal(payload.totalHarian.totalMasukLain)}</span>
               </div>
+            </div>
+          )}
+
+          {payload.totalHarian.detailItems && payload.totalHarian.detailItems.length > 0 && (
+            <div className="space-y-2 border-t border-dashed border-slate-700 pt-2">
+              <div className="text-center font-bold uppercase underline">Rincian Item</div>
+              {payload.totalHarian.detailItems.map((group, gIdx) => (
+                <div key={gIdx} className="border-b border-dotted border-slate-400 pb-1.5 last:border-b-0">
+                  <div className="mb-0.5 font-bold">{group.heading}</div>
+                  {group.rows.map((item, iIdx) => (
+                    <div key={iIdx} className="py-0.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 break-words font-medium">{item.label}</span>
+                        <span className="shrink-0 font-mono tabular-nums">
+                          {formatAngkaDesimal(item.nominal)}
+                        </span>
+                      </div>
+                      <div className="whitespace-pre-line break-words pl-1 text-[9.5px] leading-snug text-slate-700">
+                        {item.tanggal}
+                        {item.detail ? ` · ${item.detail}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           )}
 
@@ -482,45 +516,104 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
             </div>
           )}
 
-          {payload.sections &&
-            payload.sections.map((sec, idx) => (
-              <div key={idx} className="my-2 border-b border-dashed border-slate-500 pb-2 text-[10.5px]">
-                <div className="mb-1 font-bold">{sec.heading}</div>
-                {sec.rows.length === 0 ? (
-                  <div className="text-slate-500">-</div>
-                ) : (
-                  sec.rows.map((r, rIdx) => {
-                    const detail =
-                      r.length > 2
-                        ? r
-                            .slice(1, -1)
-                            .map((c) => String(c ?? '').trim())
-                            .filter(Boolean)
-                            .join(' · ')
-                        : '';
-                    return (
-                      <div key={rIdx} className="py-0.5">
-                        <div className="flex justify-between gap-2">
-                          <span className="truncate font-medium">{String(r[0])}</span>
-                          <span className="shrink-0 font-mono tabular-nums">{String(r[r.length - 1])}</span>
-                        </div>
-                        {detail && (
-                          <div className="whitespace-pre-line pl-1 text-[9.5px] leading-snug text-slate-700">
-                            {detail}
+          {payload.sections && payload.sections.length > 0
+            ? payload.sections.map((sec, idx) => (
+                <div key={idx} className="my-2 border-b border-dashed border-slate-500 pb-2 text-[10.5px]">
+                  <div className="mb-1 font-bold underline">{sec.heading}</div>
+                  {sec.rows.length === 0 ? (
+                    <div className="text-slate-500">-</div>
+                  ) : (
+                    sec.rows.map((r, rIdx) => {
+                      const valColIdx = r.length - 1;
+                      const cols = sec.columns || [];
+                      const tglColIdx = cols.findIndex((c) => /tanggal/i.test(c));
+                      const labelColIdx = cols.findIndex(
+                        (c, cIdx) => cIdx !== valColIdx && cIdx !== tglColIdx && !/^no$/i.test(c.trim())
+                      );
+                      const primaryIdx = labelColIdx >= 0 ? labelColIdx : 0;
+                      const detailParts: string[] = [];
+                      for (let cIdx = 0; cIdx < valColIdx; cIdx++) {
+                        if (cIdx === primaryIdx) continue;
+                        const colName = cols[cIdx] || '';
+                        if (/^no$/i.test(colName.trim())) continue;
+                        const cellText = String(r[cIdx] ?? '').trim();
+                        if (!cellText || cellText === '-') continue;
+                        detailParts.push(colName ? `${colName}: ${cellText}` : cellText);
+                      }
+                      return (
+                        <div key={rIdx} className="border-b border-dotted border-slate-300 py-1 last:border-b-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="min-w-0 break-words font-semibold">
+                              {String(r[primaryIdx] ?? '')}
+                            </span>
+                            <span className="shrink-0 font-mono font-semibold tabular-nums">
+                              {String(r[valColIdx] ?? '')}
+                            </span>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-                {sec.subtotalLabel && sec.subtotalValue && (
-                  <div className="mt-1 flex justify-between border-t border-slate-400 pt-1 font-bold">
-                    <span>{sec.subtotalLabel}</span>
-                    <span className="font-mono tabular-nums">{sec.subtotalValue}</span>
-                  </div>
-                )}
-              </div>
-            ))}
+                          {detailParts.length > 0 && (
+                            <div className="whitespace-pre-line break-words pl-1 text-[9.5px] leading-snug text-slate-700">
+                              {detailParts.join('\n')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                  {sec.subtotalLabel && sec.subtotalValue && (
+                    <div className="mt-1 flex justify-between border-t border-slate-400 pt-1 font-bold">
+                      <span>{sec.subtotalLabel}</span>
+                      <span className="font-mono tabular-nums">{sec.subtotalValue}</span>
+                    </div>
+                  )}
+                </div>
+              ))
+            : payload.columns && payload.rows
+              ? (
+                <div className="my-2 border-b border-dashed border-slate-500 pb-2 text-[10.5px]">
+                  {payload.rows.length === 0 ? (
+                    <div className="py-1 text-center text-slate-500">
+                      Tidak ada data pada filter yang dipilih.
+                    </div>
+                  ) : (
+                    payload.rows.map((r, rIdx) => {
+                      const cols = payload.columns || [];
+                      const valColIdx = r.length - 1;
+                      const tglColIdx = cols.findIndex((c) => /tanggal/i.test(c));
+                      const labelColIdx = cols.findIndex(
+                        (c, cIdx) => cIdx !== valColIdx && cIdx !== tglColIdx && !/^no$/i.test(c.trim())
+                      );
+                      const primaryIdx = labelColIdx >= 0 ? labelColIdx : 0;
+                      const detailParts: string[] = [];
+                      for (let cIdx = 0; cIdx < valColIdx; cIdx++) {
+                        if (cIdx === primaryIdx) continue;
+                        const colName = cols[cIdx] || '';
+                        if (/^no$/i.test(colName.trim())) continue;
+                        const cellText = String(r[cIdx] ?? '').trim();
+                        if (!cellText || cellText === '-') continue;
+                        detailParts.push(colName ? `${colName}: ${cellText}` : cellText);
+                      }
+                      return (
+                        <div key={rIdx} className="border-b border-dotted border-slate-300 py-1 last:border-b-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="min-w-0 break-words font-semibold">
+                              {String(r[primaryIdx] ?? '')}
+                            </span>
+                            <span className="shrink-0 font-mono font-semibold tabular-nums">
+                              {String(r[valColIdx] ?? '')}
+                            </span>
+                          </div>
+                          {detailParts.length > 0 && (
+                            <div className="whitespace-pre-line break-words pl-1 text-[9.5px] leading-snug text-slate-700">
+                              {detailParts.join('\n')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )
+              : null}
 
           {payload.footerTotal && (
             <div className="mt-2 flex justify-between text-[12px] font-bold">
@@ -532,7 +625,7 @@ export function UniversalReportPrintThermal({ payload }: { payload: PrintableRep
       )}
 
       <div className="mt-3 text-right text-[10px] text-slate-700">
-        {formatHariTanggal(todayIsoDate())}
+        {payload.totalHarian?.tanggalLabel || formatHariTanggal(todayIsoDate())}
       </div>
       {thermal.show_footer && payload.profile.footer_kwitansi && (
         <div className="mt-2 border-t border-dashed border-slate-400 pt-1.5 text-center text-[9.5px] text-slate-600">
