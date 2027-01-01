@@ -81,7 +81,7 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
                   {cicil && <Clock className="h-3.5 w-3.5 text-amber-700" />}
                 </div>
                 <div className="mt-0.5 text-[11px] tabular-nums">
-                  {lunas ? 'Lunas' : cicil ? `Cicil · Sisa ${formatAngka(sisa)}` : 'Belum dibayar'}
+                  {lunas ? 'Lunas' : cicil ? `Sebagian · Sisa ${formatAngka(sisa)}` : 'Belum dibayar'}
                 </div>
               </div>
             );
@@ -110,7 +110,16 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
                   <td className="px-4 py-2.5 tabular-nums">{formatTanggal(p.tanggal)}</td>
                   <td className="px-4 py-2.5 font-mono tabular-nums">{p.kode_transaksi}</td>
                   <td className="px-4 py-2.5">
-                    {p.jenis === 'SPP' && p.bulan_nama ? `SPP ${p.bulan_nama}` : p.jenis_nama}
+                    <div>{p.jenis === 'SPP' && p.bulan_nama ? `SPP ${p.bulan_nama}` : p.jenis_nama}</div>
+                    {p.jenis === 'SPP' && p.keterangan && /bayar sebagian|sebagian|cicil|pelunasan|sisa/i.test(p.keterangan) && (
+                      <div
+                        className={`mt-0.5 text-[10px] font-medium ${
+                          /pelunasan/i.test(p.keterangan) ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {p.keterangan}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums">
                     {formatRupiah(p.nominal)}

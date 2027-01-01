@@ -249,7 +249,7 @@ router.post('/api/pembayaran', requireAuth, requireRoles('superadmin', 'admin', 
       const bName = db.bulan_akademik.find((b) => b.id === idBulan)?.nama || idBulan;
       const prevTotal = prev?.total || 0;
       if (sppTarget > 0 && prevTotal + item.nominal < sppTarget) {
-        keterangan = `Cicilan SPP ${bName} (${taLabel}) · Sisa Rp ${(sppTarget - prevTotal - item.nominal).toLocaleString('id-ID')}`;
+        keterangan = `Bayar Sebagian SPP ${bName} (${taLabel}) · Sisa Rp ${(sppTarget - prevTotal - item.nominal).toLocaleString('id-ID')}`;
       } else if (prevTotal > 0) {
         keterangan = `Pelunasan SPP ${bName} (${taLabel})`;
       } else {
@@ -344,7 +344,14 @@ router.get('/api/pembayaran/last', requireAuth, requireRoles('superadmin', 'admi
       };
       groups.set(p.kode_transaksi, g);
     }
-    const lbl = p.jenis === 'SPP' && p.id_bulan ? `SPP ${bulanMap.get(p.id_bulan) || p.id_bulan}` : jenisMap.get(p.jenis) || p.jenis;
+    let lbl = p.jenis === 'SPP' && p.id_bulan ? `SPP ${bulanMap.get(p.id_bulan) || p.id_bulan}` : jenisMap.get(p.jenis) || p.jenis;
+    if (p.jenis === 'SPP' && p.keterangan) {
+      if (/bayar sebagian|sebagian|cicil/i.test(p.keterangan)) {
+        lbl += ' (Bayar Sebagian)';
+      } else if (/pelunasan/i.test(p.keterangan)) {
+        lbl += ' (Pelunasan)';
+      }
+    }
     g.labels.push(lbl);
     g.item_count += 1;
     g.total += p.nominal;

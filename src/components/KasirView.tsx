@@ -169,13 +169,13 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
   ): { label: string; keterangan: string } => {
     if (maxNominal && maxNominal > 0 && nominal > 0 && nominal < maxNominal) {
       return {
-        label: `Cicilan SPP ${bulanNama}`,
-        keterangan: `Cicilan SPP ${bulanNama} (${taLabel}) · Sisa ${formatRupiah(maxNominal - nominal)}`,
+        label: `SPP ${bulanNama} (Bayar Sebagian)`,
+        keterangan: `Bayar Sebagian SPP ${bulanNama} (${taLabel}) · Sisa ${formatRupiah(maxNominal - nominal)}`,
       };
     }
     if (prevPaid > 0 && (!maxNominal || nominal >= maxNominal)) {
       return {
-        label: `Pelunasan SPP ${bulanNama}`,
+        label: `SPP ${bulanNama} (Pelunasan)`,
         keterangan: `Pelunasan SPP ${bulanNama} (${taLabel})`,
       };
     }
@@ -663,7 +663,7 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                             ? 'Lunas'
                             : inCart && cartItem
                               ? cartItem.max_nominal && cartItem.nominal < cartItem.max_nominal
-                                ? `Cicil ${formatAngka(cartItem.nominal)}`
+                                ? `Sebagian ${formatAngka(cartItem.nominal)}`
                                 : isPartial
                                   ? `Lunas ${formatAngka(cartItem.nominal)}`
                                   : 'Dipilih'
@@ -810,8 +810,12 @@ export function KasirView({ master, userRole, onPaymentComplete, onSyncPendingCh
                             </td>
                             <td className="px-4 py-2.5 text-slate-800">
                               <div>{h.jenis === 'SPP' && h.bulan_nama ? `SPP ${h.bulan_nama}` : h.jenis_nama}</div>
-                              {h.jenis === 'SPP' && h.keterangan && /cicil|pelunasan/i.test(h.keterangan) && (
-                                <div className="mt-0.5 text-[10px] font-medium text-amber-700">
+                              {h.jenis === 'SPP' && h.keterangan && /bayar sebagian|sebagian|cicil|pelunasan|sisa/i.test(h.keterangan) && (
+                                <div
+                                  className={`mt-0.5 text-[10px] font-medium ${
+                                    /pelunasan/i.test(h.keterangan) ? 'text-emerald-700' : 'text-amber-700'
+                                  }`}
+                                >
                                   {h.keterangan}
                                 </div>
                               )}

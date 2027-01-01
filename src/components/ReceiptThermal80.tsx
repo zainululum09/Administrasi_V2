@@ -149,6 +149,17 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
   const otherItems = receipt.items.filter((i) => !i.label.toUpperCase().startsWith('SPP '));
   const sppTotal = sppItems.reduce((sum, i) => sum + i.nominal, 0);
 
+  const otherTotal = otherItems.reduce((sum, i) => sum + i.nominal, 0);
+  const hasBothGroups = sppItems.length > 0 && otherItems.length > 0;
+
+  const getShortSppTag = (item: ReceiptData['items'][number]): string => {
+    const ket = (item.keterangan || '').trim();
+    if (!ket) return '';
+    if (/bayar sebagian|sebagian|cicil/i.test(ket)) return 'Bayar Sebagian';
+    if (/pelunasan/i.test(ket)) return 'Pelunasan';
+    return '';
+  };
+
   const isSingleSpp = receipt.items.length === 1 && sppItems.length === 1;
   const isSingleOther = receipt.items.length === 1 && otherItems.length === 1;
 
@@ -162,6 +173,7 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
   if (isSingleSpp) {
     const item = sppItems[0];
     const bulanLabel = item.label.replace(/^SPP\s+/i, '').trim() || '-';
+    const shortTag = getShortSppTag(item);
     return (
       <div
         className="print-thermal-80 mx-auto bg-white px-3.5 py-4 text-slate-950"
@@ -214,6 +226,15 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
                   {formatTahunAjaranSpaced(receipt.tahun_ajaran)}
                 </td>
               </tr>
+              {shortTag && (
+                <tr>
+                  <td className="py-0.5 align-top">Ket.</td>
+                  <td className="py-0.5 align-top font-bold">:</td>
+                  <td className="py-0.5 align-top font-semibold whitespace-nowrap">
+                    {shortTag}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
 
@@ -358,37 +379,82 @@ export function ThermalReceiptPaper({ receipt, profile }: ThermalPaperProps) {
           </tr>
         </thead>
         <tbody>
-          {sppItems.length > 0 && (
-            <tr className="border-b border-slate-900">
-              <td className="py-1.5 pr-1 align-top font-semibold">SPP</td>
-              <td className="py-1.5 pr-1 align-top">
-                {sppItems.map((item, idx) => (
-                  <div key={idx}>
-                    {idx + 1}. {item.label.replace(/^SPP\s+/i, '')}
+          {sppItems.map((item, idx) => {
+            const bulanText = item.label.replace(/^SPP\s+/i, '').trim();
+            const shortTag = getShortSppTag(item);
+            const isLastSpp = idx === sppItems.length - 1;
+            return (
+              <tr
+                key={`spp-${idx}`}
+                className={isLastSpp ? 'border-b border-dashed border-slate-500' : undefined}
+              >
+                <td className={`${idx === 0 ? 'pt-1.5' : 'pt-0.5'} ${isLastSpp ? 'pb-1.5' : 'pb-0.5'} pr-1 align-top font-semibold`}>
+                  {idx === 0 ? 'SPP' : ''}
+                </td>
+                <td className={`${idx === 0 ? 'pt-1.5' : 'pt-0.5'} ${isLastSpp ? 'pb-1.5' : 'pb-0.5'} pr-1 align-top`}>
+                  <div>
+                    {idx + 1}. {bulanText}
                   </div>
-                ))}
-                <div className="mt-1 text-[10.5px] text-slate-700">
-                  T.A. {receipt.tahun_ajaran}
-                </div>
+                  {shortTag && (
+                    <div className="pl-3 text-[10px] font-semibold">
+                      {shortTag}
+                    </div>
+                  )}
+                  {isLastSpp && !hasBothGroups && (
+                    <div className="mt-0.5 text-[10px] text-slate-700">
+                      T.A. {receipt.tahun_ajaran}
+                    </div>
+                  )}
+                </td>
+                <td className={`${idx === 0 ? 'pt-1.5' : 'pt-0.5'} ${isLastSpp ? 'pb-1.5' : 'pb-0.5'} text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap`}>
+                  {formatRupiahDesimal(item.nominal)}
+                </td>
+              </tr>
+            );
+          })}
+
+          {hasBothGroups && (
+            <tr className="border-b border-slate-900 font-semibold">
+              <td colSpan={2} className="py-1 pr-2 text-right text-[10.5px]">
+                Subtotal SPP <span className="font-normal text-slate-700">(T.A. {receipt.tahun_ajaran})</span>
               </td>
-              <td className="py-1.5 text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+              <td className="py-1 text-right font-mono text-[10.5px] tabular-nums whitespace-nowrap">
                 {formatRupiahDesimal(sppTotal)}
               </td>
             </tr>
           )}
 
-          {otherItems.map((item, idx) => (
-            <tr key={idx} className="border-b border-slate-900">
-              <td className="py-1.5 pr-1 align-top font-semibold">{item.label}</td>
-              <td className="py-1.5 pr-1 align-top">
-                {item.keterangan && <div>{item.keterangan}</div>}
-                <div className="text-[10.5px] text-slate-700">T.A. {receipt.tahun_ajaran}</div>
+          {otherItems.map((item, idx) => {
+            const isLastOther = idx === otherItems.length - 1;
+            return (
+              <tr
+                key={`other-${idx}`}
+                className={isLastOther && hasBothGroups ? 'border-b border-dashed border-slate-500' : 'border-b border-slate-900'}
+              >
+                <td className="py-1.5 pr-1 align-top font-semibold">{item.label}</td>
+                <td className="py-1.5 pr-1 align-top">
+                  {item.keterangan && <div>{item.keterangan}</div>}
+                  {!hasBothGroups && (
+                    <div className="text-[10px] text-slate-700">T.A. {receipt.tahun_ajaran}</div>
+                  )}
+                </td>
+                <td className="py-1.5 text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+                  {formatRupiahDesimal(item.nominal)}
+                </td>
+              </tr>
+            );
+          })}
+
+          {hasBothGroups && (
+            <tr className="border-b border-slate-900 font-semibold">
+              <td colSpan={2} className="py-1 pr-2 text-right text-[10.5px]">
+                Subtotal Pembayaran Lain
               </td>
-              <td className="py-1.5 text-right align-top font-mono text-[10.5px] tabular-nums whitespace-nowrap">
-                {formatRupiahDesimal(item.nominal)}
+              <td className="py-1 text-right font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+                {formatRupiahDesimal(otherTotal)}
               </td>
             </tr>
-          ))}
+          )}
 
           <tr className="border-b border-slate-900 font-bold">
             <td colSpan={2} className="py-1.5 pr-2 text-right">

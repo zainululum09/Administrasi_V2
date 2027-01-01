@@ -81,7 +81,7 @@ function SppKelasMatrixTable({
         </span>
         <span className="inline-flex items-center gap-1.5">
           <Clock className="h-3.5 w-3.5 text-amber-600" />
-          Cicil (belum lunas)
+          Bayar Sebagian (belum lunas)
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="text-slate-300">-</span>
@@ -135,7 +135,7 @@ function SppKelasMatrixTable({
                             val <= 0
                               ? `${b.nama}: Belum bayar`
                               : isCicil
-                                ? `${b.nama}: Cicil ${formatRupiah(val)} / ${formatRupiah(tarif)} (Sisa ${formatRupiah(tarif - val)})`
+                                ? `${b.nama}: Bayar Sebagian ${formatRupiah(val)} / ${formatRupiah(tarif)} (Sisa ${formatRupiah(tarif - val)})`
                                 : `${b.nama}: Lunas ${formatRupiah(val)}`
                           }
                         >
@@ -287,6 +287,21 @@ export function LaporanView({
       };
     }
 
+    const formatSppReportDetail = (p: Pembayaran) => {
+      if (p.jenis === 'SPP' && p.bulan_nama) {
+        const base = `SPP ${p.bulan_nama}`;
+        if (p.keterangan && /bayar sebagian|sebagian|cicil/i.test(p.keterangan)) {
+          const sisaMatch = /sisa\s+rp\s*[\d.,]+/i.exec(p.keterangan);
+          return `${base} (Bayar Sebagian${sisaMatch ? ` · ${sisaMatch[0]}` : ''})`;
+        }
+        if (p.keterangan && /pelunasan/i.test(p.keterangan)) {
+          return `${base} (Pelunasan)`;
+        }
+        return base;
+      }
+      return p.jenis_nama || p.jenis;
+    };
+
     if (category === 'spp') {
       if (sppMode === 'nis') {
         const siswa = result.siswa as Record<string, unknown> | null;
@@ -304,7 +319,7 @@ export function LaporanView({
             totalSisa > 0
               ? [
                   { label: 'Total Dibayar', value: formatRupiah(Number(result.total) || 0) },
-                  { label: 'Sisa Cicilan', value: formatRupiah(totalSisa) },
+                  { label: 'Sisa Tagihan', value: formatRupiah(totalSisa) },
                 ]
               : undefined,
           columns: ['No', 'Bulan', 'Status', 'Kelas Bayar', 'Tanggal Bayar', 'No. Struk', 'Nominal'],
@@ -321,7 +336,11 @@ export function LaporanView({
             return [
               i + 1,
               String(r.bulan),
-              status === 'lunas' ? 'Lunas' : status === 'cicil' ? `Cicil (${Number(r.cicilan_count) || 1}x)` : 'Belum',
+              status === 'lunas'
+                ? 'Lunas'
+                : status === 'cicil'
+                  ? `Bayar Sebagian (${Number(r.cicilan_count) || 1}x)`
+                  : 'Belum',
               hasPaid ? String(r.ket_kelas || siswa?.kelas || '-') : '-',
               hasPaid ? dateList : '-',
               hasPaid ? String(r.kode_transaksi || '-') : '-',
@@ -333,7 +352,7 @@ export function LaporanView({
             ];
           }),
           footerTotal: {
-            label: totalSisa > 0 ? `Total Dibayar (Sisa Cicilan: ${formatRupiah(totalSisa)})` : 'Total Dibayar',
+            label: totalSisa > 0 ? `Total Dibayar (Sisa Tagihan: ${formatRupiah(totalSisa)})` : 'Total Dibayar',
             value: formatRupiahDesimal(Number(result.total) || 0),
           },
         };
@@ -346,13 +365,13 @@ export function LaporanView({
           profile,
           title: 'LAPORAN PEMBAYARAN SPP PER TANGGAL',
           subtitle: `${formatTanggal(start)} s/d ${formatTanggal(end)}`,
-          columns: ['Tanggal', 'Struk', 'NIS / Nama', 'Kelas', 'Bulan', 'Nominal'],
+          columns: ['Tanggal', 'Struk', 'NIS / Nama', 'Kelas', 'Bulan / Ket.', 'Nominal'],
           rows: rows.map((r) => [
             formatTanggal(r.tanggal),
             r.kode_transaksi,
             `${r.nis} · ${r.siswa_nama}`,
             r.ket_kelas,
-            r.bulan_nama || '-',
+            formatSppReportDetail(r),
             formatRupiah(r.nominal),
           ]),
           footerTotal: { label: 'Total SPP', value: formatRupiah(Number(result.total) || 0) },
@@ -379,7 +398,7 @@ export function LaporanView({
           r.nis,
           r.nama,
           r.kelas,
-          `${r.lunas_count}/12 bln${r.cicil_count ? ` (${r.cicil_count} cicil)` : ''}`,
+          `${r.lunas_count}/12 bln${r.cicil_count ? ` (${r.cicil_count} sebagian)` : ''}`,
           formatRupiah(r.total),
         ]),
         footerTotal: { label: 'Total Kelas', value: formatRupiah(Number(result.total) || 0) },
@@ -484,7 +503,7 @@ export function LaporanView({
               rows: j.items.map((p) => ({
                 tanggal: formatTanggal(p.tanggal),
                 label: `${p.nis} · ${p.siswa_nama}`,
-                detail: p.jenis === 'SPP' && p.bulan_nama ? `SPP ${p.bulan_nama}` : p.jenis_nama || p.jenis,
+                detail: formatSppReportDetail(p),
                 nominal: p.nominal,
               })),
             })),
@@ -501,7 +520,7 @@ export function LaporanView({
         rows: j.items.map((p) => [
           formatTanggal(p.tanggal),
           `${p.nis} · ${p.siswa_nama}`,
-          p.jenis === 'SPP' && p.bulan_nama ? `SPP ${p.bulan_nama}` : p.jenis_nama || p.jenis,
+          formatSppReportDetail(p),
           formatRupiah(p.nominal),
         ]),
         subtotalLabel: `Subtotal ${j.nama}`,
