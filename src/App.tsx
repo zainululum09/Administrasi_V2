@@ -420,7 +420,7 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f4f6fb] text-sm text-slate-500">
+      <div className="flex min-h-screen items-center justify-center bg-[#f5f6f8] text-sm text-slate-500">
         Memuat {appName}...
       </div>
     );
@@ -461,7 +461,7 @@ export default function App() {
 
   if (!master) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f4f6fb] text-sm text-slate-500">
+      <div className="flex min-h-screen items-center justify-center bg-[#f5f6f8] text-sm text-slate-500">
         Menyiapkan data sekolah...
       </div>
     );
@@ -510,13 +510,23 @@ export default function App() {
     { id: 'kas', label: 'Arus Kas', icon: Wallet, show: canViewKas },
   ];
 
+  const headerSection =
+    activePage === 'kas'
+      ? 'Arus Kas'
+      : activePage === 'laporan'
+        ? 'Laporan'
+        : activePage === 'settings'
+          ? 'Pengaturan'
+          : null;
   const headerTitle =
     activePage === 'kas'
-      ? `Arus Kas · ${kasSubTab === 'pengeluaran' ? 'Pengeluaran' : 'Pemasukan'}`
+      ? kasSubTab === 'pengeluaran'
+        ? 'Pengeluaran'
+        : 'Pemasukan'
       : activePage === 'laporan'
-        ? `Laporan · ${LAPORAN_SUB_ITEMS.find((l) => l.id === laporanTab)?.label || 'Keseluruhan'}`
+        ? LAPORAN_SUB_ITEMS.find((l) => l.id === laporanTab)?.label || 'Keseluruhan'
         : activePage === 'settings'
-          ? `Pengaturan · ${SETTINGS_LABELS[settingsTab] || 'Pengaturan'}`
+          ? SETTINGS_LABELS[settingsTab] || 'Pengaturan'
           : activePage === 'sync'
             ? 'Sinkronisasi'
             : topNavItems.find((n) => n.id === activePage)?.label || brandAppName;
@@ -589,7 +599,7 @@ export default function App() {
 
   return (
     <>
-      <div className="no-print flex min-h-screen bg-[#f4f6fb] text-slate-900">
+      <div className="no-print flex min-h-screen bg-[#f5f6f8] text-slate-900">
         <AppSidebar
           logoSrc={logoSrc}
           brandAppName={brandAppName}
@@ -641,7 +651,15 @@ export default function App() {
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <div className="truncate text-sm font-semibold text-slate-900">{headerTitle}</div>
+              <div className="flex min-w-0 items-center gap-2 truncate text-sm">
+                {headerSection && (
+                  <>
+                    <span className="hidden text-slate-500 sm:inline">{headerSection}</span>
+                    <span className="hidden text-slate-300 sm:inline" aria-hidden="true">/</span>
+                  </>
+                )}
+                <span className="truncate font-semibold text-slate-900">{headerTitle}</span>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
@@ -663,49 +681,41 @@ export default function App() {
                         : `Sinkronisasi ${syncModeLabel} sedang berjalan — Jangan tutup browser atau matikan komputer`
                       : 'Buka halaman Sinkronisasi'
                   }
-                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-xs transition-all duration-200 ease-in-out whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap ${
                     isActivelySyncing
                       ? isSyncPaused
-                        ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'ks-accent-soft hover:opacity-90'
                       : isEffectivelyOffline
-                        ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
                         : pendingTotal > 0
-                          ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                   }`}
                 >
                   {isActivelySyncing ? (
                     isSyncPaused ? (
-                      <Pause className="h-3.5 w-3.5 shrink-0 text-slate-950" />
+                      <Pause className="h-3.5 w-3.5 shrink-0" />
                     ) : (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                     )
                   ) : isEffectivelyOffline ? (
-                    <WifiOff className="h-3.5 w-3.5 shrink-0 text-slate-950" />
+                    <WifiOff className="h-3.5 w-3.5 shrink-0" />
                   ) : (
-                    <Wifi className="h-3.5 w-3.5 shrink-0 text-white" />
+                    <Wifi className="h-3.5 w-3.5 shrink-0" />
                   )}
                   <span>
                     {isActivelySyncing
                       ? isSyncPaused
                         ? 'Dijeda'
-                        : 'Menyinkronkan...'
+                        : 'Menyinkronkan'
                       : isEffectivelyOffline
                         ? 'Offline'
                         : 'Online'}
                   </span>
                   {pendingTotal > 0 && (
-                    <span
-                      className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                        isActivelySyncing
-                          ? isSyncPaused
-                            ? 'bg-slate-950/20 text-slate-950'
-                            : 'bg-white/25 text-white'
-                          : 'bg-slate-950/20 text-slate-950'
-                      }`}
-                    >
-                      {pendingTotal} antrean
+                    <span className="font-mono text-[11px] font-semibold tabular-nums opacity-85">
+                      · {pendingTotal}
                     </span>
                   )}
                 </button>
@@ -722,7 +732,7 @@ export default function App() {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 md:p-6 lg:p-8">
+          <main className="w-full flex-1 p-4 md:p-6 lg:p-8">
             <div key={pageKey} className="ks-page-enter">
               {activePage === 'dashboard' && user.role === 'siswa' && (
                 <SiswaPortalView master={master} onPrintReceipt={openReceipt} />

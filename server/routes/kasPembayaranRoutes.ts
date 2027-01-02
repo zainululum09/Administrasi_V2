@@ -194,19 +194,34 @@ router.post('/api/pembayaran', requireAuth, requireRoles('superadmin', 'admin', 
     return;
   }
 
+  if (!db.tahun_ajaran.some((t) => t.id === parsed.data.id_tahun)) {
+    res.status(400).json({ error: 'Tahun ajaran tidak valid.' });
+    return;
+  }
+
   const seenBulan = new Set<string>();
   const normalizedItems = parsed.data.items.map((item) => {
     const normalizedJenis = item.jenis.trim().toUpperCase() === 'SP' ? 'SPP' : item.jenis.trim().toUpperCase();
-    const idBulan = normalizedJenis === 'SPP' ? item.id_bulan || null : null;
+    const rawBulan = typeof item.id_bulan === 'string' ? item.id_bulan.trim() : '';
+    const idBulan = normalizedJenis === 'SPP' ? rawBulan || null : null;
     return { item, normalizedJenis, idBulan };
   });
 
-  // Validate all SPP items against remaining monthly balance BEFORE inserting any row
+  // Validate all SPP items against academic month list & remaining monthly balance BEFORE inserting any row
   const sppSummary = getSppPaidSummaryByMonth(siswa.nis, parsed.data.id_tahun);
   const sppTarget = Math.max(0, Number(siswa.spp_nominal) || 0);
   for (const { item, normalizedJenis, idBulan } of normalizedItems) {
-    if (normalizedJenis === 'SPP' && idBulan) {
-      const bName = db.bulan_akademik.find((b) => b.id === idBulan)?.nama || idBulan;
+    if (normalizedJenis === 'SPP') {
+      if (!idBulan) {
+        res.status(400).json({ error: 'Bulan pembayaran SPP wajib dipilih.' });
+        return;
+      }
+      const bulanRow = db.bulan_akademik.find((b) => b.id === idBulan);
+      if (!bulanRow) {
+        res.status(400).json({ error: `Bulan akademik SPP (${idBulan}) tidak valid.` });
+        return;
+      }
+      const bName = bulanRow.nama;
       if (seenBulan.has(idBulan)) {
         res.status(409).json({ error: `SPP bulan ${bName} tercatat lebih dari sekali dalam transaksi ini.` });
         return;
@@ -235,14 +250,15 @@ router.post('/api/pembayaran', requireAuth, requireRoles('superadmin', 'admin', 
   const ts = new Date().toISOString();
   const kodeTransaksi = nextReceiptCode(parsed.data.tanggal);
   const taLabel = db.tahun_ajaran.find((t) => t.id === parsed.data.id_tahun)?.label || parsed.data.id_tahun;
-  const created: Pembayaran[] = normalizedItems.map(({ item, normalizedJenis, idBulan }) => {
+  const created: Pembayaran[] = normalizedItems.map(({ item, normalizedJenis, idBulan }, idx) => {
     const prev = idBulan ? sppSummary.get(idBulan) || { total: 0, count: 0 } : null;
     const isInstallmentFollowUp = Boolean(idBulan && prev && prev.count > 0);
+    const uniqueSuffix = `${idx + 1}-${crypto.randomBytes(2).toString('hex')}`;
     const idBayar = idBulan
       ? isInstallmentFollowUp
-        ? `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}-C${prev!.count + 1}-${Date.now().toString(36).slice(-4)}`
+        ? `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}-C${prev!.count + 1}-${uniqueSuffix}`
         : `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}`
-      : `${siswa.nis}-${normalizedJenis}-${Date.now().toString(36).slice(-4)}`;
+      : `${siswa.nis}-${normalizedJenis}-${Date.now().toString(36).slice(-4)}-${uniqueSuffix}`;
 
     let keterangan = item.keterangan?.trim() || '';
     if (normalizedJenis === 'SPP' && idBulan && !keterangan) {

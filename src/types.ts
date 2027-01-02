@@ -335,6 +335,9 @@ export interface ReceiptData {
     label: string;
     keterangan: string;
     nominal: number;
+    is_spp?: boolean;
+    tahun_ajaran?: string;
+    semester?: string;
   }>;
   total: number;
 }

@@ -69,7 +69,7 @@ export function LoginView({
   };
 
   return (
-    <div className="relative min-h-screen bg-[#f4f6fb] px-4 py-10 md:flex md:items-center md:justify-center">
+    <div className="relative min-h-screen bg-[#f5f6f8] px-4 py-10 md:flex md:items-center md:justify-center">
       <div className="absolute right-4 top-4 z-10">
         <ThemeToggle
           mode={mode}
@@ -78,7 +78,7 @@ export function LoginView({
           onChangeSidebarTheme={setSidebarThemeId}
         />
       </div>
-      <div className="ks-page-enter mx-auto grid w-full max-w-5xl items-stretch overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-30px_rgba(30,58,138,0.28)] lg:grid-cols-12">
+      <div className="ks-page-enter mx-auto grid w-full max-w-5xl items-stretch overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_20px_50px_-28px_rgba(15,23,42,0.22)] lg:grid-cols-12">
         {/* Left brand panel */}
         {(() => {
           const isLight = Boolean(sidebarTheme.isLight);
@@ -186,7 +186,7 @@ export function LoginView({
                       required
                       value={namaSekolah}
                       onChange={(e) => setNamaSekolah(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 ease-in-out focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
+                      className="ks-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                       placeholder="Contoh: SMK Nusantara Bogor"
                     />
                   </div>
@@ -199,7 +199,7 @@ export function LoginView({
                       required
                       value={namaLengkap}
                       onChange={(e) => setNamaLengkap(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 ease-in-out focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
+                      className="ks-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                       placeholder="Nama lengkap petugas"
                     />
                   </div>
@@ -231,7 +231,7 @@ export function LoginView({
                   autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 ease-in-out focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
+                  className="ks-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                   placeholder="Masukkan username"
                 />
               </div>
@@ -247,7 +247,7 @@ export function LoginView({
                   autoComplete={setupRequired ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 ease-in-out focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
+                  className="ks-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                   placeholder={setupRequired ? 'Minimal 6 karakter' : 'Masukkan password'}
                 />
               </div>

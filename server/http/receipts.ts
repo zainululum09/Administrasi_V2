@@ -109,7 +109,23 @@ export function buildReceiptFromRows(rows: Pembayaran[], kodeOverride?: string):
   const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
   const bulanUrutanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.urutan]));
 
+  const tahunMap = new Map(db.tahun_ajaran.map((t) => [t.id, t.label]));
+  const getTaLabel = (idTahun: string) => tahunMap.get(idTahun) || idTahun;
+  const getItemSemester = (r: Pembayaran): 'Ganjil' | 'Genap' => {
+    if (r.id_bulan) {
+      const urutan = bulanUrutanMap.get(r.id_bulan);
+      if (urutan !== undefined) return urutan <= 6 ? 'Ganjil' : 'Genap';
+    }
+    const monthPart = Number(String(r.tanggal || '').slice(5, 7));
+    if (Number.isFinite(monthPart) && monthPart >= 1 && monthPart <= 12) {
+      return monthPart >= 7 ? 'Ganjil' : 'Genap';
+    }
+    return 'Ganjil';
+  };
+
   const sortedRows = [...rows].sort((a, b) => {
+    const taCmp = getTaLabel(a.id_tahun).localeCompare(getTaLabel(b.id_tahun), 'id', { numeric: true });
+    if (taCmp !== 0) return taCmp;
     const aIsSpp = a.jenis === 'SPP' && Boolean(a.id_bulan);
     const bIsSpp = b.jenis === 'SPP' && Boolean(b.id_bulan);
     if (aIsSpp && bIsSpp) {
@@ -136,18 +152,26 @@ export function buildReceiptFromRows(rows: Pembayaran[], kodeOverride?: string):
         : jenisMap.get(r.jenis) || r.jenis,
     keterangan: r.keterangan || '',
     nominal: r.nominal,
+    is_spp: r.jenis === 'SPP' && Boolean(r.id_bulan),
+    tahun_ajaran: getTaLabel(r.id_tahun),
+    semester: getItemSemester(r),
   }));
 
+  const primaryTaId = sortedRows[0]?.id_tahun || first.id_tahun;
+  const primaryTahun = db.tahun_ajaran.find((t) => t.id === primaryTaId) || tahun;
+  const latestRow = rows[rows.length - 1] || first;
+  const latestJenjang = db.jenjang.find((j) => j.id === latestRow.id_jenjang) || jenjang;
+
   return {
-    kode_transaksi: formatReceiptCode(kodeOverride || first.kode_transaksi, first.tanggal),
-    tanggal: first.tanggal,
+    kode_transaksi: formatReceiptCode(kodeOverride || latestRow.kode_transaksi, latestRow.tanggal),
+    tanggal: latestRow.tanggal,
     kasir: user?.nama_lengkap || 'Petugas',
     nis: first.nis,
     nama_siswa: siswa?.nama || first.nis,
-    jenjang: jenjang?.nama || first.id_jenjang,
-    kelas: first.ket_kelas || siswa?.kelas || '-',
-    semester: deriveSemester(rows, bulanUrutanMap),
-    tahun_ajaran: tahun?.label || first.id_tahun,
+    jenjang: latestJenjang?.nama || latestRow.id_jenjang,
+    kelas: latestRow.ket_kelas || siswa?.kelas || '-',
+    semester: deriveSemester(sortedRows, bulanUrutanMap),
+    tahun_ajaran: primaryTahun?.label || primaryTaId,
     items,
     total: items.reduce((sum, i) => sum + i.nominal, 0),
   };

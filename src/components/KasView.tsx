@@ -116,35 +116,6 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
         </p>
       </div>
 
-      {!canEdit && onKindChange && (
-        <div className="inline-flex rounded-xl bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => onKindChange('pengeluaran')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              kind === 'pengeluaran'
-                ? 'bg-rose-600 text-white shadow-xs'
-                : 'text-slate-700 hover:bg-slate-200 hover:text-slate-900'
-            }`}
-          >
-            <ArrowUpCircle className="h-3.5 w-3.5" />
-            Pengeluaran
-          </button>
-          <button
-            type="button"
-            onClick={() => onKindChange('pemasukan')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              kind === 'pemasukan'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-700 hover:bg-slate-200 hover:text-slate-900'
-            }`}
-          >
-            <ArrowDownCircle className="h-3.5 w-3.5" />
-            Pemasukan
-          </button>
-        </div>
-      )}
-
       {msg && (
         <div
           className={`ks-page-enter rounded-xl border px-4 py-2.5 text-xs font-medium ${
@@ -157,37 +128,83 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
         </div>
       )}
 
+      <div
+        className={
+          canEdit
+            ? 'grid gap-4 xl:grid-cols-12 xl:items-center xl:gap-5'
+            : 'flex flex-wrap items-center justify-between gap-3'
+        }
+      >
+        {onKindChange ? (
+          <div className={canEdit ? 'xl:col-span-4' : ''}>
+            <div className={canEdit ? 'grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1' : 'inline-flex gap-1 rounded-xl bg-slate-200/70 p-1'}>
+              <button
+                type="button"
+                onClick={() => onKindChange('pengeluaran')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  kind === 'pengeluaran'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900'
+                }`}
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                Pengeluaran
+              </button>
+              <button
+                type="button"
+                onClick={() => onKindChange('pemasukan')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  kind === 'pemasukan'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900'
+                }`}
+              >
+                <ArrowDownCircle className="h-3.5 w-3.5" />
+                Pemasukan
+              </button>
+            </div>
+          </div>
+        ) : canEdit ? (
+          <div className="hidden xl:block xl:col-span-4" />
+        ) : null}
+
+        <div className={`flex flex-wrap items-center justify-between gap-3 ${canEdit ? 'xl:col-span-8' : 'flex-1'}`}>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="date"
+              value={start}
+              onChange={(e) => setStart(e.target.value)}
+              className="ks-input rounded-xl px-3 py-1.5 tabular-nums"
+            />
+            <span className="text-slate-400">s/d</span>
+            <input
+              type="date"
+              value={end}
+              onChange={(e) => setEnd(e.target.value)}
+              className="ks-input rounded-xl px-3 py-1.5 tabular-nums"
+            />
+            {(start || end) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStart('');
+                  setEnd('');
+                }}
+                className="ks-btn-secondary rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+            Total: {formatRupiah(total)}
+          </div>
+        </div>
+      </div>
+
       <div className={`grid gap-5 ${canEdit ? 'xl:grid-cols-12 xl:items-start' : ''}`}>
         {canEdit && (
           <form onSubmit={handleSubmit} className="ks-card space-y-4 p-5 xl:sticky xl:top-20 xl:col-span-4">
-            {onKindChange && (
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => onKindChange('pengeluaran')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    kind === 'pengeluaran'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200 hover:text-slate-900'
-                  }`}
-                >
-                  <ArrowUpCircle className="h-3.5 w-3.5" />
-                  Pengeluaran
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onKindChange('pemasukan')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    kind === 'pemasukan'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200 hover:text-slate-900'
-                  }`}
-                >
-                  <ArrowDownCircle className="h-3.5 w-3.5" />
-                  Pemasukan
-                </button>
-              </div>
-            )}
             <div className="border-b border-slate-100 pb-3">
               <h2 className="text-sm font-semibold text-slate-900">
                 {kind === 'pengeluaran' ? 'Catat Pengeluaran Baru' : 'Catat Pemasukan Baru'}
@@ -206,7 +223,7 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
                 required
                 value={tanggal}
                 onChange={(e) => setTanggal(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                className="ks-input w-full rounded-xl px-3 py-2 text-sm tabular-nums"
               />
             </div>
             <div>
@@ -217,7 +234,7 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
                 id="kas-kategori"
                 value={idJenis}
                 onChange={(e) => setIdJenis(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                className="ks-input w-full rounded-xl px-3 py-2 text-sm"
               >
                 {kategoriList.map((k) => (
                   <option key={k.id} value={k.id}>
@@ -238,7 +255,7 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
                 value={nominal}
                 onChange={(e) => setNominal(e.target.value)}
                 placeholder="150000"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                className="ks-input w-full rounded-xl px-3 py-2 font-mono text-sm tabular-nums"
               />
             </div>
             <div>
@@ -252,7 +269,7 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
                 value={keterangan}
                 onChange={(e) => setKeterangan(e.target.value)}
                 placeholder="Uraian lengkap transaksi..."
-                className="min-h-[64px] w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                className="ks-input min-h-[64px] w-full resize-y rounded-xl px-3 py-2 text-sm"
               />
             </div>
             <button
@@ -265,40 +282,7 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
           </form>
         )}
 
-        <div className={`space-y-4 ${canEdit ? 'xl:col-span-8' : ''}`}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <input
-                type="date"
-                value={start}
-                onChange={(e) => setStart(e.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 tabular-nums focus:border-indigo-500 focus:outline-none"
-              />
-              <span className="text-slate-400">s/d</span>
-              <input
-                type="date"
-                value={end}
-                onChange={(e) => setEnd(e.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 tabular-nums focus:border-indigo-500 focus:outline-none"
-              />
-              {(start || end) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStart('');
-                    setEnd('');
-                  }}
-                  className="rounded-lg bg-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-300"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-            <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-              Total: {formatRupiah(total)}
-            </div>
-          </div>
-
+        <div className={canEdit ? 'xl:col-span-8' : ''}>
           <div className="ks-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -327,7 +311,7 @@ export function KasView({ master, kind, canEdit, onKindChange, onSyncPendingChan
                     </tr>
                   ) : (
                     pager.paginatedItems.map((r) => (
-                      <tr key={r.id} className="transition-colors hover:bg-indigo-50/30">
+                      <tr key={r.id} className="transition-colors hover:bg-slate-50/80">
                         <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600 tabular-nums">
                           {formatTanggal(r.tanggal)}
                         </td>

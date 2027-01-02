@@ -11,6 +11,7 @@ import {
   todayIsoDate,
   triggerPrint,
 } from '../lib/api';
+import { notifyError } from '../lib/alerts';
 import {
   UniversalReportPrintA4,
   UniversalReportPrintThermal,
@@ -249,6 +250,12 @@ export function LaporanView({
       setResult(data);
       if (Array.isArray(data.kelas_options)) setKelasOptions(data.kelas_options as string[]);
       if (Array.isArray(data.angkatan_options)) setAngkatanOptions(data.angkatan_options as number[]);
+    } catch (err) {
+      setResult(null);
+      notifyError(
+        'Gagal memuat laporan',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat mengambil data laporan.'
+      );
     } finally {
       setLoading(false);
     }
@@ -590,16 +597,16 @@ export function LaporanView({
                 `laporan-${start}-sd-${end}.xlsx`
               )
             }
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
+            className="ks-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
           >
-            <Download className="h-3.5 w-3.5" />
-            Ekspor Excel (.xlsx)
+            <Download className="h-3.5 w-3.5 text-emerald-600" />
+            Ekspor Excel
           </button>
           <button
             type="button"
             disabled={!result}
             onClick={() => handlePrint('thermal')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-300 disabled:opacity-50 whitespace-nowrap"
+            className="ks-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
           >
             <Printer className="h-3.5 w-3.5" />
             Cetak 80mm
@@ -624,8 +631,8 @@ export function LaporanView({
               key={c.id}
               type="button"
               onClick={() => setCategory(c.id)}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
-                category === c.id ? 'bg-white text-indigo-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap ${
+                category === c.id ? 'ks-accent-text bg-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {c.label}

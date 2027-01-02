@@ -68,11 +68,11 @@ export function ThemeToggle({
         aria-haspopup="dialog"
         aria-label="Pengaturan mode tampilan dan warna sidebar"
         title={`Tema: ${activeModeOpt.label}${activeSidebarTheme ? ` · ${activeSidebarTheme.label}` : ''}`}
-        className={`inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-xs transition-all duration-150 hover:bg-slate-200 hover:text-slate-950 ${
-          open ? 'ring-2 ring-indigo-500/35' : ''
+        className={`inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition-colors duration-150 hover:bg-slate-200 hover:text-slate-950 ${
+          open ? 'ring-2 ring-slate-400/35' : ''
         }`}
       >
-        <ActiveIcon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ks-primary-solid, #1d4ed8)' }} />
+        <ActiveIcon className="ks-accent-text h-3.5 w-3.5 shrink-0" />
         {!compact && <span className="hidden sm:inline">{activeModeOpt.label}</span>}
         {activeSidebarTheme && (
           <span
@@ -91,7 +91,7 @@ export function ThemeToggle({
           {/* Mode Tampilan */}
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+              <span className="text-xs font-semibold text-slate-700">
                 Mode Tampilan
               </span>
               <span className="text-[11px] font-medium text-slate-500">{activeModeOpt.label}</span>
@@ -130,10 +130,10 @@ export function ThemeToggle({
           {hasSidebarPicker && sidebarThemeId && onChangeSidebarTheme && (
             <div className="mt-3.5 border-t border-slate-100 pt-3">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                  Warna Sidebar
+                <span className="text-xs font-semibold text-slate-700">
+                  Warna Tema
                 </span>
-                <span className="truncate text-[11px] font-medium text-slate-600">
+                <span className="truncate text-[11px] font-medium text-slate-500">
                   {activeSidebarTheme?.label}
                 </span>
               </div>
@@ -145,15 +145,13 @@ export function ThemeToggle({
                       key={theme.id}
                       type="button"
                       title={theme.label}
-                      aria-label={`Warna sidebar ${theme.label}`}
+                      aria-label={`Warna tema ${theme.label}`}
                       aria-pressed={selected}
                       onClick={() => onChangeSidebarTheme(theme.id)}
                       style={{ background: theme.swatch }}
                       className={`flex h-9 w-full items-center justify-center rounded-lg border transition-all duration-150 ${
                         selected
-                          ? theme.isLight
-                            ? 'scale-105 border-slate-900 ring-2 ring-slate-900/25'
-                            : 'scale-105 border-white ring-2 ring-indigo-500/70'
+                          ? 'scale-105 border-slate-900 ring-2 ring-slate-900/20'
                           : theme.isLight
                             ? 'border-slate-300 hover:scale-105 hover:border-slate-500'
                             : 'border-slate-200/70 hover:scale-105 hover:border-slate-400'

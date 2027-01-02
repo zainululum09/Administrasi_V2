@@ -31,7 +31,7 @@ export function setSessionCookie(req: Request, res: Response, token: string): vo
     `Max-Age=${maxAgeSec}`,
     'HttpOnly',
     secure ? 'SameSite=None' : 'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'Partitioned'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -44,7 +44,7 @@ export function clearSessionCookie(req: Request, res: Response): void {
     'Max-Age=0',
     'HttpOnly',
     secure ? 'SameSite=None' : 'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'Partitioned'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -56,11 +56,34 @@ export function extractRequestToken(req: Request): string | null {
   );
 }
 
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function isSameOriginHeader(req: Request): boolean {
+  const originHeader = req.headers.origin;
+  if (!originHeader || typeof originHeader !== 'string') return true;
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!expectedHost) return true;
+  try {
+    const parsedOrigin = new URL(originHeader);
+    return parsedOrigin.host.toLowerCase() === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  const token = extractRequestToken(req);
+  const bearerToken = parseBearerToken(req.headers.authorization);
+  const token = bearerToken || parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
   const sess = getSession(token);
   if (!sess) {
     res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
+    return;
+  }
+  if (!bearerToken && STATE_CHANGING_METHODS.has(req.method.toUpperCase()) && !isSameOriginHeader(req)) {
+    res.status(403).json({ error: 'Permintaan lintas origin ditolak.' });
     return;
   }
   req.auth = sess;

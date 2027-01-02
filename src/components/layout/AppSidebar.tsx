@@ -209,6 +209,9 @@ export function AppSidebar({
         </div>
       )}
 
+      {/* Divider between core operations and system settings */}
+      <div className={`my-2 border-t ${headerBorderCls}`} />
+
       {/* Sinkronisasi */}
       {canViewSync && (
         <button

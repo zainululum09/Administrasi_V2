@@ -66,10 +66,10 @@ export function SettingsView({
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const tabClass = (id: SettingsTab, danger = false) =>
-    `rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ease-in-out whitespace-nowrap ${
+    `rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap ${
       tab === id
-        ? `bg-white shadow-sm ${danger ? 'text-rose-700' : 'text-indigo-800'}`
-        : `text-slate-600 ${danger ? 'hover:text-rose-700' : ''}`
+        ? `bg-white shadow-xs ${danger ? 'text-rose-700' : 'ks-accent-text'}`
+        : `text-slate-600 ${danger ? 'hover:text-rose-700' : 'hover:text-slate-900'}`
     }`;
 
   return (

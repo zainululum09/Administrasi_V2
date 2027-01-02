@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Printer, RefreshCw } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Printer, RefreshCw, Users, Wallet } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -109,6 +109,7 @@ export function DashboardView({
   }
 
   const { summary } = data;
+  const maxJenjangBayar = Math.max(1, ...data.by_jenjang.map((j) => j.total_bayar));
 
   return (
     <div className="space-y-6">
@@ -116,103 +117,125 @@ export function DashboardView({
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">Dashboard Keuangan</h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            Data lokal aktif · {formatTanggal(data.today)} · {summary.trx_hari_ini} transaksi hari ini
+            {formatTanggal(data.today)} · {summary.trx_hari_ini} transaksi hari ini
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void load()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors duration-200 ease-in-out hover:bg-slate-300 whitespace-nowrap shrink-0"
+            className="ks-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Segarkan
           </button>
-          {canPay && (
-            <button
-              type="button"
-              onClick={onOpenKasir}
-              className="ks-btn-primary rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              Buka Kasir Pembayaran
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Modern KPI Strip */}
+      {/* Colored KPI Strip — responds to Light/Dark mode and active Color Theme */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="ks-card ks-card-hover border-transparent bg-emerald-600 bg-gradient-to-br from-emerald-600 to-teal-700 p-5 text-white">
-          <div className="text-xs font-medium text-emerald-100">Pemasukan Hari Ini</div>
-          <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
+        <div data-ks-brand className="ks-kpi-card ks-kpi-income p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="ks-kpi-label text-xs font-medium">Pemasukan Hari Ini</span>
+            <span className="ks-kpi-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+              <ArrowDownLeft className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="mt-3 font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRupiah(summary.masuk_hari_ini)}
           </div>
-          <div className="mt-1 text-xs text-emerald-100/90">
-            {summary.trx_hari_ini} kwitansi siswa · lokal
+          <div className="ks-kpi-meta mt-1.5 text-xs tabular-nums">
+            {summary.trx_hari_ini} kwitansi siswa tercatat
           </div>
         </div>
 
-        <div className="ks-card ks-card-hover border-transparent bg-rose-600 bg-gradient-to-br from-rose-600 to-orange-600 p-5 text-white">
-          <div className="text-xs font-medium text-rose-100">Pengeluaran Hari Ini</div>
-          <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
+        <div data-ks-brand className="ks-kpi-card ks-kpi-expense p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="ks-kpi-label text-xs font-medium">Pengeluaran Hari Ini</span>
+            <span className="ks-kpi-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+              <ArrowUpRight className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="mt-3 font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRupiah(summary.keluar_hari_ini)}
           </div>
-          <div className="mt-1 text-xs text-rose-100/90">Belanja & operasional</div>
-        </div>
-
-        <div className="ks-card ks-card-hover border-transparent bg-blue-700 bg-gradient-to-br from-blue-700 to-teal-600 p-5 text-white">
-          <div className="text-xs font-medium text-blue-100">Saldo Bersih Bulan Ini</div>
-          <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
-            {formatRupiah(summary.saldo_bulan_ini)}
-          </div>
-          <div className="mt-1 text-xs text-blue-100/90 tabular-nums">
-            Masuk {formatAngka(summary.masuk_bulan_ini)} · Keluar {formatAngka(summary.keluar_bulan_ini)}
+          <div className="ks-kpi-meta mt-1.5 text-xs">
+            Belanja &amp; operasional sekolah
           </div>
         </div>
 
-        <div className="ks-card ks-card-hover border-transparent bg-indigo-700 bg-gradient-to-br from-indigo-700 to-violet-700 p-5 text-white">
-          <div className="text-xs font-medium text-indigo-100">Siswa Aktif & Antrean Cloud</div>
-          <div className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums">
-            {formatAngka(summary.total_siswa)}
+        <div data-ks-brand className="ks-kpi-card ks-kpi-theme p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="ks-kpi-label text-xs font-medium">Saldo Bersih Bulan Ini</span>
+            <span className="ks-kpi-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+              <Wallet className="h-4 w-4" />
+            </span>
           </div>
-          {summary.total_alumni ? (
-            <div className="mt-0.5 text-[11px] font-medium text-indigo-100/90 tabular-nums">
-              + {formatAngka(summary.total_alumni)} alumni / lulus
+          <div className="mt-3 flex flex-wrap items-baseline gap-2">
+            <span className="font-mono text-2xl font-bold tracking-tight tabular-nums">
+              {formatRupiah(summary.saldo_bulan_ini)}
+            </span>
+            {summary.saldo_bulan_ini < 0 && (
+              <span className="rounded-md bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-100">
+                Defisit
+              </span>
+            )}
+          </div>
+          <div className="ks-kpi-meta mt-1.5 text-xs tabular-nums">
+            <span className="ks-kpi-pos font-semibold">+{formatAngka(summary.masuk_bulan_ini)}</span>
+            <span className="ks-kpi-divider mx-1.5">·</span>
+            <span className="ks-kpi-neg font-semibold">-{formatAngka(summary.keluar_bulan_ini)}</span>
+          </div>
+        </div>
+
+        <div data-ks-brand className="ks-kpi-card ks-kpi-secondary flex flex-col justify-between p-5">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="ks-kpi-label text-xs font-medium">Siswa Aktif</span>
+              <span className="ks-kpi-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+                <Users className="h-4 w-4" />
+              </span>
             </div>
-          ) : null}
-          <button
-            type="button"
-            onClick={onOpenSync}
-            className={`mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors ${
-              data.sync_pending > 0
-                ? 'bg-amber-300 text-slate-950 hover:bg-amber-200'
-                : 'bg-white/95 text-indigo-800 hover:bg-white'
-            }`}
-          >
-            {data.sync_pending > 0
-              ? `${data.sync_pending} perubahan menunggu sync`
-              : 'Semua antrean tersinkron'}
-          </button>
+            <div className="mt-3 font-mono text-2xl font-bold tracking-tight tabular-nums">
+              {formatAngka(summary.total_siswa)}
+            </div>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="ks-kpi-meta tabular-nums">
+              {summary.total_alumni ? `+${formatAngka(summary.total_alumni)} alumni` : 'Semua jenjang aktif'}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenSync}
+              className={`font-semibold transition-opacity hover:opacity-80 whitespace-nowrap ${
+                data.sync_pending > 0 ? 'ks-kpi-sync-pending' : 'ks-kpi-sync-ok'
+              }`}
+            >
+              {data.sync_pending > 0
+                ? `${data.sync_pending} belum sync`
+                : 'Tersinkron'}
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Chart + Jenjang Split */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        <div className="ks-card p-5 lg:col-span-8">
-          <div className="mb-4 flex items-center justify-between gap-2">
+      <div className="grid items-stretch gap-5 lg:grid-cols-12">
+        <div className="ks-card flex flex-col p-5 lg:col-span-8">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Arus Kas 7 Hari Terakhir</h2>
               <p className="text-xs text-slate-500">Perbandingan pemasukan dan pengeluaran harian</p>
             </div>
-            <div className="flex items-center gap-4 text-xs text-slate-600">
-              <span className="font-medium text-blue-700">Masuk</span>
-              <span className="font-medium text-teal-600">Keluar</span>
+            <div className="flex items-center gap-4 text-xs font-medium">
+              <span className="text-emerald-700">Pemasukan</span>
+              <span className="text-rose-700">Pengeluaran</span>
             </div>
           </div>
-          <div className="h-[260px] w-full">
+          <div className="min-h-[260px] flex-1 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.trend} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <BarChart data={data.trend} margin={{ top: 4, right: 8, left: 0, bottom: 0 }} barGap={4}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.28)" vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                 <YAxis
                   tick={{ fontSize: 11, fill: '#64748b' }}
@@ -222,30 +245,61 @@ export function DashboardView({
                 />
                 <Tooltip
                   formatter={(value: unknown) => formatRupiah(Number(value))}
+                  wrapperClassName="ks-recharts-tooltip-wrap"
                   contentStyle={{
-                    borderRadius: '12px',
-                    border: '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    border: 'none',
+                    padding: '8px 12px',
                     fontSize: '12px',
+                    boxShadow: 'none',
+                    backgroundColor: 'transparent',
+                  }}
+                  wrapperStyle={{
+                    outline: 'none',
+                  }}
+                  content={({ active, payload, label }) => {
+                    if (!active || !payload || payload.length === 0) return null;
+                    return (
+                      <div className="ks-recharts-tooltip px-3 py-2">
+                        <div className="mb-1 text-[11px] font-semibold text-slate-500">{String(label || '')}</div>
+                        <div className="space-y-1">
+                          {payload.map((entry) => (
+                            <div key={String(entry.dataKey)} className="flex items-center justify-between gap-4 text-xs">
+                              <span
+                                className={
+                                  entry.dataKey === 'masuk' ? 'font-medium text-emerald-700' : 'font-medium text-rose-700'
+                                }
+                              >
+                                {String(entry.name)}
+                              </span>
+                              <span className="font-mono font-semibold tabular-nums">
+                                {formatRupiah(Number(entry.value) || 0)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
                   }}
                 />
-                <Bar dataKey="masuk" name="Pemasukan" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="keluar" name="Pengeluaran" fill="#14b8a6" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="masuk" name="Pemasukan" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="keluar" name="Pengeluaran" fill="#e11d48" radius={[5, 5, 0, 0]} maxBarSize={32} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="ks-card p-5 lg:col-span-4">
+        <div className="ks-card flex flex-col p-5 lg:col-span-4">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Ringkasan per Jenjang</h2>
-              <p className="text-xs text-slate-500">Sebaran siswa aktif &amp; total pembayaran</p>
+              <p className="text-xs text-slate-500">Siswa aktif &amp; realisasi bayar</p>
             </div>
             <select
               aria-label="Filter Tahun Ajaran Ringkasan per Jenjang"
               value={tahunFilter}
               onChange={(e) => setTahunFilter(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs outline-none focus:border-indigo-500"
+              className="ks-input rounded-lg px-2.5 py-1 text-[11px] font-semibold"
             >
               {master.tahun_ajaran.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -255,20 +309,32 @@ export function DashboardView({
               <option value="ALL">Semua TA</option>
             </select>
           </div>
-          <div className="divide-y divide-slate-100">
-            {data.by_jenjang.map((j) => (
-              <div key={j.id} className="flex items-center justify-between py-2.5 text-sm">
-                <div className="min-w-0 pr-3">
-                  <div className="truncate font-semibold text-slate-900">{j.nama}</div>
-                  <div className="text-xs text-slate-500 tabular-nums">
-                    {j.id} · {j.siswa_count} siswa
+          <div className="flex-1 space-y-3.5">
+            {data.by_jenjang.map((j) => {
+              const pct = j.total_bayar > 0 ? Math.max(4, Math.round((j.total_bayar / maxJenjangBayar) * 100)) : 0;
+              return (
+                <div key={j.id} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <span className="truncate font-semibold text-slate-900">{j.nama}</span>
+                      <span className="ml-2 text-xs text-slate-500 tabular-nums">{j.siswa_count} siswa</span>
+                    </div>
+                    <div className="shrink-0 font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                      {formatRupiah(j.total_bayar)}
+                    </div>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${pct}%`,
+                        backgroundColor: 'var(--ks-primary-solid, #1d4ed8)',
+                      }}
+                    />
                   </div>
                 </div>
-                <div className="shrink-0 font-mono text-xs font-semibold text-indigo-700 tabular-nums">
-                  {formatRupiah(j.total_bayar)}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
@@ -294,13 +360,22 @@ export function DashboardView({
             <tbody className="divide-y divide-slate-100">
               {data.recent_payments.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-sm text-slate-500">
-                    Belum ada transaksi pembayaran tercatat.
+                  <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-500">
+                    <div>Belum ada transaksi pembayaran tercatat.</div>
+                    {canPay && (
+                      <button
+                        type="button"
+                        onClick={onOpenKasir}
+                        className="ks-btn-primary mt-3 inline-flex items-center rounded-xl px-4 py-2 text-xs font-semibold"
+                      >
+                        Catat Transaksi Pertama
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
                 data.recent_payments.map((p) => (
-                  <tr key={p.id} className="transition-colors duration-150 hover:bg-indigo-50/30">
+                  <tr key={p.id} className="transition-colors duration-150 hover:bg-slate-50/80">
                     <td className="whitespace-nowrap px-5 py-2.5 text-xs text-slate-600 tabular-nums">
                       {formatTanggal(p.tanggal)}
                     </td>
@@ -323,7 +398,7 @@ export function DashboardView({
                       <button
                         type="button"
                         onClick={() => void handleReprint(p.kode_transaksi)}
-                        className="ks-btn-primary-solid inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold shadow-xs"
+                        className="ks-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold"
                       >
                         <Printer className="h-3.5 w-3.5" />
                         80mm

@@ -238,7 +238,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
         <button
           type="button"
           onClick={() => void apiDownload('/api/sync/backup-local', `backup-kassekolah-${new Date().toISOString().slice(0, 10)}.json`)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-300 whitespace-nowrap"
+          className="ks-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
         >
           <HardDrive className="h-3.5 w-3.5" />
           Unduh Backup JSON Lokal
@@ -248,13 +248,13 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
       {/* Status strip */}
       {status && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="ks-card p-5">
             <div className="text-xs font-medium text-slate-500">Status Koneksi</div>
             <div className="mt-2 flex items-center gap-2 text-base font-bold text-slate-900">
               {isSyncingLive ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-                  <span className="text-indigo-700">Menyinkronkan...</span>
+                  <Loader2 className="ks-accent-text h-4 w-4 animate-spin" />
+                  <span className="ks-accent-text">Menyinkronkan...</span>
                 </>
               ) : status.offline_simulation || status.last_status === 'offline' ? (
                 <>
@@ -271,18 +271,20 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
             <div className="mt-1 text-xs text-slate-500">ID Perangkat: {status.device_id}</div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="ks-card p-5">
             <div className="text-xs font-medium text-slate-500">Antrean Menunggu</div>
-            <div className="mt-2 flex items-center gap-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
-              {status.pending_count}
-              {isSyncingLive && <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />}
+            <div className="mt-2 flex items-center gap-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+              <span className={status.pending_count > 0 ? 'text-amber-700' : 'text-slate-900'}>
+                {status.pending_count}
+              </span>
+              {isSyncingLive && <Loader2 className="ks-accent-text h-4 w-4 animate-spin" />}
             </div>
             <div className="mt-1 text-xs text-slate-500 tabular-nums">
               Gagal: {status.failed_count} · Terkirim: {status.synced_count}
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="ks-card p-5">
             <div className="text-xs font-medium text-slate-500">Backup Terakhir (Push)</div>
             <div className="mt-2 text-sm font-semibold text-slate-900 tabular-nums">
               {formatWaktu(status.last_sync_at)}
@@ -292,7 +294,7 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="ks-card p-5">
             <div className="text-xs font-medium text-slate-500">Restore / Tarik Terakhir</div>
             <div className="mt-2 text-sm font-semibold text-slate-900 tabular-nums">
               {formatWaktu(status.last_pull_at)}
@@ -306,21 +308,21 @@ export function SyncView({ canConfigure, onStatusChange, onOpenSyncModal }: Sync
       {isSyncingLive && (
         <div
           className={`ks-page-enter rounded-xl border p-4 ${
-            isPaused ? 'border-amber-300 bg-amber-50/80' : 'border-indigo-200 bg-indigo-50/70'
+            isPaused ? 'border-amber-300 bg-amber-50/80' : 'ks-accent-soft'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
-            <div className={`flex items-center gap-2 ${isPaused ? 'text-amber-900' : 'text-indigo-900'}`}>
+            <div className={`flex items-center gap-2 ${isPaused ? 'text-amber-900' : 'ks-accent-text'}`}>
               {isPaused ? (
                 <Pause className="h-4 w-4 text-amber-600" />
               ) : (
-                <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               )}
               <span>{status?.progress_message || `${syncModeLabel}...`}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {progressTotal > 0 && (
-                <span className={`font-mono tabular-nums ${isPaused ? 'text-amber-800' : 'text-indigo-700'}`}>
+                <span className={`font-mono tabular-nums ${isPaused ? 'text-amber-800' : 'ks-accent-text'}`}>
                   {progressDone.toLocaleString('id-ID')} / {progressTotal.toLocaleString('id-ID')} ({progressPct}%)
                 </span>
               )}

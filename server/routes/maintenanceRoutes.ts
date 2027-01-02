@@ -589,7 +589,13 @@ const legacyDumpParseSchema = z.object({ content: z.string().min(10) });
 router.post('/api/legacy/upload-dump', requireAuth, requireRoles('superadmin'), (req, res) => {
   cleanupExpiredTempDumps();
   const rawName = String(req.headers['x-file-name'] || 'dump.sql');
-  const safeName = path.basename(decodeURIComponent(rawName)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'dump.sql';
+  let decodedName = rawName;
+  try {
+    decodedName = decodeURIComponent(rawName);
+  } catch {
+    decodedName = 'dump.sql';
+  }
+  const safeName = path.basename(decodedName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'dump.sql';
   const ext = path.extname(safeName).toLowerCase();
   if (ext && ext !== '.sql' && ext !== '.json' && ext !== '.txt') {
     res.status(400).json({ error: 'Format file harus .sql atau .json.' });

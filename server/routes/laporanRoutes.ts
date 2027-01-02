@@ -580,8 +580,11 @@ router.get('/api/laporan/export/xlsx', requireAuth, requireRoles('superadmin', '
   try {
     const db = getDb();
     const today = getServerTodayYmd();
-    const start = String(req.query.start || today);
-    const end = String(req.query.end || start);
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const rawStart = String(req.query.start || '');
+    const rawEnd = String(req.query.end || '');
+    const start = datePattern.test(rawStart) ? rawStart : today;
+    const end = datePattern.test(rawEnd) ? rawEnd : start;
     const pays = enrichPembayaran(listPembayaran({ start, end, orderBy: 'asc' }));
     const data: Row[] = [
       xlsHeader(['Tanggal', 'No Kwitansi', 'NIS', 'Nama Siswa', 'Kelas', 'Pos Bayar', 'Bulan', 'Nominal', 'Keterangan', 'Petugas']),

@@ -20,6 +20,10 @@ export interface SidebarThemeOption {
   gradient: string;
   swatch: string;
   iconAccent: string;
+  /** WCAG-safe accent color for text & icons on light neutral surfaces */
+  textAccent?: string;
+  /** WCAG-safe accent color for text & icons on dark neutral surfaces */
+  textAccentDark?: string;
   /** True for bright/light sidebar backgrounds that use dark ink for contrast */
   isLight?: boolean;
   /** Background color for active nav pill (defaults to white on vivid sidebars) */
@@ -34,73 +38,91 @@ export const SIDEBAR_THEMES: SidebarThemeOption[] = [
   {
     id: 'ocean',
     label: 'Biru Royal',
-    gradient: 'linear-gradient(170deg, #1d4ed8 0%, #2563eb 52%, #0284c7 100%)',
-    swatch: 'linear-gradient(135deg, #2563eb 0%, #06b6d4 100%)',
+    gradient: 'linear-gradient(170deg, #1e3a8a 0%, #1d4ed8 56%, #0369a1 100%)',
+    swatch: 'linear-gradient(135deg, #1e40af 0%, #0284c7 100%)',
     iconAccent: '#1d4ed8',
+    textAccent: '#1d4ed8',
+    textAccentDark: '#93c5fd',
     softAccent: '#bae6fd',
   },
   {
     id: 'sky',
-    label: 'Biru Langit',
-    gradient: 'linear-gradient(170deg, #0369a1 0%, #0284c7 52%, #0891b2 100%)',
-    swatch: 'linear-gradient(135deg, #0ea5e9 0%, #22d3ee 100%)',
-    iconAccent: '#0284c7',
+    label: 'Biru Laut',
+    gradient: 'linear-gradient(170deg, #0c4a6e 0%, #0369a1 56%, #0f766e 100%)',
+    swatch: 'linear-gradient(135deg, #0284c7 0%, #0d9488 100%)',
+    iconAccent: '#0369a1',
+    textAccent: '#0369a1',
+    textAccentDark: '#7dd3fc',
     softAccent: '#cffafe',
   },
   {
     id: 'emerald',
     label: 'Hijau Zamrud',
-    gradient: 'linear-gradient(170deg, #047857 0%, #059669 52%, #0d9488 100%)',
-    swatch: 'linear-gradient(135deg, #10b981 0%, #14b8a6 100%)',
-    iconAccent: '#059669',
+    gradient: 'linear-gradient(170deg, #065f46 0%, #047857 56%, #0f766e 100%)',
+    swatch: 'linear-gradient(135deg, #059669 0%, #0d9488 100%)',
+    iconAccent: '#047857',
+    textAccent: '#047857',
+    textAccentDark: '#6ee7b7',
     softAccent: '#a7f3d0',
   },
   {
     id: 'leaf',
-    label: 'Hijau Daun',
-    gradient: 'linear-gradient(170deg, #15803d 0%, #16a34a 52%, #4d7c0f 100%)',
-    swatch: 'linear-gradient(135deg, #16a34a 0%, #84cc16 100%)',
+    label: 'Hijau Botani',
+    gradient: 'linear-gradient(170deg, #14532d 0%, #15803d 56%, #3f6212 100%)',
+    swatch: 'linear-gradient(135deg, #15803d 0%, #65a30d 100%)',
     iconAccent: '#15803d',
+    textAccent: '#15803d',
+    textAccentDark: '#86efac',
     softAccent: '#d9f99d',
   },
   {
     id: 'violet',
-    label: 'Ungu Cerah',
-    gradient: 'linear-gradient(170deg, #6d28d9 0%, #7c3aed 52%, #9333ea 100%)',
-    swatch: 'linear-gradient(135deg, #7c3aed 0%, #a855f7 100%)',
-    iconAccent: '#7c3aed',
+    label: 'Ungu Elegan',
+    gradient: 'linear-gradient(170deg, #4c1d95 0%, #6d28d9 58%, #7e22ce 100%)',
+    swatch: 'linear-gradient(135deg, #6d28d9 0%, #9333ea 100%)',
+    iconAccent: '#6d28d9',
+    textAccent: '#6d28d9',
+    textAccentDark: '#c4b5fd',
     softAccent: '#e9d5ff',
   },
   {
     id: 'magenta',
-    label: 'Merah Fusia',
-    gradient: 'linear-gradient(170deg, #be185d 0%, #db2777 52%, #e11d48 100%)',
-    swatch: 'linear-gradient(135deg, #ec4899 0%, #f43f5e 100%)',
-    iconAccent: '#db2777',
+    label: 'Merah Berry',
+    gradient: 'linear-gradient(170deg, #831843 0%, #9d174d 56%, #be123c 100%)',
+    swatch: 'linear-gradient(135deg, #be185d 0%, #e11d48 100%)',
+    iconAccent: '#be185d',
+    textAccent: '#be185d',
+    textAccentDark: '#f9a8d4',
     softAccent: '#fbcfe8',
   },
   {
     id: 'crimson',
-    label: 'Merah Terang',
-    gradient: 'linear-gradient(170deg, #b91c1c 0%, #dc2626 52%, #ea580c 100%)',
-    swatch: 'linear-gradient(135deg, #dc2626 0%, #f97316 100%)',
-    iconAccent: '#dc2626',
+    label: 'Merah Marun',
+    gradient: 'linear-gradient(170deg, #7f1d1d 0%, #991b1b 56%, #b45309 100%)',
+    swatch: 'linear-gradient(135deg, #b91c1c 0%, #d97706 100%)',
+    iconAccent: '#b91c1c',
+    textAccent: '#b91c1c',
+    textAccentDark: '#fca5a5',
     softAccent: '#fecaca',
   },
   {
     id: 'orange',
-    label: 'Oranye Senja',
-    gradient: 'linear-gradient(170deg, #c2410c 0%, #ea580c 52%, #d97706 100%)',
-    swatch: 'linear-gradient(135deg, #ea580c 0%, #fbbf24 100%)',
+    label: 'Oranye Terakota',
+    gradient: 'linear-gradient(170deg, #7c2d12 0%, #c2410c 56%, #b45309 100%)',
+    swatch: 'linear-gradient(135deg, #c2410c 0%, #d97706 100%)',
     iconAccent: '#c2410c',
+    textAccent: '#c2410c',
+    textAccentDark: '#fdba74',
     softAccent: '#fed7aa',
   },
   {
     id: 'gold',
     label: 'Kuning Emas',
-    gradient: 'linear-gradient(170deg, #fef08a 0%, #facc15 52%, #f59e0b 100%)',
-    swatch: 'linear-gradient(135deg, #fde047 0%, #f59e0b 100%)',
-    iconAccent: '#facc15',
+    gradient: 'linear-gradient(170deg, #fef3c7 0%, #fde047 52%, #f59e0b 100%)',
+    swatch: 'linear-gradient(135deg, #fde047 0%, #d97706 100%)',
+    iconAccent: '#b45309',
+    textAccent: '#b45309',
+    textAccentDark: '#fcd34d',
     isLight: true,
     activeBg: '#1c1917',
     activeText: '#ffffff',
@@ -109,13 +131,15 @@ export const SIDEBAR_THEMES: SidebarThemeOption[] = [
   {
     id: 'light',
     label: 'Putih Bersih',
-    gradient: 'linear-gradient(175deg, #ffffff 0%, #f8fafc 55%, #e2e8f0 100%)',
+    gradient: 'linear-gradient(175deg, #ffffff 0%, #f8fafc 60%, #edf1f5 100%)',
     swatch: 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%)',
-    iconAccent: '#ffffff',
+    iconAccent: '#1e3a8a',
+    textAccent: '#1e3a8a',
+    textAccentDark: '#93c5fd',
     isLight: true,
-    activeBg: '#1d4ed8',
+    activeBg: '#1e3a8a',
     activeText: '#ffffff',
-    softAccent: '#1d4ed8',
+    softAccent: '#1e3a8a',
   },
 ];
 
@@ -151,23 +175,35 @@ export function applySidebarTheme(id: SidebarThemeId): SidebarThemeOption {
   const primaryBg = isGold
     ? 'linear-gradient(135deg, #facc15 0%, #f59e0b 100%)'
     : isLight
-      ? 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%)'
+      ? 'linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 100%)'
       : option.gradient;
-  const primarySolid = isGold ? '#f59e0b' : isLight ? '#1d4ed8' : option.iconAccent;
+  const primarySolid = isGold ? '#f59e0b' : isLight ? '#1e3a8a' : option.iconAccent;
   const primaryFg = isGold ? '#1c1917' : '#ffffff';
+  const accentTextLight = option.textAccent || primarySolid;
+  const accentTextDark = option.textAccentDark || '#93c5fd';
 
   root.dataset.sidebarTheme = option.id;
   root.style.setProperty('--ks-sidebar-bg', option.gradient);
   root.style.setProperty('--ks-sidebar-fg', isLight ? '#0f172a' : '#ffffff');
-  root.style.setProperty('--ks-sidebar-fg-muted', isLight ? '#334155' : 'rgba(255, 255, 255, 0.85)');
-  root.style.setProperty('--ks-sidebar-border', isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.18)');
-  root.style.setProperty('--ks-sidebar-control-bg', isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.14)');
-  root.style.setProperty('--ks-sidebar-control-hover', isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.26)');
-  root.style.setProperty('--ks-sidebar-icon-bg', isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.20)');
+  root.style.setProperty('--ks-sidebar-fg-muted', isLight ? '#475569' : 'rgba(255, 255, 255, 0.82)');
+  root.style.setProperty('--ks-sidebar-border', isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.16)');
+  root.style.setProperty('--ks-sidebar-control-bg', isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(255, 255, 255, 0.12)');
+  root.style.setProperty('--ks-sidebar-control-hover', isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.22)');
+  root.style.setProperty('--ks-sidebar-icon-bg', isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.18)');
   root.style.setProperty('--ks-sidebar-icon-fg', isLight ? '#0f172a' : '#ffffff');
   root.style.setProperty('--ks-primary-bg', primaryBg);
   root.style.setProperty('--ks-primary-solid', primarySolid);
   root.style.setProperty('--ks-primary-fg', primaryFg);
+  root.style.setProperty('--ks-accent', primarySolid);
+  root.style.setProperty('--ks-accent-text-light', accentTextLight);
+  root.style.setProperty('--ks-accent-text-dark', accentTextDark);
+  root.style.setProperty('--ks-kpi-theme-muted', isGold ? 'rgba(28, 25, 23, 0.78)' : 'rgba(255, 255, 255, 0.86)');
+  root.style.setProperty('--ks-kpi-theme-icon-bg', isGold ? 'rgba(28, 25, 23, 0.12)' : 'rgba(255, 255, 255, 0.2)');
+  root.style.setProperty('--ks-kpi-theme-icon-fg', isGold ? '#1c1917' : '#ffffff');
+  root.style.setProperty('--ks-kpi-theme-border', isGold ? 'rgba(180, 83, 9, 0.35)' : 'rgba(255, 255, 255, 0.18)');
+  root.style.setProperty('--ks-kpi-theme-divider', isGold ? 'rgba(28, 25, 23, 0.35)' : 'rgba(255, 255, 255, 0.45)');
+  root.style.setProperty('--ks-kpi-theme-pos', isGold ? '#065f46' : '#ffffff');
+  root.style.setProperty('--ks-kpi-theme-neg', isGold ? '#9f1239' : '#ffffff');
   return option;
 }
 

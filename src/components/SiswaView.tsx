@@ -762,23 +762,23 @@ export function SiswaView({
           <button
             type="button"
             onClick={() => setTemplateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 whitespace-nowrap shrink-0"
+            className="ks-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
           >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <FileSpreadsheet className="ks-accent-text h-3.5 w-3.5" />
             Template Excel
           </button>
           <button
             type="button"
             onClick={() => void apiDownload('/api/siswa/export/xlsx', 'data-siswa-kassekolah.xlsx')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+            className="ks-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download className="h-3.5 w-3.5 text-emerald-600" />
             Ekspor Excel
           </button>
           {canEdit && (
             <>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0">
-                <Upload className="h-3.5 w-3.5" />
+              <label className="ks-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0">
+                <Upload className="h-3.5 w-3.5 text-slate-600" />
                 Impor Excel Siswa
                 <input
                   type="file"
@@ -787,8 +787,8 @@ export function SiswaView({
                   className="hidden"
                 />
               </label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-700 whitespace-nowrap shrink-0">
-                <Upload className="h-3.5 w-3.5" />
+              <label className="ks-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0">
+                <Upload className="h-3.5 w-3.5 text-slate-600" />
                 Impor Excel Kelas
                 <input
                   type="file"

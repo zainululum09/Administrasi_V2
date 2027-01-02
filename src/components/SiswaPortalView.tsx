@@ -106,7 +106,7 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pager.paginatedItems.map((p) => (
-                <tr key={p.id} className="hover:bg-indigo-50/30">
+                <tr key={p.id} className="hover:bg-slate-50/80">
                   <td className="px-4 py-2.5 tabular-nums">{formatTanggal(p.tanggal)}</td>
                   <td className="px-4 py-2.5 font-mono tabular-nums">{p.kode_transaksi}</td>
                   <td className="px-4 py-2.5">
@@ -147,7 +147,7 @@ export function SiswaPortalView({ master, onPrintReceipt }: SiswaPortalViewProps
                           );
                           onPrintReceipt(rec);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-300"
+                        className="ks-btn-secondary inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold"
                       >
                         <Printer className="h-3 w-3" />
                         Detail

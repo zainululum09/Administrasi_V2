@@ -2123,6 +2123,21 @@ function findActiveSppDuplicate(nis, idTahun, idBulan) {
   );
   return row ? mapPembayaran(row) : null;
 }
+function getSppPaidSummaryByMonth(nis, idTahun) {
+  const db = getAppDbHandle();
+  const map = /* @__PURE__ */ new Map();
+  if (!db) return map;
+  for (const r of db.all(
+    `SELECT id_bulan, COALESCE(SUM(nominal), 0) AS total, COUNT(*) AS cnt
+     FROM pembayaran
+     WHERE deleted_at IS NULL AND nis = ? AND id_tahun = ? AND jenis = 'SPP' AND id_bulan IS NOT NULL
+     GROUP BY id_bulan`,
+    [nis, idTahun]
+  )) {
+    map.set(asStr2(r.id_bulan), { total: asNum2(r.total), count: asNum2(r.cnt) });
+  }
+  return map;
+}
 function listPembayaran(opts = {}) {
   const db = getAppDbHandle();
   if (!db) return [];
@@ -2274,11 +2289,12 @@ function getSppMatrixByYear(idTahun) {
   const map = /* @__PURE__ */ new Map();
   if (!db) return map;
   for (const r of db.all(
-    `SELECT nis, id_bulan, nominal FROM pembayaran
-     WHERE deleted_at IS NULL AND id_tahun = ? AND jenis = 'SPP' AND id_bulan IS NOT NULL`,
+    `SELECT nis, id_bulan, COALESCE(SUM(nominal), 0) AS total FROM pembayaran
+     WHERE deleted_at IS NULL AND id_tahun = ? AND jenis = 'SPP' AND id_bulan IS NOT NULL
+     GROUP BY nis, id_bulan`,
     [idTahun]
   )) {
-    map.set(`${asStr2(r.nis)}:${asStr2(r.id_bulan)}`, asNum2(r.nominal));
+    map.set(`${asStr2(r.nis)}:${asStr2(r.id_bulan)}`, asNum2(r.total));
   }
   return map;
 }
@@ -3980,7 +3996,7 @@ function setSessionCookie(req, res, token) {
     `Max-Age=${maxAgeSec}`,
     "HttpOnly",
     secure ? "SameSite=None" : "SameSite=Lax",
-    ...secure ? ["Secure"] : []
+    ...secure ? ["Secure", "Partitioned"] : []
   ];
   res.setHeader("Set-Cookie", attrs.join("; "));
 }
@@ -3992,18 +4008,36 @@ function clearSessionCookie(req, res) {
     "Max-Age=0",
     "HttpOnly",
     secure ? "SameSite=None" : "SameSite=Lax",
-    ...secure ? ["Secure"] : []
+    ...secure ? ["Secure", "Partitioned"] : []
   ];
   res.setHeader("Set-Cookie", attrs.join("; "));
 }
 function extractRequestToken(req) {
   return parseBearerToken(req.headers.authorization) || parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
 }
+var STATE_CHANGING_METHODS = /* @__PURE__ */ new Set(["POST", "PUT", "PATCH", "DELETE"]);
+function isSameOriginHeader(req) {
+  const originHeader = req.headers.origin;
+  if (!originHeader || typeof originHeader !== "string") return true;
+  const expectedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+  if (!expectedHost) return true;
+  try {
+    const parsedOrigin = new URL(originHeader);
+    return parsedOrigin.host.toLowerCase() === expectedHost;
+  } catch {
+    return false;
+  }
+}
 function requireAuth(req, res, next) {
-  const token = extractRequestToken(req);
+  const bearerToken = parseBearerToken(req.headers.authorization);
+  const token = bearerToken || parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
   const sess = getSession(token);
   if (!sess) {
     res.status(401).json({ error: "Sesi tidak valid atau telah berakhir. Silakan masuk kembali." });
+    return;
+  }
+  if (!bearerToken && STATE_CHANGING_METHODS.has(req.method.toUpperCase()) && !isSameOriginHeader(req)) {
+    res.status(403).json({ error: "Permintaan lintas origin ditolak." });
     return;
   }
   req.auth = sess;
@@ -5000,21 +5034,62 @@ function buildReceiptFromRows(rows, kodeOverride) {
   const jenisMap = new Map(db.jenis_bayar.map((j) => [j.id, j.nama]));
   const bulanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.nama]));
   const bulanUrutanMap = new Map(db.bulan_akademik.map((b) => [b.id, b.urutan]));
-  const items = rows.map((r) => ({
+  const tahunMap = new Map(db.tahun_ajaran.map((t) => [t.id, t.label]));
+  const getTaLabel = (idTahun) => tahunMap.get(idTahun) || idTahun;
+  const getItemSemester = (r) => {
+    if (r.id_bulan) {
+      const urutan = bulanUrutanMap.get(r.id_bulan);
+      if (urutan !== void 0) return urutan <= 6 ? "Ganjil" : "Genap";
+    }
+    const monthPart = Number(String(r.tanggal || "").slice(5, 7));
+    if (Number.isFinite(monthPart) && monthPart >= 1 && monthPart <= 12) {
+      return monthPart >= 7 ? "Ganjil" : "Genap";
+    }
+    return "Ganjil";
+  };
+  const sortedRows = [...rows].sort((a, b) => {
+    const taCmp = getTaLabel(a.id_tahun).localeCompare(getTaLabel(b.id_tahun), "id", { numeric: true });
+    if (taCmp !== 0) return taCmp;
+    const aIsSpp = a.jenis === "SPP" && Boolean(a.id_bulan);
+    const bIsSpp = b.jenis === "SPP" && Boolean(b.id_bulan);
+    if (aIsSpp && bIsSpp) {
+      const aOrd = bulanUrutanMap.get(a.id_bulan) ?? 999;
+      const bOrd = bulanUrutanMap.get(b.id_bulan) ?? 999;
+      if (aOrd !== bOrd) return aOrd - bOrd;
+      const aIsPartial = /bayar sebagian|sebagian|cicil/i.test(a.keterangan || "");
+      const bIsPartial = /bayar sebagian|sebagian|cicil/i.test(b.keterangan || "");
+      if (aIsPartial !== bIsPartial) return aIsPartial ? -1 : 1;
+      const updCmp2 = (a.updated_at || "").localeCompare(b.updated_at || "");
+      if (updCmp2 !== 0) return updCmp2;
+      return a.id.localeCompare(b.id);
+    }
+    if (aIsSpp !== bIsSpp) return aIsSpp ? -1 : 1;
+    const updCmp = (a.updated_at || "").localeCompare(b.updated_at || "");
+    if (updCmp !== 0) return updCmp;
+    return a.id.localeCompare(b.id);
+  });
+  const items = sortedRows.map((r) => ({
     label: r.jenis === "SPP" && r.id_bulan ? `SPP ${bulanMap.get(r.id_bulan) || r.id_bulan}` : jenisMap.get(r.jenis) || r.jenis,
     keterangan: r.keterangan || "",
-    nominal: r.nominal
+    nominal: r.nominal,
+    is_spp: r.jenis === "SPP" && Boolean(r.id_bulan),
+    tahun_ajaran: getTaLabel(r.id_tahun),
+    semester: getItemSemester(r)
   }));
+  const primaryTaId = sortedRows[0]?.id_tahun || first.id_tahun;
+  const primaryTahun = db.tahun_ajaran.find((t) => t.id === primaryTaId) || tahun;
+  const latestRow = rows[rows.length - 1] || first;
+  const latestJenjang = db.jenjang.find((j) => j.id === latestRow.id_jenjang) || jenjang;
   return {
-    kode_transaksi: formatReceiptCode(kodeOverride || first.kode_transaksi, first.tanggal),
-    tanggal: first.tanggal,
+    kode_transaksi: formatReceiptCode(kodeOverride || latestRow.kode_transaksi, latestRow.tanggal),
+    tanggal: latestRow.tanggal,
     kasir: user?.nama_lengkap || "Petugas",
     nis: first.nis,
     nama_siswa: siswa?.nama || first.nis,
-    jenjang: jenjang?.nama || first.id_jenjang,
-    kelas: first.ket_kelas || siswa?.kelas || "-",
-    semester: deriveSemester(rows, bulanUrutanMap),
-    tahun_ajaran: tahun?.label || first.id_tahun,
+    jenjang: latestJenjang?.nama || latestRow.id_jenjang,
+    kelas: latestRow.ket_kelas || siswa?.kelas || "-",
+    semester: deriveSemester(sortedRows, bulanUrutanMap),
+    tahun_ajaran: primaryTahun?.label || primaryTaId,
     items,
     total: items.reduce((sum, i) => sum + i.nominal, 0)
   };
@@ -5026,6 +5101,35 @@ function buildReceiptFromCode(kodeTransaksi) {
 
 // server/routes/siswaRoutes.ts
 var router4 = Router4();
+function ensureKelasInMaster(db, namaKelas, idJenjang, options) {
+  const namaClean = namaKelas.trim();
+  if (!namaClean) return null;
+  if (!Array.isArray(db.kelas)) db.kelas = [];
+  const existing = db.kelas.find(
+    (k) => k.nama.trim().toLowerCase() === namaClean.toLowerCase()
+  );
+  if (existing) {
+    return { created: false, kelas: existing };
+  }
+  let id = buildKelasId(namaClean);
+  if (db.kelas.some((k) => k.id === id)) {
+    let seq = 2;
+    const base = id.slice(0, 16);
+    while (db.kelas.some((k) => k.id === `${base}-${seq}`)) seq++;
+    id = `${base}-${seq}`;
+  }
+  const rec = {
+    id,
+    nama: namaClean,
+    id_jenjang: idJenjang.trim().toUpperCase(),
+    is_active: true
+  };
+  db.kelas.push(rec);
+  if (options?.enqueue !== false) {
+    enqueueSync("kelas", rec.id, "upsert", rec);
+  }
+  return { created: true, kelas: rec };
+}
 var siswaSchema = z4.object({
   nis: z4.string().min(2).max(30),
   nama: z4.string().min(2).max(100),
@@ -5483,7 +5587,23 @@ router4.get("/api/siswa/:nis", requireAuth, (req, res) => {
   }
   const tahun = String(req.query.tahun || db.tahun_ajaran.find((t) => t.is_active)?.id || "TH2627");
   const payments = enrichPembayaran(listPembayaran({ nis, orderBy: "desc" }));
-  const sppPaidMonths = payments.filter((p) => p.jenis === "SPP" && p.id_tahun === tahun && p.id_bulan).map((p) => p.id_bulan);
+  const sppPaidTotals = {};
+  for (const p of payments) {
+    if (p.jenis === "SPP" && p.id_tahun === tahun && p.id_bulan) {
+      sppPaidTotals[p.id_bulan] = (sppPaidTotals[p.id_bulan] || 0) + (Number(p.nominal) || 0);
+    }
+  }
+  const sppTarget = Math.max(0, Number(siswa.spp_nominal) || 0);
+  const sppPaidMonths = [];
+  const sppPartialMonths = [];
+  for (const [bulanId, totalPaid] of Object.entries(sppPaidTotals)) {
+    if (totalPaid <= 0) continue;
+    if (sppTarget > 0 && totalPaid < sppTarget) {
+      sppPartialMonths.push(bulanId);
+    } else {
+      sppPaidMonths.push(bulanId);
+    }
+  }
   const tahunMap = new Map(db.tahun_ajaran.map((t) => [t.id, t.label]));
   const kelasHistory = db.kelas_siswa.filter((k) => !k.deleted_at && k.nis === nis).sort((a, b) => {
     const taCmp = b.id_tahun.localeCompare(a.id_tahun, "id", { numeric: true });
@@ -5502,7 +5622,9 @@ router4.get("/api/siswa/:nis", requireAuth, (req, res) => {
   res.json({
     siswa,
     tahun_ajaran: tahun,
-    spp_paid_months: [...new Set(sppPaidMonths)],
+    spp_paid_months: sppPaidMonths,
+    spp_partial_months: sppPartialMonths,
+    spp_paid_totals: sppPaidTotals,
     kelas_history: kelasHistory,
     payments
   });
@@ -5520,13 +5642,17 @@ router4.post("/api/siswa", requireAuth, requireRoles("superadmin", "admin", "ttu
     res.status(409).json({ error: `NIS ${nis} sudah terdaftar.` });
     return;
   }
+  const rawKelas = parsed.data.kelas.trim();
+  const idJenjang = parsed.data.id_jenjang.trim();
+  const ensuredKelas = rawKelas ? ensureKelasInMaster(db, rawKelas, idJenjang) : null;
+  const finalKelas = ensuredKelas ? ensuredKelas.kelas.nama : rawKelas;
   const ts = (/* @__PURE__ */ new Date()).toISOString();
   const today = ts.slice(0, 10);
   const rec = {
     nis,
     nama: parsed.data.nama.trim(),
-    id_jenjang: parsed.data.id_jenjang.trim(),
-    kelas: parsed.data.kelas.trim(),
+    id_jenjang: idJenjang,
+    kelas: finalKelas,
     spp_nominal: parsed.data.spp_nominal,
     angkatan: parsed.data.angkatan,
     ttl: parsed.data.ttl?.trim() || "",
@@ -5538,27 +5664,39 @@ router4.post("/api/siswa", requireAuth, requireRoles("superadmin", "admin", "ttu
   db.siswa.push(rec);
   enqueueSync("siswa", rec.nis, "upsert", rec);
   if (rec.kelas) {
-    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || "TH2627";
-    const ks = {
-      id: crypto4.randomUUID(),
-      nis: rec.nis,
-      id_tahun: activeTa,
-      nama_kelas: rec.kelas,
-      tgl_upload: today,
-      updated_at: ts,
-      deleted_at: null
-    };
-    db.kelas_siswa.push(ks);
-    enqueueSync("kelas_siswa", ks.id, "upsert", ks);
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || "TH2627";
+    const existingKs = db.kelas_siswa.find(
+      (k) => !k.deleted_at && k.nis === rec.nis && k.id_tahun === activeTa
+    );
+    if (existingKs) {
+      if (existingKs.nama_kelas !== rec.kelas) {
+        existingKs.nama_kelas = rec.kelas;
+        existingKs.tgl_upload = today;
+        existingKs.updated_at = ts;
+        enqueueSync("kelas_siswa", existingKs.id, "upsert", existingKs);
+      }
+    } else {
+      const ks = {
+        id: crypto4.randomUUID(),
+        nis: rec.nis,
+        id_tahun: activeTa,
+        nama_kelas: rec.kelas,
+        tgl_upload: today,
+        updated_at: ts,
+        deleted_at: null
+      };
+      db.kelas_siswa.push(ks);
+      enqueueSync("kelas_siswa", ks.id, "upsert", ks);
+    }
   }
   writeAudit(
     req.auth,
     "CREATE",
     "siswa",
-    `Menambahkan siswa ${rec.nis} - ${rec.nama}${rec.kelas ? ` (${rec.kelas})` : " (belum ada kelas)"}.`
+    `Menambahkan siswa ${rec.nis} - ${rec.nama}${rec.kelas ? ` (${rec.kelas})` : " (belum ada kelas)"}${ensuredKelas?.created ? ` \xB7 master kelas "${ensuredKelas.kelas.nama}" dibuat otomatis` : ""}.`
   );
   saveDb();
-  res.status(201).json(rec);
+  res.status(201).json({ ...rec, kelas_created: Boolean(ensuredKelas?.created) });
 });
 router4.put("/api/siswa/:nis", requireAuth, requireRoles("superadmin", "admin", "ttusaha"), (req, res) => {
   const nis = req.params.nis.trim();
@@ -5574,12 +5712,15 @@ router4.put("/api/siswa/:nis", requireAuth, requireRoles("superadmin", "admin", 
     return;
   }
   const prevKelas = rec.kelas;
-  const nextKelas = parsed.data.kelas.trim();
+  const rawNextKelas = parsed.data.kelas.trim();
+  const nextJenjang = parsed.data.id_jenjang.trim();
+  const ensuredKelas = rawNextKelas ? ensureKelasInMaster(db, rawNextKelas, nextJenjang) : null;
+  const nextKelas = ensuredKelas ? ensuredKelas.kelas.nama : rawNextKelas;
   const ts = (/* @__PURE__ */ new Date()).toISOString();
   const today = ts.slice(0, 10);
   Object.assign(rec, {
     nama: parsed.data.nama.trim(),
-    id_jenjang: parsed.data.id_jenjang.trim(),
+    id_jenjang: nextJenjang,
     kelas: nextKelas,
     spp_nominal: parsed.data.spp_nominal,
     angkatan: parsed.data.angkatan,
@@ -5589,7 +5730,7 @@ router4.put("/api/siswa/:nis", requireAuth, requireRoles("superadmin", "admin", 
   });
   enqueueSync("siswa", rec.nis, "upsert", rec);
   if (nextKelas) {
-    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || "TH2627";
+    const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || db.tahun_ajaran[0]?.id || "TH2627";
     const existingKs = db.kelas_siswa.find(
       (k) => !k.deleted_at && k.nis === rec.nis && k.id_tahun === activeTa
     );
@@ -5614,9 +5755,14 @@ router4.put("/api/siswa/:nis", requireAuth, requireRoles("superadmin", "admin", 
       enqueueSync("kelas_siswa", ks.id, "upsert", ks);
     }
   }
-  writeAudit(req.auth, "UPDATE", "siswa", `Memperbarui siswa ${rec.nis} - ${rec.nama}.`);
+  writeAudit(
+    req.auth,
+    "UPDATE",
+    "siswa",
+    `Memperbarui siswa ${rec.nis} - ${rec.nama}${ensuredKelas?.created ? ` \xB7 master kelas "${ensuredKelas.kelas.nama}" dibuat otomatis` : ""}.`
+  );
   saveDb();
-  res.json(rec);
+  res.json({ ...rec, kelas_created: Boolean(ensuredKelas?.created) });
 });
 router4.delete("/api/siswa/:nis", requireAuth, requireRoles("superadmin", "admin", "ttusaha"), (req, res) => {
   const nis = req.params.nis.trim();
@@ -5839,7 +5985,17 @@ router4.post("/api/siswa/import", requireAuth, requireRoles("superadmin", "admin
   for (const row of parsed.data.rows) {
     let nis = row.nis.trim();
     const idJenjang = row.id_jenjang.trim();
-    const kelas = row.kelas.trim();
+    const rawKelas = row.kelas.trim();
+    const ensuredKelas = rawKelas ? ensureKelasInMaster(db, rawKelas, idJenjang, { enqueue: false }) : null;
+    if (ensuredKelas?.created) {
+      pendingSyncEntries.push({
+        entityType: "kelas",
+        entityId: ensuredKelas.kelas.id,
+        operation: "upsert",
+        payload: ensuredKelas.kelas
+      });
+    }
+    const kelas = ensuredKelas ? ensuredKelas.kelas.nama : rawKelas;
     if (!nis) {
       const gen = nisTracker.nextFor(idJenjang, kelas);
       if (!gen.nis) {
@@ -6064,22 +6220,50 @@ router5.post("/api/pembayaran", requireAuth, requireRoles("superadmin", "admin",
     res.status(404).json({ error: "Siswa tidak ditemukan." });
     return;
   }
+  if (!db.tahun_ajaran.some((t) => t.id === parsed.data.id_tahun)) {
+    res.status(400).json({ error: "Tahun ajaran tidak valid." });
+    return;
+  }
   const seenBulan = /* @__PURE__ */ new Set();
   const normalizedItems = parsed.data.items.map((item) => {
     const normalizedJenis = item.jenis.trim().toUpperCase() === "SP" ? "SPP" : item.jenis.trim().toUpperCase();
-    const idBulan = normalizedJenis === "SPP" ? item.id_bulan || null : null;
+    const rawBulan = typeof item.id_bulan === "string" ? item.id_bulan.trim() : "";
+    const idBulan = normalizedJenis === "SPP" ? rawBulan || null : null;
     return { item, normalizedJenis, idBulan };
   });
-  for (const { normalizedJenis, idBulan } of normalizedItems) {
-    if (normalizedJenis === "SPP" && idBulan) {
-      const bName = db.bulan_akademik.find((b) => b.id === idBulan)?.nama || idBulan;
+  const sppSummary = getSppPaidSummaryByMonth(siswa.nis, parsed.data.id_tahun);
+  const sppTarget = Math.max(0, Number(siswa.spp_nominal) || 0);
+  for (const { item, normalizedJenis, idBulan } of normalizedItems) {
+    if (normalizedJenis === "SPP") {
+      if (!idBulan) {
+        res.status(400).json({ error: "Bulan pembayaran SPP wajib dipilih." });
+        return;
+      }
+      const bulanRow = db.bulan_akademik.find((b) => b.id === idBulan);
+      if (!bulanRow) {
+        res.status(400).json({ error: `Bulan akademik SPP (${idBulan}) tidak valid.` });
+        return;
+      }
+      const bName = bulanRow.nama;
       if (seenBulan.has(idBulan)) {
         res.status(409).json({ error: `SPP bulan ${bName} tercatat lebih dari sekali dalam transaksi ini.` });
         return;
       }
       seenBulan.add(idBulan);
-      const duplicate = findActiveSppDuplicate(siswa.nis, parsed.data.id_tahun, idBulan);
-      if (duplicate) {
+      const prev = sppSummary.get(idBulan) || { total: 0, count: 0 };
+      if (sppTarget > 0) {
+        if (prev.total >= sppTarget) {
+          res.status(409).json({ error: `SPP bulan ${bName} untuk tahun ajaran ini sudah lunas.` });
+          return;
+        }
+        const sisa = sppTarget - prev.total;
+        if (item.nominal > sisa) {
+          res.status(409).json({
+            error: `Nominal SPP bulan ${bName} melebihi sisa tagihan (Rp ${sisa.toLocaleString("id-ID")}).`
+          });
+          return;
+        }
+      } else if (prev.count > 0) {
         res.status(409).json({ error: `SPP bulan ${bName} untuk tahun ajaran ini sudah dibayar.` });
         return;
       }
@@ -6087,23 +6271,42 @@ router5.post("/api/pembayaran", requireAuth, requireRoles("superadmin", "admin",
   }
   const ts = (/* @__PURE__ */ new Date()).toISOString();
   const kodeTransaksi = nextReceiptCode(parsed.data.tanggal);
-  const created = normalizedItems.map(({ item, normalizedJenis, idBulan }) => ({
-    id: crypto5.randomUUID(),
-    kode_transaksi: kodeTransaksi,
-    id_bayar: idBulan ? `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}` : `${siswa.nis}-${normalizedJenis}-${Date.now().toString(36).slice(-4)}`,
-    nis: siswa.nis,
-    id_jenjang: siswa.id_jenjang,
-    ket_kelas: siswa.kelas,
-    id_tahun: parsed.data.id_tahun,
-    jenis: normalizedJenis,
-    id_bulan: idBulan,
-    nominal: item.nominal,
-    tanggal: parsed.data.tanggal,
-    keterangan: item.keterangan?.trim() || "",
-    user_id: req.auth.userId,
-    updated_at: ts,
-    deleted_at: null
-  }));
+  const taLabel = db.tahun_ajaran.find((t) => t.id === parsed.data.id_tahun)?.label || parsed.data.id_tahun;
+  const created = normalizedItems.map(({ item, normalizedJenis, idBulan }, idx) => {
+    const prev = idBulan ? sppSummary.get(idBulan) || { total: 0, count: 0 } : null;
+    const isInstallmentFollowUp = Boolean(idBulan && prev && prev.count > 0);
+    const uniqueSuffix = `${idx + 1}-${crypto5.randomBytes(2).toString("hex")}`;
+    const idBayar = idBulan ? isInstallmentFollowUp ? `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}-C${prev.count + 1}-${uniqueSuffix}` : `${siswa.nis}-${idBulan}-${parsed.data.id_tahun}` : `${siswa.nis}-${normalizedJenis}-${Date.now().toString(36).slice(-4)}-${uniqueSuffix}`;
+    let keterangan = item.keterangan?.trim() || "";
+    if (normalizedJenis === "SPP" && idBulan && !keterangan) {
+      const bName = db.bulan_akademik.find((b) => b.id === idBulan)?.nama || idBulan;
+      const prevTotal = prev?.total || 0;
+      if (sppTarget > 0 && prevTotal + item.nominal < sppTarget) {
+        keterangan = `Bayar Sebagian SPP ${bName} (${taLabel}) \xB7 Sisa Rp ${(sppTarget - prevTotal - item.nominal).toLocaleString("id-ID")}`;
+      } else if (prevTotal > 0) {
+        keterangan = `Pelunasan SPP ${bName} (${taLabel})`;
+      } else {
+        keterangan = `SPP ${bName} (${taLabel})`;
+      }
+    }
+    return {
+      id: crypto5.randomUUID(),
+      kode_transaksi: kodeTransaksi,
+      id_bayar: idBayar,
+      nis: siswa.nis,
+      id_jenjang: siswa.id_jenjang,
+      ket_kelas: siswa.kelas,
+      id_tahun: parsed.data.id_tahun,
+      jenis: normalizedJenis,
+      id_bulan: idBulan,
+      nominal: item.nominal,
+      tanggal: parsed.data.tanggal,
+      keterangan,
+      user_id: req.auth.userId,
+      updated_at: ts,
+      deleted_at: null
+    };
+  });
   upsertPembayaranBatch(created);
   for (const pay of created) {
     enqueueSync("pembayaran", pay.id, "upsert", pay);
@@ -6151,7 +6354,14 @@ router5.get("/api/pembayaran/last", requireAuth, requireRoles("superadmin", "adm
       };
       groups.set(p.kode_transaksi, g);
     }
-    const lbl = p.jenis === "SPP" && p.id_bulan ? `SPP ${bulanMap.get(p.id_bulan) || p.id_bulan}` : jenisMap.get(p.jenis) || p.jenis;
+    let lbl = p.jenis === "SPP" && p.id_bulan ? `SPP ${bulanMap.get(p.id_bulan) || p.id_bulan}` : jenisMap.get(p.jenis) || p.jenis;
+    if (p.jenis === "SPP" && p.keterangan) {
+      if (/bayar sebagian|sebagian|cicil/i.test(p.keterangan)) {
+        lbl += " (Bayar Sebagian)";
+      } else if (/pelunasan/i.test(p.keterangan)) {
+        lbl += " (Pelunasan)";
+      }
+    }
     g.labels.push(lbl);
     g.item_count += 1;
     g.total += p.nominal;
@@ -6449,17 +6659,47 @@ router6.get("/api/laporan/spp", requireAuth, requireRoles("superadmin", "admin",
   if (mode === "nis") {
     const nis = String(req.query.nis || "").trim();
     const siswa = db.siswa.find((s) => s.nis === nis && !s.deleted_at) || null;
-    const pays = siswa ? listPembayaran({ nis, idTahun: tahun, jenis: "SPP" }) : [];
-    const byBulan = new Map(pays.map((p) => [p.id_bulan, p]));
+    const pays = siswa ? listPembayaran({ nis, idTahun: tahun, jenis: "SPP", orderBy: "asc" }) : [];
+    const byBulan = /* @__PURE__ */ new Map();
+    for (const p of pays) {
+      if (!p.id_bulan) continue;
+      const list = byBulan.get(p.id_bulan);
+      if (list) list.push(p);
+      else byBulan.set(p.id_bulan, [p]);
+    }
+    const tarif = Math.max(0, Number(siswa?.spp_nominal) || 0);
     const rows2 = db.bulan_akademik.map((b) => {
-      const p = byBulan.get(b.id);
+      const items = byBulan.get(b.id) || [];
+      const totalPaid = items.reduce((s, p) => s + p.nominal, 0);
+      const isLunas = totalPaid > 0 && (tarif === 0 || totalPaid >= tarif);
+      const isCicil = totalPaid > 0 && tarif > 0 && totalPaid < tarif;
+      const status = isLunas ? "lunas" : isCicil ? "cicil" : "belum";
+      const sisa = isCicil ? tarif - totalPaid : 0;
+      const uniqueKelas = [...new Set(items.map((p) => p.ket_kelas).filter(Boolean))];
+      const uniqueKodes = [...new Set(items.map((p) => p.kode_transaksi).filter(Boolean))];
+      const uniqueDates = [...new Set(items.map((p) => p.tanggal).filter(Boolean))];
       return {
         id_bulan: b.id,
         bulan: b.nama,
-        lunas: Boolean(p),
-        tanggal: p?.tanggal || null,
-        kode_transaksi: p?.kode_transaksi || null,
-        nominal: p?.nominal || 0
+        lunas: isLunas,
+        cicil: isCicil,
+        status,
+        tarif,
+        sisa,
+        cicilan_count: items.length,
+        tanggal: items.length > 0 ? items[items.length - 1].tanggal : null,
+        tanggal_list: uniqueDates,
+        kode_transaksi: uniqueKodes.length > 0 ? uniqueKodes.join(", ") : null,
+        ket_kelas: uniqueKelas.length > 0 ? uniqueKelas.join(", ") : null,
+        nominal: totalPaid,
+        payments: items.map((p) => ({
+          id: p.id,
+          tanggal: p.tanggal,
+          kode_transaksi: p.kode_transaksi,
+          ket_kelas: p.ket_kelas,
+          nominal: p.nominal,
+          keterangan: p.keterangan
+        }))
       };
     });
     res.json({
@@ -6470,7 +6710,8 @@ router6.get("/api/laporan/spp", requireAuth, requireRoles("superadmin", "admin",
       kelas_options: kelasOptions,
       siswa: siswa ? { ...siswa, jenjang_nama: jenjangMap.get(siswa.id_jenjang) || siswa.id_jenjang } : null,
       rows: rows2,
-      total: rows2.reduce((s, r) => s + r.nominal, 0)
+      total: rows2.reduce((s, r) => s + r.nominal, 0),
+      total_sisa_cicilan: rows2.reduce((s, r) => s + r.sisa, 0)
     });
     return;
   }
@@ -6586,12 +6827,18 @@ router6.get("/api/laporan/spp", requireAuth, requireRoles("superadmin", "admin",
     const bulanStatus = {};
     let total = 0;
     let lunasCount = 0;
+    let cicilCount = 0;
+    const tarif = Math.max(0, Number(s.spp_nominal) || 0);
     for (const b of db.bulan_akademik) {
       const val = payIndex.get(`${s.nis}:${b.id}`) || 0;
       bulanStatus[b.id] = val;
       if (val > 0) {
         total += val;
-        lunasCount += 1;
+        if (tarif > 0 && val < tarif) {
+          cicilCount += 1;
+        } else {
+          lunasCount += 1;
+        }
       }
     }
     return {
@@ -6602,6 +6849,7 @@ router6.get("/api/laporan/spp", requireAuth, requireRoles("superadmin", "admin",
       spp_nominal: s.spp_nominal,
       bulan: bulanStatus,
       lunas_count: lunasCount,
+      cicil_count: cicilCount,
       total
     };
   });
@@ -6817,8 +7065,11 @@ router6.get("/api/laporan/export/xlsx", requireAuth, requireRoles("superadmin", 
   try {
     const db = getDb();
     const today = getServerTodayYmd();
-    const start = String(req.query.start || today);
-    const end = String(req.query.end || start);
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const rawStart = String(req.query.start || "");
+    const rawEnd = String(req.query.end || "");
+    const start = datePattern.test(rawStart) ? rawStart : today;
+    const end = datePattern.test(rawEnd) ? rawEnd : start;
     const pays = enrichPembayaran(listPembayaran({ start, end, orderBy: "asc" }));
     const data = [
       xlsHeader(["Tanggal", "No Kwitansi", "NIS", "Nama Siswa", "Kelas", "Pos Bayar", "Bulan", "Nominal", "Keterangan", "Petugas"]),
@@ -9550,7 +9801,13 @@ var legacyDumpParseSchema = z7.object({ content: z7.string().min(10) });
 router8.post("/api/legacy/upload-dump", requireAuth, requireRoles("superadmin"), (req, res) => {
   cleanupExpiredTempDumps();
   const rawName = String(req.headers["x-file-name"] || "dump.sql");
-  const safeName = path5.basename(decodeURIComponent(rawName)).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "dump.sql";
+  let decodedName = rawName;
+  try {
+    decodedName = decodeURIComponent(rawName);
+  } catch {
+    decodedName = "dump.sql";
+  }
+  const safeName = path5.basename(decodedName).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "dump.sql";
   const ext = path5.extname(safeName).toLowerCase();
   if (ext && ext !== ".sql" && ext !== ".json" && ext !== ".txt") {
     res.status(400).json({ error: "Format file harus .sql atau .json." });
