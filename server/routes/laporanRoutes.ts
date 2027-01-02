@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import writeXlsxFile, { type Row } from 'write-excel-file/node';
-import { buildSortedActiveKelasNames } from '../../src/lib/siswaStatus';
+import { buildSortedActiveKelasNames, isAlumniKelas } from '../../src/lib/siswaStatus';
 import type { Pembayaran } from '../../src/types';
 import { getDb } from '../db';
 import { requireAuth, requireRoles } from '../http/auth';
@@ -8,6 +8,20 @@ import { XLSX_MIME, enrichPembayaran, getServerTodayYmd, xlsHeader } from '../ht
 import { getSppMatrixByYear, listKas, listPembayaran } from '../txRepo';
 
 const router = Router();
+
+function cmpNatural(a: string, b: string): number {
+  return String(a || '').localeCompare(String(b || ''), 'id', { numeric: true, sensitivity: 'base' });
+}
+
+function compareByKelasAndNama(
+  a: { kelas: string; nama: string; nis?: string },
+  b: { kelas: string; nama: string; nis?: string }
+): number {
+  const aa = isAlumniKelas(a.kelas);
+  const ab = isAlumniKelas(b.kelas);
+  if (aa !== ab) return aa ? 1 : -1;
+  return cmpNatural(a.kelas, b.kelas) || cmpNatural(a.nama, b.nama) || cmpNatural(a.nis || '', b.nis || '');
+}
 
 function getLatestKelasHistoryByNis(db: ReturnType<typeof getDb>, tahun: string) {
   const latest = new Map<string, (typeof db.kelas_siswa)[number]>();
@@ -21,6 +35,114 @@ function getLatestKelasHistoryByNis(db: ReturnType<typeof getDb>, tahun: string)
     }
   }
   return latest;
+}
+
+function buildKelasRosterForYear(
+  db: ReturnType<typeof getDb>,
+  tahun: string,
+  activeTa: string,
+  kelas: string,
+  historicalPays: Pembayaran[]
+) {
+  const siswaByNis = new Map<string, (typeof db.siswa)[number]>();
+  for (const s of db.siswa) {
+    const prev = siswaByNis.get(s.nis);
+    if (!prev || (prev.deleted_at && !s.deleted_at)) {
+      siswaByNis.set(s.nis, s);
+    }
+  }
+
+  const latestHistoryByNis = getLatestKelasHistoryByNis(db, tahun);
+  let students: Array<{
+    nis: string;
+    nama: string;
+    id_jenjang: string;
+    kelas: string;
+    spp_nominal: number;
+  }> = [];
+
+  if (kelas !== 'ALL') {
+    const memberMap = new Map<string, string>(); // nis -> id_jenjang fallback
+    for (const [nis, ks] of latestHistoryByNis.entries()) {
+      if (ks.nama_kelas === kelas) {
+        memberMap.set(nis, siswaByNis.get(nis)?.id_jenjang || '');
+      }
+    }
+    for (const p of historicalPays) {
+      if (!memberMap.has(p.nis)) {
+        memberMap.set(p.nis, p.id_jenjang || siswaByNis.get(p.nis)?.id_jenjang || '');
+      }
+    }
+
+    if (memberMap.size > 0) {
+      students = Array.from(memberMap.entries()).map(([nis, fallbackJenjang]) => {
+        const s = siswaByNis.get(nis);
+        return {
+          nis,
+          nama: s?.nama || nis,
+          id_jenjang: s?.id_jenjang || fallbackJenjang,
+          kelas,
+          spp_nominal: s?.spp_nominal || 0,
+        };
+      });
+    } else if (tahun === activeTa) {
+      students = db.siswa
+        .filter((s) => !s.deleted_at && s.kelas === kelas)
+        .map((s) => ({
+          nis: s.nis,
+          nama: s.nama,
+          id_jenjang: s.id_jenjang,
+          kelas: s.kelas,
+          spp_nominal: s.spp_nominal,
+        }));
+    } else {
+      students = [];
+    }
+  } else {
+    const includedNis = new Set<string>();
+    const activeStudents = db.siswa.filter((s) => !s.deleted_at);
+    if (tahun === activeTa || latestHistoryByNis.size === 0) {
+      for (const s of activeStudents) {
+        includedNis.add(s.nis);
+        students.push({
+          nis: s.nis,
+          nama: s.nama,
+          id_jenjang: s.id_jenjang,
+          kelas: latestHistoryByNis.get(s.nis)?.nama_kelas || s.kelas,
+          spp_nominal: s.spp_nominal,
+        });
+      }
+    }
+    for (const [nis, ks] of latestHistoryByNis.entries()) {
+      if (includedNis.has(nis)) continue;
+      includedNis.add(nis);
+      const s = siswaByNis.get(nis);
+      students.push({
+        nis,
+        nama: s?.nama || nis,
+        id_jenjang: s?.id_jenjang || '',
+        kelas: ks.nama_kelas,
+        spp_nominal: s?.spp_nominal || 0,
+      });
+    }
+    if (tahun !== activeTa) {
+      for (const p of historicalPays) {
+        if (includedNis.has(p.nis)) continue;
+        includedNis.add(p.nis);
+        const s = siswaByNis.get(p.nis);
+        students.push({
+          nis: p.nis,
+          nama: s?.nama || p.nis,
+          id_jenjang: s?.id_jenjang || p.id_jenjang || '',
+          kelas: p.ket_kelas || s?.kelas || '',
+          spp_nominal: s?.spp_nominal || 0,
+        });
+      }
+    }
+  }
+
+  students.sort(compareByKelasAndNama);
+  return students;
 }
 
 router.get('/api/laporan', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
@@ -92,7 +214,7 @@ router.get('/api/laporan/siswa', requireAuth, requireRoles('superadmin', 'admin'
   if (angkatan !== 'ALL') list = list.filter((s) => String(s.angkatan) === angkatan);
   if (jenjang !== 'ALL') list = list.filter((s) => s.id_jenjang === jenjang);
   if (kelas !== 'ALL') list = list.filter((s) => s.kelas === kelas);
-  list.sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+  list.sort(compareByKelasAndNama);
 
   const angkatanOptions = [...new Set(activeSiswa.map((s) => s.angkatan))].sort((a, b) => b - a);
   const kelasOptions = buildSortedActiveKelasNames(db.kelas || [], activeSiswa);
@@ -200,114 +322,13 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
   }
 
   const kelas = String(req.query.kelas || 'ALL');
-  const siswaByNis = new Map<string, (typeof db.siswa)[number]>();
-  for (const s of db.siswa) {
-    const prev = siswaByNis.get(s.nis);
-    if (!prev || (prev.deleted_at && !s.deleted_at)) {
-      siswaByNis.set(s.nis, s);
-    }
-  }
-
-  // Build latest kelas_siswa record per NIS for the requested TA
-  const latestHistoryByNis = getLatestKelasHistoryByNis(db, tahun);
-
-  let students: Array<{
-    nis: string;
-    nama: string;
-    id_jenjang: string;
-    kelas: string;
-    spp_nominal: number;
-  }> = [];
-
-  if (kelas !== 'ALL') {
-    const memberMap = new Map<string, string>(); // nis -> id_jenjang fallback
-    for (const [nis, ks] of latestHistoryByNis.entries()) {
-      if (ks.nama_kelas === kelas) {
-        memberMap.set(nis, siswaByNis.get(nis)?.id_jenjang || '');
-      }
-    }
-    // Include students with SPP payments recorded under this TA + class
-    const historicalPays = listPembayaran({ idTahun: tahun, kelas, jenis: 'SPP' });
-    for (const p of historicalPays) {
-      if (!memberMap.has(p.nis)) {
-        memberMap.set(p.nis, p.id_jenjang || siswaByNis.get(p.nis)?.id_jenjang || '');
-      }
-    }
-
-    if (memberMap.size > 0) {
-      students = Array.from(memberMap.entries()).map(([nis, fallbackJenjang]) => {
-        const s = siswaByNis.get(nis);
-        return {
-          nis,
-          nama: s?.nama || nis,
-          id_jenjang: s?.id_jenjang || fallbackJenjang,
-          kelas,
-          spp_nominal: s?.spp_nominal || 0,
-        };
-      });
-    } else if (tahun === activeTa) {
-      // Fallback to current siswa.kelas only for active TA when no history exists yet
-      students = db.siswa
-        .filter((s) => !s.deleted_at && s.kelas === kelas)
-        .map((s) => ({
-          nis: s.nis,
-          nama: s.nama,
-          id_jenjang: s.id_jenjang,
-          kelas: s.kelas,
-          spp_nominal: s.spp_nominal,
-        }));
-    } else {
-      students = [];
-    }
-  } else {
-    const includedNis = new Set<string>();
-    const activeStudents = db.siswa.filter((s) => !s.deleted_at);
-    if (tahun === activeTa || latestHistoryByNis.size === 0) {
-      for (const s of activeStudents) {
-        includedNis.add(s.nis);
-        students.push({
-          nis: s.nis,
-          nama: s.nama,
-          id_jenjang: s.id_jenjang,
-          kelas: latestHistoryByNis.get(s.nis)?.nama_kelas || s.kelas,
-          spp_nominal: s.spp_nominal,
-        });
-      }
-    }
-    for (const [nis, ks] of latestHistoryByNis.entries()) {
-      if (includedNis.has(nis)) continue;
-      includedNis.add(nis);
-      const s = siswaByNis.get(nis);
-      students.push({
-        nis,
-        nama: s?.nama || nis,
-        id_jenjang: s?.id_jenjang || '',
-        kelas: ks.nama_kelas,
-        spp_nominal: s?.spp_nominal || 0,
-      });
-    }
-    if (tahun !== activeTa) {
-      const yearPays = listPembayaran({ idTahun: tahun, jenis: 'SPP' });
-      for (const p of yearPays) {
-        if (includedNis.has(p.nis)) continue;
-        includedNis.add(p.nis);
-        const s = siswaByNis.get(p.nis);
-        students.push({
-          nis: p.nis,
-          nama: s?.nama || p.nis,
-          id_jenjang: s?.id_jenjang || p.id_jenjang || '',
-          kelas: p.ket_kelas || s?.kelas || '',
-          spp_nominal: s?.spp_nominal || 0,
-        });
-      }
-    }
-  }
-
-  students.sort(
-    (a, b) =>
-      a.kelas.localeCompare(b.kelas, 'id', { numeric: true, sensitivity: 'base' }) ||
-      a.nama.localeCompare(b.nama, 'id', { numeric: true, sensitivity: 'base' })
-  );
+  const historicalPays =
+    kelas !== 'ALL'
+      ? listPembayaran({ idTahun: tahun, kelas, jenis: 'SPP' })
+      : tahun !== activeTa
+        ? listPembayaran({ idTahun: tahun, jenis: 'SPP' })
+        : [];
+  const students = buildKelasRosterForYear(db, tahun, activeTa, kelas, historicalPays);
 
   const payIndex = getSppMatrixByYear(tahun);
 
@@ -358,13 +379,134 @@ router.get('/api/laporan/spp', requireAuth, requireRoles('superadmin', 'admin', 
 router.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin', 'bendahara', 'kepsek'), (req, res) => {
   const db = getDb();
   const mode = String(req.query.mode || 'tanggal');
-  const jenis = String(req.query.jenis || 'ALL');
+  const rawJenis = String(req.query.jenis || 'ALL').trim();
+  const selectedJenisIds =
+    !rawJenis || rawJenis === 'ALL'
+      ? []
+      : [...new Set(rawJenis.split(',').map((s) => s.trim()).filter((s) => s && s !== 'ALL'))];
   const activeTa = db.tahun_ajaran.find((t) => t.is_active)?.id || 'TH2627';
   const tahun = String(req.query.tahun || activeTa);
+  const tahunLabel = db.tahun_ajaran.find((t) => t.id === tahun)?.label || tahun;
+  const jenjangMap = new Map(db.jenjang.map((j) => [j.id, j.nama]));
   const kelasOptions = buildSortedActiveKelasNames(
     db.kelas || [],
     db.siswa.filter((s) => !s.deleted_at)
   );
+
+  if (mode === 'kelas') {
+    const kelas = String(req.query.kelas || 'ALL');
+    const allYearRows = listPembayaran({
+      idTahun: tahun,
+      jenisIn: selectedJenisIds.length > 0 ? selectedJenisIds : undefined,
+      jenisNot: 'SPP',
+      orderBy: 'asc',
+    });
+    const historicalPays =
+      kelas !== 'ALL' ? allYearRows.filter((p) => p.ket_kelas === kelas) : allYearRows;
+    const students = buildKelasRosterForYear(db, tahun, activeTa, kelas, historicalPays);
+    const studentNisSet = new Set(students.map((s) => s.nis));
+    const relevantPays = allYearRows.filter((p) => studentNisSet.has(p.nis));
+
+    const masterNonSpp = db.jenis_bayar.filter((j) => !j.is_spp);
+    const masterNonSppMap = new Map(masterNonSpp.map((j) => [j.id, j]));
+    const jenisList: Array<{ id: string; nama: string }> = [];
+    const addedJenis = new Set<string>();
+
+    if (selectedJenisIds.length > 0) {
+      const selectedSet = new Set(selectedJenisIds);
+      for (const j of masterNonSpp) {
+        if (selectedSet.has(j.id)) {
+          jenisList.push({ id: j.id, nama: j.nama });
+          addedJenis.add(j.id);
+        }
+      }
+      for (const id of selectedJenisIds) {
+        if (!addedJenis.has(id)) {
+          jenisList.push({ id, nama: masterNonSppMap.get(id)?.nama || id });
+          addedJenis.add(id);
+        }
+      }
+    } else {
+      for (const j of masterNonSpp) {
+        jenisList.push({ id: j.id, nama: j.nama });
+        addedJenis.add(j.id);
+      }
+      for (const p of relevantPays) {
+        if (!addedJenis.has(p.jenis)) {
+          jenisList.push({ id: p.jenis, nama: p.jenis });
+          addedJenis.add(p.jenis);
+        }
+      }
+    }
+
+    const cellMap = new Map<
+      string,
+      {
+        total: number;
+        items: Array<{ tanggal: string; nominal: number; kode_transaksi: string; keterangan: string }>;
+      }
+    >();
+    const colTotals: Record<string, number> = {};
+    for (const j of jenisList) colTotals[j.id] = 0;
+
+    for (const p of relevantPays) {
+      if (!addedJenis.has(p.jenis)) continue;
+      const key = `${p.nis}:${p.jenis}`;
+      let cell = cellMap.get(key);
+      if (!cell) {
+        cell = { total: 0, items: [] };
+        cellMap.set(key, cell);
+      }
+      cell.total += p.nominal;
+      cell.items.push({
+        tanggal: p.tanggal,
+        nominal: p.nominal,
+        kode_transaksi: p.kode_transaksi,
+        keterangan: p.keterangan || '',
+      });
+      colTotals[p.jenis] = (colTotals[p.jenis] || 0) + p.nominal;
+    }
+
+    const matrixRows = students.map((s) => {
+      const byJenis: Record<
+        string,
+        {
+          total: number;
+          items: Array<{ tanggal: string; nominal: number; kode_transaksi: string; keterangan: string }>;
+        }
+      > = {};
+      let rowTotal = 0;
+      for (const j of jenisList) {
+        const cell = cellMap.get(`${s.nis}:${j.id}`);
+        if (cell) {
+          byJenis[j.id] = cell;
+          rowTotal += cell.total;
+        }
+      }
+      return {
+        nis: s.nis,
+        nama: s.nama,
+        kelas: s.kelas,
+        jenjang: jenjangMap.get(s.id_jenjang) || s.id_jenjang,
+        by_jenis: byJenis,
+        total: rowTotal,
+      };
+    });
+
+    res.json({
+      mode: 'kelas',
+      profile: db.school_profile,
+      tahun,
+      tahun_label: tahunLabel,
+      kelas,
+      kelas_options: kelasOptions,
+      jenis_list: jenisList,
+      col_totals: colTotals,
+      rows: matrixRows,
+      total: matrixRows.reduce((s, r) => s + r.total, 0),
+    });
+    return;
+  }
 
   let rows: Pembayaran[] = [];
   if (mode === 'nis') {
@@ -372,39 +514,10 @@ router.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin',
     if (nis) {
       rows = listPembayaran({
         nis,
-        jenis: jenis !== 'ALL' ? jenis : undefined,
+        jenisIn: selectedJenisIds.length > 0 ? selectedJenisIds : undefined,
         jenisNot: 'SPP',
         orderBy: 'asc',
       });
-    }
-  } else if (mode === 'kelas') {
-    const kelas = String(req.query.kelas || 'ALL');
-    const allYearRows = listPembayaran({
-      idTahun: tahun,
-      jenis: jenis !== 'ALL' ? jenis : undefined,
-      jenisNot: 'SPP',
-      orderBy: 'asc',
-    });
-    if (kelas === 'ALL') {
-      rows = allYearRows;
-    } else {
-      const latestHistoryByNis = getLatestKelasHistoryByNis(db, tahun);
-      const memberNis = new Set<string>();
-      for (const [nis, ks] of latestHistoryByNis.entries()) {
-        if (ks.nama_kelas === kelas) memberNis.add(nis);
-      }
-      // Fallback to current siswa.kelas only for active TA when no class history exists for that class
-      if (memberNis.size === 0 && tahun === activeTa) {
-        for (const s of db.siswa) {
-          if (!s.deleted_at && s.kelas === kelas) memberNis.add(s.nis);
-        }
-      }
-      rows = allYearRows
-        .filter((p) => memberNis.has(p.nis) || p.ket_kelas === kelas)
-        .map((p) => ({
-          ...p,
-          ket_kelas: latestHistoryByNis.get(p.nis)?.nama_kelas || p.ket_kelas || kelas,
-        }));
     }
   } else {
     const today = getServerTodayYmd();
@@ -415,7 +528,7 @@ router.get('/api/laporan/lain', requireAuth, requireRoles('superadmin', 'admin',
       start,
       end,
       jenjang,
-      jenis: jenis !== 'ALL' ? jenis : undefined,
+      jenisIn: selectedJenisIds.length > 0 ? selectedJenisIds : undefined,
       jenisNot: 'SPP',
       orderBy: 'asc',
     });

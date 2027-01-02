@@ -333,7 +333,14 @@ export function UniversalReportPrintA4({ payload }: { payload: PrintableReportPa
                 payload.rows.map((r, idx) => (
                   <tr key={idx}>
                     {r.map((cell, cIdx) => (
-                      <td key={cIdx} className="border border-slate-300 px-2 py-1">
+                      <td
+                        key={cIdx}
+                        className={`border border-slate-300 px-2 py-1 align-top whitespace-pre-line ${
+                          payload.footerTotal && cIdx === r.length - 1
+                            ? 'text-right font-mono tabular-nums whitespace-nowrap'
+                            : ''
+                        }`}
+                      >
                         {cell}
                       </td>
                     ))}

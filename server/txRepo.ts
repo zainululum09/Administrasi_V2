@@ -234,6 +234,7 @@ export interface PembayaranQueryOptions {
   nis?: string;
   idTahun?: string;
   jenis?: string;
+  jenisIn?: string[];
   jenisNot?: string;
   jenjang?: string;
   kelas?: string;
@@ -263,6 +264,10 @@ export function listPembayaran(opts: PembayaranQueryOptions = {}): Pembayaran[] 
   if (opts.jenis && opts.jenis !== 'ALL') {
     clauses.push('jenis = ?');
     params.push(opts.jenis);
+  }
+  if (opts.jenisIn && opts.jenisIn.length > 0) {
+    clauses.push(`jenis IN (${opts.jenisIn.map(() => '?').join(',')})`);
+    params.push(...opts.jenisIn);
   }
   if (opts.jenisNot) {
     clauses.push('jenis <> ?');

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Check, Clock, Download, Printer } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Clock, Download, Printer } from 'lucide-react';
 import {
   apiDownload,
   apiFetch,
@@ -72,6 +72,7 @@ function SppKelasMatrixTable({
 }) {
   const pager = usePagination(rows, 10);
   const grandTotal = rows.reduce((acc, r) => acc + (Number(r.total) || 0), 0);
+  const totalTarif = rows.reduce((acc, r) => acc + Math.max(0, Number(r.spp_nominal) || 0), 0);
 
   return (
     <div>
@@ -97,6 +98,7 @@ function SppKelasMatrixTable({
               <th className="px-3 py-2.5">NIS</th>
               <th className="px-3 py-2.5">Nama Siswa</th>
               <th className="px-3 py-2.5">Kelas</th>
+              <th className="px-3 py-2.5 text-right whitespace-nowrap">Nominal SPP</th>
               {bulanAkademik.map((b) => (
                 <th key={b.id} className="px-2 py-2.5 text-center" title={b.nama}>
                   {b.nama.slice(0, 3)}
@@ -109,7 +111,7 @@ function SppKelasMatrixTable({
             {rows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={5 + bulanAkademik.length}
+                  colSpan={6 + bulanAkademik.length}
                   className="px-4 py-8 text-center text-slate-500"
                 >
                   Tidak ada data siswa pada filter kelas dan tahun ajaran ini.
@@ -125,6 +127,9 @@ function SppKelasMatrixTable({
                     <td className="px-3 py-2 font-mono text-slate-700">{r.nis}</td>
                     <td className="px-3 py-2 font-medium text-slate-900 whitespace-nowrap">{r.nama}</td>
                     <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.kelas}</td>
+                    <td className="px-3 py-2 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                      {tarif > 0 ? formatAngka(tarif) : '-'}
+                    </td>
                     {bulanAkademik.map((b) => {
                       const val = Number(r.bulan?.[b.id]) || 0;
                       const isCicil = val > 0 && tarif > 0 && val < tarif;
@@ -161,9 +166,276 @@ function SppKelasMatrixTable({
           {rows.length > 0 && (
             <tfoot>
               <tr className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-900">
-                <td colSpan={4 + bulanAkademik.length} className="px-3 py-2.5 text-right">
-                  Total Keseluruhan ({rows.length} siswa)
+                <td colSpan={4} className="px-3 py-2.5 text-right">
+                  Total ({rows.length} siswa)
                 </td>
+                <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                  {formatRupiah(totalTarif)}
+                </td>
+                <td colSpan={bulanAkademik.length} className="px-3 py-2.5 text-right text-slate-500">
+                  Total Terbayar
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                  {formatRupiah(grandTotal)}
+                </td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      <TablePagination
+        page={pager.page}
+        pageSize={pager.pageSize}
+        totalItems={pager.totalItems}
+        totalPages={pager.totalPages}
+        onPageChange={pager.setPage}
+        onPageSizeChange={pager.setPageSize}
+      />
+    </div>
+  );
+}
+
+interface LainMatrixCell {
+  total: number;
+  items: Array<{
+    tanggal: string;
+    nominal: number;
+    kode_transaksi: string;
+    keterangan: string;
+  }>;
+}
+
+interface LainMatrixRow {
+  nis: string;
+  nama: string;
+  kelas: string;
+  jenjang?: string;
+  by_jenis: Record<string, LainMatrixCell>;
+  total: number;
+}
+
+function JenisBayarMultiSelect({
+  options,
+  selected,
+  onChange,
+}: {
+  options: Array<{ id: string; nama: string }>;
+  selected: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const toggle = (id: string) => {
+    if (selected.includes(id)) {
+      onChange(selected.filter((x) => x !== id));
+    } else {
+      onChange([...selected, id]);
+    }
+  };
+
+  const label =
+    selected.length === 0
+      ? 'Semua Jenis Bayar'
+      : selected.length === 1
+        ? options.find((o) => o.id === selected[0])?.nama || selected[0]
+        : `${selected.length} Jenis Bayar dipilih`;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="ks-input inline-flex min-w-[180px] max-w-[260px] items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-xs font-medium"
+      >
+        <span className="truncate">{label}</span>
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          className="absolute left-0 z-30 mt-1.5 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-3 py-2 text-[11px]">
+            <span className="font-semibold text-slate-600">
+              {selected.length === 0 ? 'Semua ditampilkan' : `${selected.length} dipilih`}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onChange(options.map((o) => o.id))}
+                className="ks-accent-text font-semibold hover:opacity-80"
+              >
+                Pilih Semua
+              </button>
+              <span className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="font-semibold text-slate-500 hover:text-slate-800"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <div className="max-h-64 overflow-y-auto p-1.5">
+            {options.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-slate-500">
+                Belum ada jenis bayar non-SPP.
+              </div>
+            ) : (
+              options.map((j) => {
+                const checked = selected.includes(j.id);
+                return (
+                  <label
+                    key={j.id}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors hover:bg-slate-50 ${
+                      checked ? 'bg-slate-50/70 font-medium text-slate-900' : 'text-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggle(j.id)}
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-[var(--ks-primary-solid,#1d4ed8)]"
+                    />
+                    <span className="min-w-0 leading-snug">
+                      <span className="font-mono text-[10px] text-slate-400">{j.id}</span>
+                      <span className="mx-1 text-slate-300">—</span>
+                      <span>{j.nama}</span>
+                    </span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LainKelasMatrixTable({
+  rows,
+  jenisList,
+  colTotals,
+}: {
+  rows: LainMatrixRow[];
+  jenisList: Array<{ id: string; nama: string }>;
+  colTotals: Record<string, number>;
+}) {
+  const pager = usePagination(rows, 10);
+  const grandTotal = rows.reduce((acc, r) => acc + (Number(r.total) || 0), 0);
+
+  return (
+    <div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50/80 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+              <th className="px-3 py-2.5">No</th>
+              <th className="px-3 py-2.5">NIS</th>
+              <th className="px-3 py-2.5 whitespace-nowrap">Nama Siswa</th>
+              <th className="px-3 py-2.5 whitespace-nowrap">Kelas</th>
+              {jenisList.map((j) => (
+                <th key={j.id} className="min-w-[125px] px-3 py-2.5 text-right whitespace-nowrap" title={`${j.id} — ${j.nama}`}>
+                  {j.nama}
+                </th>
+              ))}
+              <th className="px-3 py-2.5 text-right whitespace-nowrap">Total</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={5 + jenisList.length} className="px-4 py-8 text-center text-slate-500">
+                  Tidak ada data siswa pada filter kelas dan tahun ajaran ini.
+                </td>
+              </tr>
+            ) : (
+              pager.paginatedItems.map((r, idx) => {
+                const rowNo = (pager.pageSize === 0 ? 0 : (pager.page - 1) * pager.pageSize) + idx + 1;
+                return (
+                  <tr key={r.nis} className="align-top transition-colors hover:bg-slate-50/80">
+                    <td className="px-3 py-2.5 text-slate-500 tabular-nums">{rowNo}</td>
+                    <td className="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{r.nis}</td>
+                    <td className="px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">{r.nama}</td>
+                    <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{r.kelas}</td>
+                    {jenisList.map((j) => {
+                      const cell = r.by_jenis?.[j.id];
+                      if (!cell || !cell.items || cell.items.length === 0) {
+                        return (
+                          <td key={j.id} className="px-3 py-2.5 text-right text-slate-300">
+                            -
+                          </td>
+                        );
+                      }
+                      const tooltip = cell.items
+                        .map((it) => `${formatTanggal(it.tanggal)} · ${formatRupiah(it.nominal)} (${it.kode_transaksi})`)
+                        .join('\n');
+                      return (
+                        <td key={j.id} className="px-3 py-2 text-right whitespace-nowrap" title={tooltip}>
+                          <div className="space-y-1">
+                            {cell.items.map((it, i) => (
+                              <div
+                                key={`${it.kode_transaksi}-${i}`}
+                                className={i > 0 ? 'border-t border-dashed border-slate-200 pt-1' : ''}
+                              >
+                                <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                                  {formatAngka(it.nominal)}
+                                </div>
+                                <div className="text-[10px] text-slate-500 tabular-nums">
+                                  {formatTanggal(it.tanggal)}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      );
+                    })}
+                    <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                      {r.total > 0 ? formatAngka(r.total) : '-'}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          {rows.length > 0 && (
+            <tfoot>
+              <tr className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-900">
+                <td colSpan={4} className="px-3 py-2.5 text-right">
+                  Total ({rows.length} siswa)
+                </td>
+                {jenisList.map((j) => {
+                  const ct = Number(colTotals?.[j.id]) || 0;
+                  return (
+                    <td key={j.id} className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                      {ct > 0 ? formatAngka(ct) : '-'}
+                    </td>
+                  );
+                })}
                 <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                   {formatRupiah(grandTotal)}
                 </td>
@@ -210,8 +482,16 @@ export function LaporanView({
   const [jenjang, setJenjang] = useState('ALL');
   const [tahun, setTahun] = useState(activeTa);
   const [angkatan, setAngkatan] = useState('ALL');
-  const [jenisBayar, setJenisBayar] = useState('ALL');
+  const [jenisBayarList, setJenisBayarList] = useState<string[]>([]);
   const [jenisKas, setJenisKas] = useState('ALL');
+  const jenisBayarParam = jenisBayarList.length > 0 ? jenisBayarList.join(',') : 'ALL';
+  const nonSppJenisOptions = master.jenis_bayar.filter((j) => !j.is_spp);
+  const jenisBayarLabel =
+    jenisBayarList.length === 0
+      ? 'Semua'
+      : jenisBayarList
+          .map((id) => nonSppJenisOptions.find((j) => j.id === id)?.nama || id)
+          .join(', ');
   const [tanggal, setTanggal] = useState(today);
   const [start, setStart] = useState(today);
   const [end, setEnd] = useState(today);
@@ -232,7 +512,7 @@ export function LaporanView({
       } else if (category === 'spp') {
         url = `/api/laporan/spp?${new URLSearchParams({ mode: sppMode, nis, kelas, tahun, start, end }).toString()}`;
       } else if (category === 'lain') {
-        url = `/api/laporan/lain?${new URLSearchParams({ mode: lainMode, nis, kelas, tahun, jenjang, jenis: jenisBayar, start, end }).toString()}`;
+        url = `/api/laporan/lain?${new URLSearchParams({ mode: lainMode, nis, kelas, tahun, jenjang, jenis: jenisBayarParam, start, end }).toString()}`;
       } else if (category === 'keseluruhan') {
         url = `/api/laporan/keseluruhan?${new URLSearchParams({
           mode: allMode,
@@ -263,7 +543,7 @@ export function LaporanView({
 
   useEffect(() => {
     void fetchReport();
-  }, [category, sppMode, lainMode, allMode, kasKind, kelas, jenjang, tahun, angkatan, jenisBayar, jenisKas, tanggal, start, end, bulanKal, tahunKal]);
+  }, [category, sppMode, lainMode, allMode, kasKind, kelas, jenjang, tahun, angkatan, jenisBayarParam, jenisKas, tanggal, start, end, bulanKal, tahunKal]);
 
   const buildPrintablePayload = (mode: 'a4' | 'thermal'): PrintableReportPayload | null => {
     if (!result) return null;
@@ -389,6 +669,7 @@ export function LaporanView({
           nis: string;
           nama: string;
           kelas: string;
+          spp_nominal?: number;
           lunas_count: number;
           cicil_count?: number;
           total: number;
@@ -399,12 +680,13 @@ export function LaporanView({
         profile,
         title: 'LAPORAN SPP PER KELAS',
         subtitle: `Kelas: ${kelas} · TA ${result.tahun_label}`,
-        columns: ['No', 'NIS', 'Nama', 'Kelas', 'Status', 'Total'],
+        columns: ['No', 'NIS', 'Nama', 'Kelas', 'Nominal SPP', 'Status', 'Total'],
         rows: rows.map((r, i) => [
           i + 1,
           r.nis,
           r.nama,
           r.kelas,
+          formatRupiah(Number(r.spp_nominal) || 0),
           `${r.lunas_count}/12 bln${r.cicil_count ? ` (${r.cicil_count} sebagian)` : ''}`,
           formatRupiah(r.total),
         ]),
@@ -413,6 +695,33 @@ export function LaporanView({
     }
 
     if (category === 'lain') {
+      if (lainMode === 'kelas' && Array.isArray(result.jenis_list)) {
+        const jenisList = result.jenis_list as Array<{ id: string; nama: string }>;
+        const rows = (result.rows as LainMatrixRow[]) || [];
+        return {
+          category,
+          mode,
+          profile,
+          title: 'LAPORAN PEMBAYARAN LAIN PER KELAS',
+          subtitle: `Kelas: ${kelas} · TA ${String(result.tahun_label || tahun)} · Jenis: ${jenisBayarLabel}`,
+          columns: ['No', 'NIS', 'Nama', 'Kelas', ...jenisList.map((j) => j.nama), 'Total'],
+          rows: rows.map((r, i) => [
+            i + 1,
+            r.nis,
+            r.nama,
+            r.kelas,
+            ...jenisList.map((j) => {
+              const cell = r.by_jenis?.[j.id];
+              if (!cell || !cell.items || cell.items.length === 0) return '-';
+              return cell.items
+                .map((it) => `${formatRupiah(it.nominal)}\n${formatTanggal(it.tanggal)}`)
+                .join('\n');
+            }),
+            r.total > 0 ? formatRupiah(r.total) : '-',
+          ]),
+          footerTotal: { label: 'Total Kelas', value: formatRupiah(Number(result.total) || 0) },
+        };
+      }
       const rows = (result.rows as Pembayaran[]) || [];
       return {
         category,
@@ -421,10 +730,8 @@ export function LaporanView({
         title: 'LAPORAN PEMBAYARAN LAIN',
         subtitle:
           lainMode === 'nis'
-            ? `NIS: ${nis || '-'} · Jenis: ${jenisBayar}`
-            : lainMode === 'kelas'
-              ? `Kelas: ${kelas} · TA ${tahun} · Jenis: ${jenisBayar}`
-              : `${formatTanggal(start)} s/d ${formatTanggal(end)} · Jenjang: ${jenjang} · Jenis: ${jenisBayar}`,
+            ? `NIS: ${nis || '-'} · Jenis: ${jenisBayarLabel}`
+            : `${formatTanggal(start)} s/d ${formatTanggal(end)} · Jenjang: ${jenjang} · Jenis: ${jenisBayarLabel}`,
         columns: ['Tanggal', 'Struk', 'NIS / Nama', 'Kelas', 'Jenis Bayar', 'Nominal'],
         rows: rows.map((r) => [
           formatTanggal(r.tanggal),
@@ -801,12 +1108,11 @@ export function LaporanView({
                 <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 tabular-nums" />
               </>
             )}
-            <select value={jenisBayar} onChange={(e) => setJenisBayar(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5">
-              <option value="ALL">Semua Jenis Bayar</option>
-              {master.jenis_bayar.filter((j) => !j.is_spp).map((j) => (
-                <option key={j.id} value={j.id}>{j.id} — {j.nama}</option>
-              ))}
-            </select>
+            <JenisBayarMultiSelect
+              options={nonSppJenisOptions.map((j) => ({ id: j.id, nama: j.nama }))}
+              selected={jenisBayarList}
+              onChange={setJenisBayarList}
+            />
           </div>
         )}
 
@@ -882,6 +1188,12 @@ export function LaporanView({
               }>) || []
             }
             bulanAkademik={master.bulan_akademik}
+          />
+        ) : category === 'lain' && lainMode === 'kelas' && Array.isArray(result.jenis_list) ? (
+          <LainKelasMatrixTable
+            rows={(result.rows as LainMatrixRow[]) || []}
+            jenisList={(result.jenis_list as Array<{ id: string; nama: string }>) || []}
+            colTotals={(result.col_totals as Record<string, number>) || {}}
           />
         ) : (
           <div className="p-4">
